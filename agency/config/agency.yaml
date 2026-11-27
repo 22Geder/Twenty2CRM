@@ -1,0 +1,43 @@
+# Agency Configuration for twenty2crm
+
+principals:
+  "22ged":
+    name: "22ged"
+  default:
+    name: unknown
+
+project:
+  name: "twenty2crm"
+  timezone: "UTC"
+
+framework:
+  version: "unknown"
+  installed_at: "2026-11-27T13:38:18+00:00"
+  updated_at: "2026-11-27T13:38:18+00:00"
+  source_commit: "36af549fc6a62623545ee9761c43bf48e677673f"
+
+agents:
+  default_model: "opus"
+
+methodology:
+  numbering: "phase.iteration"
+  work_pattern: "discuss-plan-review-revise-finalize-implement"
+
+sandbox:
+  principal_dirs: true
+
+worktrees:
+  enabled: true
+  base_dir: ".worktrees"
+
+secrets:
+  provider: "vault"
+
+terminal:
+  provider: "ghostty"
+
+platform:
+  provider: "auto"
+
+telemetry:
+  providers: ["jsonl"]

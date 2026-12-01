@@ -329,13 +329,13 @@ async function crmFetch(params) {
 
 // מעדכן ליד מעסיק (ClientLead) ב-CRM אחרי שיחת מכירות - סטטוס + הערות מצטברות.
 // לא זורק אם ה-CRM לא זמין - שיחת המכירות לא צריכה להיכשל בגלל זה (יש גם התראת וואטסאפ בגיבוי).
-async function updateClientLead(leadId, { status, notesAppend } = {}) {
+async function updateClientLead(leadId, { status, notesAppend, interested } = {}) {
   try {
     const url = new URL("/api/voice/client-leads", CRM_BASE_URL)
     const res = await fetch(url, {
       method: "PATCH",
       headers: { "Content-Type": "application/json", "x-api-key": VOICE_API_KEY },
-      body: JSON.stringify({ id: leadId, status, notesAppend }),
+      body: JSON.stringify({ id: leadId, status, notesAppend, interested }),
     })
     if (!res.ok) {
       const body = await res.text().catch(() => "")
@@ -452,6 +452,7 @@ async function handleToolCall(name, args, context = {}) {
         await updateClientLead(context.leadId, {
           status: args.interested === "no" ? "not_relevant" : "contacted",
           notesAppend: notesLine || `עניין: ${interestLabel}`,
+          interested: args.interested,
         })
       }
 
@@ -976,10 +977,10 @@ wss.on("connection", (twilioWs) => {
         // ואז response.done לא בהכרח מגיע בצורה "נקייה", וה-Realtime API עשוי גם לייצר
         // תגובה חדשה לא-מתוסרטת לדיבור חדש - מה שגרם בעבר לבוט "להמשיך לקשקש" במקום לנתק.
         // לכן, ללא תלות במה שקורה אחר כך (ניגון נקי/קטיעה/המשך דיבור), מנתקים בכל מקרה
-        // תוך 10 שניות מרגע קריאת הכלי - גיבוי בלתי מותנה למסלול הרגיל.
+        // תוך 25 שניות מרגע קריאת הכלי - גיבוי בלתי מותנה למסלול הרגיל.
         setTimeout(() => {
           if (callSid) endCallOnce()
-        }, 10000)
+        }, 25000)
         sendToOpenAI({
           type: "response.create",
           response: {

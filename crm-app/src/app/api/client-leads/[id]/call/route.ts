@@ -48,6 +48,23 @@ export async function POST(
     return NextResponse.json({ error: "מספר הטלפון של הליד לא תקין" }, { status: 400 })
   }
 
+  // מניעת חיוג חוזר לאותו ליד בטווח זמן קצר מדי - אם כבר יצרנו קשר ב-450 הימים
+  // האחרונים, לא מחייגים שוב (גם אם המשתמש לוחץ שוב בטעות על אותו ליד).
+  const COOLDOWN_DAYS = 450
+  if (lead.lastContactedAt) {
+    const daysSinceContact =
+      (Date.now() - lead.lastContactedAt.getTime()) / (1000 * 60 * 60 * 24)
+    if (daysSinceContact < COOLDOWN_DAYS) {
+      const dateStr = lead.lastContactedAt.toLocaleDateString("he-IL")
+      return NextResponse.json(
+        {
+          error: `אסור להתקשר לליד הזה שוב - כבר יצרנו איתו קשר ב-${dateStr} (נדרשת המתנה של 450 יום בין שיחות לאותו ליד)`,
+        },
+        { status: 409 }
+      )
+    }
+  }
+
   try {
     const url = new URL("/outbound-calls/trigger", voiceBotBaseUrl)
     const res = await fetch(url, {

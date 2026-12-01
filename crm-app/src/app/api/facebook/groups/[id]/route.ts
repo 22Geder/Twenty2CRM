@@ -39,7 +39,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
         ...(city !== undefined ? { city: city === "" ? null : city, cityManuallySet: city !== "" } : {}),
         ...(active !== undefined ? { active } : {}),
       },
-      select: { id: true, facebookGroupId: true, name: true, url: true, memberCount: true, city: true, cityManuallySet: true, isJobRelated: true, active: true, lastSyncedAt: true },
+      select: { id: true, facebookGroupId: true, name: true, url: true, memberCount: true, imageUrl: true, city: true, cityManuallySet: true, isJobRelated: true, active: true, lastSyncedAt: true },
     })
     return NextResponse.json({ group }, { headers })
   } catch (error) {

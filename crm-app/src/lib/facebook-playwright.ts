@@ -60,6 +60,18 @@ export type ScrapedGroup = {
   name: string
   url: string
   memberCount?: number
+  imageUrl?: string
+}
+
+// קובע האם להפסיק את הגלילה: כש-count הקבוצות לא גדל במשך STABLE_ITERATIONS_TO_STOP גלילות רצופות.
+// פונקציה טהורה (לא תלויה בדפדפן) כדי שניתן לבדוק אותה ביחידה - התיקון עבור תקלה שנצפתה בפועל: מספר גלילות
+// קבוע (12) לא תמיד טען את כל הקבוצות (פעם אחת נמצאו 447, בפעם הבאה רק 172 מאותו חשבון).
+export function shouldStopScrolling(currentCount: number, previousCount: number, stableStreak: number, stableThreshold: number): { stop: boolean; nextStreak: number } {
+  if (currentCount <= previousCount) {
+    const nextStreak = stableStreak + 1
+    return { stop: nextStreak >= stableThreshold, nextStreak }
+  }
+  return { stop: false, nextStreak: 0 }
 }
 
 // שולף את רשימת הקבוצות שחשבון הפייסבוק המחובר חבר בהן.
@@ -69,10 +81,20 @@ export async function scrapeJoinedGroups(context: BrowserContext): Promise<Scrap
     await page.goto("https://www.facebook.com/groups/joins/?nav_source=tab", { waitUntil: "domcontentloaded" })
     if (isBlockedIndicatorUrl(page.url())) throw new Error("BLOCKED_INDICATOR")
 
-    // גלילה הדרגתית לטעינת כל הקבוצות (lazy-loaded feed)
-    for (let i = 0; i < 12; i++) {
+    // גלילה הדרגתית לטעינת כל הקבוצות (lazy-loaded feed) - ממשיכים עד שמספר הקבוצות שנטענו יציב (לא עולה)
+    // STABLE_ITERATIONS_TO_STOP גלילות רצופות, ולא לפי מספר גלילות קבוע - כדי לא לפספס קבוצות כשהטעינה איטית.
+    const MAX_SCROLL_ITERATIONS = 40
+    const STABLE_ITERATIONS_TO_STOP = 4
+    let previousCount = 0
+    let stableStreak = 0
+    for (let i = 0; i < MAX_SCROLL_ITERATIONS; i++) {
       await page.mouse.wheel(0, 2000)
       await page.waitForTimeout(600)
+      const currentCount = await page.locator('a[href*="/groups/"][role="link"]').count()
+      const { stop, nextStreak } = shouldStopScrolling(currentCount, previousCount, stableStreak, STABLE_ITERATIONS_TO_STOP)
+      stableStreak = nextStreak
+      previousCount = currentCount
+      if (stop) break
     }
 
     const groupLinks = page.locator('a[href*="/groups/"][role="link"]')
@@ -89,10 +111,13 @@ export async function scrapeJoinedGroups(context: BrowserContext): Promise<Scrap
       if (seen.has(facebookGroupId)) continue
       const name = (await link.innerText().catch(() => ""))?.trim()
       if (!name) continue
+      // תמונת הקבוצה (תמונת כיסוי/תמונה ממוזערת) - best-effort, לא קריטי אם לא נמצאת.
+      const imageUrl = (await link.locator("img").first().getAttribute("src").catch(() => null)) || undefined
       seen.set(facebookGroupId, {
         facebookGroupId,
         name,
         url: `https://www.facebook.com/groups/${facebookGroupId}/`,
+        imageUrl,
       })
     }
 

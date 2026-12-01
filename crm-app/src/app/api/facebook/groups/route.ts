@@ -22,7 +22,7 @@ export async function GET(request: NextRequest) {
         ...(activeOnly ? { active: true } : {}),
         ...(search ? { name: { contains: search, mode: "insensitive" } } : {}),
       },
-      select: { id: true, facebookGroupId: true, name: true, url: true, memberCount: true, city: true, cityManuallySet: true, isJobRelated: true, active: true, lastSyncedAt: true },
+      select: { id: true, facebookGroupId: true, name: true, url: true, memberCount: true, imageUrl: true, city: true, cityManuallySet: true, isJobRelated: true, active: true, lastSyncedAt: true },
       orderBy: { name: "asc" },
     })
     return NextResponse.json({ groups }, { headers })

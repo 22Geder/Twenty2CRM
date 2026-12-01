@@ -55,8 +55,9 @@ export async function POST() {
         const nextCity = existing?.cityManuallySet ? existing.city : detectedCity
         return prisma.facebookGroup.upsert({
           where: { accountId_facebookGroupId: { accountId: account.id, facebookGroupId: group.facebookGroupId } },
-          update: { name: group.name, url: group.url, memberCount: group.memberCount, city: nextCity, isJobRelated, active: true, missedSyncCount: 0, lastSeenAt: now, lastSyncedAt: now },
-          create: { accountId: account.id, facebookGroupId: group.facebookGroupId, name: group.name, url: group.url, memberCount: group.memberCount, city: detectedCity, isJobRelated, lastSeenAt: now, lastSyncedAt: now },
+          // imageUrl מתעדכן רק כשסופק (best-effort) - לא מוחקים תמונה קיימת אם הסקרייפינג לא מצא אותה הפעם.
+          update: { name: group.name, url: group.url, memberCount: group.memberCount, city: nextCity, isJobRelated, active: true, missedSyncCount: 0, lastSeenAt: now, lastSyncedAt: now, ...(group.imageUrl ? { imageUrl: group.imageUrl } : {}) },
+          create: { accountId: account.id, facebookGroupId: group.facebookGroupId, name: group.name, url: group.url, memberCount: group.memberCount, imageUrl: group.imageUrl, city: detectedCity, isJobRelated, lastSeenAt: now, lastSyncedAt: now },
         })
       }),
       prisma.facebookAccount.update({ where: { id: account.id }, data: { lastSyncedGroupsAt: now, lastUsedAt: now } }),

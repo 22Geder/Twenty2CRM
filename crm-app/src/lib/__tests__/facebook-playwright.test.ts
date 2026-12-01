@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest"
-import { isBlockedIndicatorUrl, randomDelayMs, publishPostToGroup } from "../facebook-playwright"
+import { isBlockedIndicatorUrl, randomDelayMs, publishPostToGroup, shouldStopScrolling } from "../facebook-playwright"
 
 describe("isBlockedIndicatorUrl", () => {
   it("מזהה checkpoint/login/captcha/דו-שלבי ב-URL", () => {
@@ -11,6 +11,25 @@ describe("isBlockedIndicatorUrl", () => {
 
   it("לא מזהה URL תקין של קבוצה כחסום", () => {
     expect(isBlockedIndicatorUrl("https://www.facebook.com/groups/123456789/")).toBe(false)
+  })
+})
+
+describe("shouldStopScrolling", () => {
+  it("ממשיך לגלול (לא עוצר) כשהספירה עדיין עולה", () => {
+    expect(shouldStopScrolling(20, 10, 0, 4)).toEqual({ stop: false, nextStreak: 0 })
+  })
+
+  it("צובר רצף יציבות כשהספירה לא עולה, אך לא עוצר לפני שהרצף מגיע לסף", () => {
+    expect(shouldStopScrolling(20, 20, 0, 4)).toEqual({ stop: false, nextStreak: 1 })
+    expect(shouldStopScrolling(20, 20, 2, 4)).toEqual({ stop: false, nextStreak: 3 })
+  })
+
+  it("עוצר רק כשהרצף היציב מגיע לסף שהוגדר", () => {
+    expect(shouldStopScrolling(20, 20, 3, 4)).toEqual({ stop: true, nextStreak: 4 })
+  })
+
+  it("מאפס את הרצף ברגע שהספירה חוזרת לעלות", () => {
+    expect(shouldStopScrolling(25, 20, 3, 4)).toEqual({ stop: false, nextStreak: 0 })
   })
 })
 

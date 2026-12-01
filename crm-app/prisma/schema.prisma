@@ -592,8 +592,15 @@ model ClientLead {
   updatedAt       DateTime    @updatedAt
   lastContactedAt DateTime?
 
+  // מעקב שיחות בוט קולי יזומות (מסך מעקב "מי אמר כן" - אדמינים בלבד)
+  voiceCallInterested   Boolean?  // true="כן מעוניינים" בשיחת הבוט, false="לא", null=עדיין לא התקשרנו
+  voiceCallAt           DateTime? // מתי בוצעה שיחת הבוט האחרונה
+  voiceCallFollowedUp   Boolean   @default(false) // האם מגייס אנושי כבר חזר אליו בפועל אחרי "כן"
+  voiceCallFollowedUpAt DateTime?
+
   @@index([status])
   @@index([createdAt])
+  @@index([voiceCallInterested])
 }
 
 // תור שליחת מייל מתוזמנת ל"קמפיין" גיוס לקוחות - שולח הודעה אחת כל כמה דקות
@@ -661,6 +668,7 @@ model FacebookGroup {
   name            String
   url             String
   memberCount     Int?
+  imageUrl        String?               @db.Text // תמונת כיסוי/תמונה ממוזערת של הקבוצה (best-effort מהסקרייפינג) - להצגה חזותית ב-CRM
   city            String?               // עיר מזוהה אוטומטית משם הקבוצה (ראה facebook-city-match.ts) - ניתנת לתיקון ידני במסך "קבוצות"
   cityManuallySet Boolean               @default(false) // true אם עיר הוגדרה/תוקנה ידנית - סנכרון הבא לא ידרוס אותה
   isJobRelated    Boolean               @default(false) // זוהה אוטומטית משם הקבוצה כקבוצת דרושים/גיוס (לא קבוצת מודעות/חברתית כללית) - נבדק מחדש בכל סנכרון

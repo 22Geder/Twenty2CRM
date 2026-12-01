@@ -1,7 +1,8 @@
 "use client"
 
 import { useEffect, useMemo, useState } from "react"
-import { Loader2, MapPin, Check, X, Search, Briefcase } from "lucide-react"
+import { useSearchParams } from "next/navigation"
+import { Loader2, MapPin, Check, X, Search, Briefcase, Sparkles, Image as ImageIcon } from "lucide-react"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -14,6 +15,7 @@ type Group = {
   name: string
   url: string
   memberCount: number | null
+  imageUrl: string | null
   city: string | null
   cityManuallySet: boolean
   isJobRelated: boolean
@@ -22,13 +24,16 @@ type Group = {
 }
 
 export default function FacebookGroupsListPage() {
+  const searchParams = useSearchParams()
   const [groups, setGroups] = useState<Group[]>([])
   const [loading, setLoading] = useState(true)
-  const [search, setSearch] = useState("")
+  const [search, setSearch] = useState(() => searchParams.get("q") ?? "")
   const [jobRelatedOnly, setJobRelatedOnly] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editingCity, setEditingCity] = useState("")
   const [saving, setSaving] = useState(false)
+  const [generatingTemplates, setGeneratingTemplates] = useState(false)
+  const [templatesMessage, setTemplatesMessage] = useState<string | null>(null)
 
   const load = () => {
     setLoading(true)
@@ -71,6 +76,25 @@ export default function FacebookGroupsListPage() {
   const jobRelatedGroups = useMemo(() => groups.filter((g) => g.isJobRelated), [groups])
   const taggedJobRelatedCount = useMemo(() => jobRelatedGroups.filter((g) => g.city).length, [jobRelatedGroups])
 
+  const generateCityTemplates = async () => {
+    setGeneratingTemplates(true)
+    setTemplatesMessage(null)
+    try {
+      const response = await fetch("/api/facebook/group-templates/auto-generate-by-city", { method: "POST" })
+      const data = await response.json()
+      if (!response.ok) {
+        setTemplatesMessage(data.error || "יצירת התבניות נכשלה")
+        return
+      }
+      const cityCount = data.templates?.length ?? 0
+      setTemplatesMessage(cityCount > 0 ? `הוכנו ${cityCount} תבניות קבוצות מוכנות - אחת לכל עיר, במסך "תבניות"` : "לא נמצאו קבוצות דרושים מתויגות לעיר - סנכרן ותייג קבוצות קודם")
+    } catch {
+      setTemplatesMessage("יצירת התבניות נכשלה")
+    } finally {
+      setGeneratingTemplates(false)
+    }
+  }
+
   // ספירה מדויקת לפי עיר - רק בין קבוצות דרושים, מחושבת מחדש בכל טעינה (לא נשמרת/מיושנת) כדי לשקף תמיד את המצב העדכני.
   const cityBreakdown = useMemo(() => {
     const counts = new Map<string, number>()
@@ -99,13 +123,20 @@ export default function FacebookGroupsListPage() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
-          <div className="flex flex-wrap items-center gap-3">
-            <Badge variant="secondary">{groups.length} קבוצות סה&quot;כ</Badge>
-            <Badge variant={jobRelatedGroups.length > 0 ? "default" : "secondary"} className="gap-1">
-              <Briefcase className="h-3 w-3" /> {jobRelatedGroups.length} קבוצות דרושים
-            </Badge>
-            <Badge variant={taggedJobRelatedCount > 0 ? "default" : "secondary"}>{taggedJobRelatedCount} מתוכן מתויגות לעיר</Badge>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <Badge variant="secondary">{groups.length} קבוצות סה&quot;כ</Badge>
+              <Badge variant={jobRelatedGroups.length > 0 ? "default" : "secondary"} className="gap-1">
+                <Briefcase className="h-3 w-3" /> {jobRelatedGroups.length} קבוצות דרושים
+              </Badge>
+              <Badge variant={taggedJobRelatedCount > 0 ? "default" : "secondary"}>{taggedJobRelatedCount} מתוכן מתויגות לעיר</Badge>
+            </div>
+            <Button size="sm" variant="outline" className="gap-1.5" onClick={generateCityTemplates} disabled={generatingTemplates}>
+              {generatingTemplates ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+              הכן תבניות קבוצות לפי עיר
+            </Button>
           </div>
+          {templatesMessage && <p className="text-xs text-[var(--text-muted)]">{templatesMessage}</p>}
           {cityBreakdown.length > 0 && (
             <div className="flex flex-wrap gap-1.5 border-t border-slate-100 pt-3">
               {cityBreakdown.map(([city, count]) => (
@@ -136,19 +167,29 @@ export default function FacebookGroupsListPage() {
         {filtered.map((group) => (
           <Card key={group.id}>
             <CardContent className="flex items-center justify-between gap-3 py-3">
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
-                  <p className="truncate font-medium text-[var(--text-strong)]">{group.name}</p>
-                  {group.isJobRelated && (
-                    <Badge variant="outline" className="shrink-0 gap-1 text-xs">
-                      <Briefcase className="h-3 w-3" /> דרושים
-                    </Badge>
-                  )}
+              <div className="flex min-w-0 flex-1 items-center gap-3">
+                {group.imageUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element -- תמונות מ-CDN חיצוני של פייסבוק, לא קובץ מקומי
+                  <img src={group.imageUrl} alt="" className="h-10 w-10 shrink-0 rounded-xl object-cover" referrerPolicy="no-referrer" />
+                ) : (
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-100">
+                    <ImageIcon className="h-4 w-4 text-[var(--text-muted)]" />
+                  </div>
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <p className="truncate font-medium text-[var(--text-strong)]">{group.name}</p>
+                    {group.isJobRelated && (
+                      <Badge variant="outline" className="shrink-0 gap-1 text-xs">
+                        <Briefcase className="h-3 w-3" /> דרושים
+                      </Badge>
+                    )}
+                  </div>
+                  <p className="text-xs text-[var(--text-muted)]">
+                    {group.memberCount ? `${group.memberCount.toLocaleString("he-IL")} חברים` : ""}
+                    {!group.active && <span className="mr-2 text-amber-600">לא פעילה</span>}
+                  </p>
                 </div>
-                <p className="text-xs text-[var(--text-muted)]">
-                  {group.memberCount ? `${group.memberCount.toLocaleString("he-IL")} חברים` : ""}
-                  {!group.active && <span className="mr-2 text-amber-600">לא פעילה</span>}
-                </p>
               </div>
 
               {editingId === group.id ? (

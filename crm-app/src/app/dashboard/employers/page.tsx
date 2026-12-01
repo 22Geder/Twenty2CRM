@@ -2,13 +2,14 @@
 
 import { useEffect, useState } from "react"
 import Link from "next/link"
+import { useSession } from "next-auth/react"
 import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import {
-  Plus, Search, Building2, Phone, Mail, Globe, Briefcase,
+  Plus, Search, Building2, Phone, Mail, Globe, Briefcase, MessageSquarePlus,
   X, Save, Tag, ChevronLeft, Pencil, Loader2, ImageIcon, ImageOff, ArrowDownAZ
 } from "lucide-react"
 import { EmployerLogo, EmployerLogoUploader } from "@/components/employer-logo"
@@ -33,6 +34,8 @@ interface Employer {
 }
 
 export default function EmployersModernPage() {
+  const { data: session } = useSession()
+  const isAdmin = session?.user?.role === "ADMIN"
   const [employers, setEmployers] = useState<Employer[]>([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState("")
@@ -190,13 +193,24 @@ export default function EmployersModernPage() {
             </p>
           </div>
         </div>
-        <button
-          onClick={openCreate}
-          className="t22-btn-primary inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold"
-        >
-          <Plus className="h-5 w-5" />
-          <span className="hidden sm:inline">הוסף לקוח חדש</span>
-        </button>
+        <div className="flex items-center gap-2">
+          {isAdmin && (
+            <Link
+              href="/dashboard/employers/client-outreach"
+              className="t22-btn-outline inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold"
+            >
+              <MessageSquarePlus className="h-5 w-5" />
+              <span className="hidden sm:inline">גיוס לקוחות חדשים</span>
+            </Link>
+          )}
+          <button
+            onClick={openCreate}
+            className="t22-btn-primary inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold"
+          >
+            <Plus className="h-5 w-5" />
+            <span className="hidden sm:inline">הוסף לקוח חדש</span>
+          </button>
+        </div>
       </div>
 
       {/* Modern Clean Stats */}

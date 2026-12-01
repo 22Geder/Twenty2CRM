@@ -9,7 +9,7 @@ import { motion } from "framer-motion"
 import { getActiveNavigationHref } from "@/components/ui/dashboard-navigation"
 import { dashboardNavGroups, type DashboardNavItem } from "@/components/ui/dashboard-nav-items"
 import { 
-  Clock, ChevronLeft, ChevronRight, LogOut, Shield
+  Clock, ChevronLeft, ChevronRight, LogOut, Shield, MessageSquarePlus
 } from "lucide-react"
 
 type NavItem = DashboardNavItem
@@ -73,10 +73,17 @@ export function Sidebar() {
   const firstName = fullName.split(' ')[0] || 'משתמש'
   const initials = fullName.split(' ').map((n: string) => n[0]).join('').toUpperCase().slice(0, 2) || 'U'
   const isAdmin = session?.user?.email === 'office@hr22group.com'
+  const isAdminRole = session?.user?.role === 'ADMIN'
 
   // בנה את קבוצות הניווט דינמית - כפתור אדמין רק לאדמין
   const dynamicNavGroups = [
     ...navGroups,
+    ...(isAdminRole ? [{
+      label: "פיתוח עסקי",
+      items: [
+        { name: "גיוס לקוחות חדשים", href: "/dashboard/employers/client-outreach", icon: MessageSquarePlus, color: "#F59E0B" } as NavItem,
+      ]
+    }] : []),
     ...(isAdmin ? [{
       label: "אדמין",
       items: [

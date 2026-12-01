@@ -84,9 +84,29 @@ export async function register() {
       timezone: 'Asia/Jerusalem'
     });
 
+    // 📣 תור "גיוס לקוחות חדשים" (וואטסאפ אוטומטי) - כל 5 דקות, שולח יעדים שהגיע זמנם
+    cron.schedule('*/5 * * * *', async () => {
+      try {
+        const response = await fetch(`${baseUrl}/api/cron/whatsapp-web-queue`, {
+          method: 'GET',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(process.env.CRON_SECRET ? { 'X-Cron-Secret': process.env.CRON_SECRET } : {}),
+          },
+        });
+        const result = await response.json();
+        if (result.processed) {
+          console.log(`📣 WhatsApp outreach queue: ${result.sent} sent, ${result.failed} failed`);
+        }
+      } catch (error) {
+        console.error('❌ Failed to process WhatsApp outreach queue:', error);
+      }
+    });
+
     console.log('✅ Cron jobs scheduled:');
     console.log('   📅 Interview reminders: Every day at 7:00 AM (Israel time)');
     console.log('   🔄 In-process updates: Every 4 hours (8:00, 12:00, 16:00, 20:00)');
     console.log('   ⏰ Weekly process check: Every Monday at 9:00 AM (Israel time)');
+    console.log('   📣 WhatsApp outreach queue: Every 5 minutes');
   }
 }

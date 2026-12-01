@@ -28,6 +28,15 @@ describe("detectIsraeliCityInText", () => {
     // "גת" הוא יישוב אמיתי, אבל "דיגיטל" לא אמור להיחשב כהתאמה
     expect(detectIsraeliCityInText("קבוצת שיווק דיגיטלי ומדיה")).toBeNull()
   })
+
+  it("מזהה עיר גם כשמילת יחס עברית נדבקת לה ישירות (ב/ל/מ/ו/ה/כ/ש ללא רווח)", () => {
+    expect(detectIsraeliCityInText("דרושים - עבודות בחיפה והסביבה")).toBe("חיפה")
+    expect(detectIsraeliCityInText("משרות לאשדוד והסביבה")).toBe("אשדוד")
+    expect(detectIsraeliCityInText("דירות מרמת גן למכירה")).toBe("רמת גן")
+    expect(detectIsraeliCityInText("עבודה ושבתל אביב וגם במרכז")).toBe("תל אביב")
+    // ודא שגם עיר שמתחילה באחת מאותיות היחס עצמן עדיין מזוהה נכון ללא קידומת (אין רווח לפניה)
+    expect(detectIsraeliCityInText("קבוצת דרושים באר שבע והדרום")).toBe("באר שבע")
+  })
 })
 
 describe("looksLikeJobRelatedGroup", () => {

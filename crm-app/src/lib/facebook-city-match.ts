@@ -12,15 +12,22 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
+// מילות יחס עבריות (ב/ל/מ/ו/ה/כ/ש) נדבקות ישירות לשם העיר ללא רווח ("בחיפה", "לאשדוד", "ושברמת גן") - זו
+// צורת כתיבה תקנית וקיימת, לא טעות. בלי הקלה הזו, גבול-המילה הנוקשה היה מפספס המון אזכורי ערים אמיתיים.
+// עד 3 תווי-יחס נדבקים (למשל "ושב" ב"ושבחיפה") מכוסים - שרשור ארוך יותר נדיר ואינו נתמך בכוונה לשמור על דיוק.
+const HEBREW_PREFIX_PARTICLES = "בלמוהכש"
+const PREFIX_PATTERN = `(?:[${HEBREW_PREFIX_PARTICLES}]{0,3})`
+
 // ממוינים מהארוך לקצר - כך ש"תל אביב יפו" ייבדק לפני "תל אביב", וההתאמה הספציפית ביותר תוחזר.
 // לכל יישוב - ביטוי רגולרי עם גבולות מילה (lookaround על \p{L}/\p{N}) כדי שהעיר תזוהה רק כמילה/ביטוי שלמים
-// בטקסט (למשל "דן" יזוהה רק כמילה עצמאית, לא כחלק מתוך מילה ארוכה יותר) - נבנה פעם אחת בטעינת המודול.
+// בטקסט (למשל "דן" יזוהה רק כמילה עצמאית, לא כחלק מתוך מילה ארוכה יותר), אך עם הקלה למילות יחס נדבקות -
+// נבנה פעם אחת בטעינת המודול.
 const CANDIDATE_PATTERNS: Array<{ name: string; pattern: RegExp }> = ALL_ISRAEL_LOCALITIES
   .filter((name) => name.length >= MIN_LOCALITY_LENGTH)
   .sort((a, b) => b.length - a.length)
   .map((name) => ({
     name,
-    pattern: new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(name)}(?![\\p{L}\\p{N}])`, "u"),
+    pattern: new RegExp(`(?<![\\p{L}\\p{N}])${PREFIX_PATTERN}${escapeRegExp(name)}(?![\\p{L}\\p{N}])`, "u"),
   }))
 
 /**

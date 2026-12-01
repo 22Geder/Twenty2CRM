@@ -112,9 +112,14 @@ export async function scrapeJoinedGroups(context: BrowserContext): Promise<Scrap
       const name = (await link.innerText({ timeout: 2000 }).catch(() => ""))?.trim()
       if (!name) continue
       // תמונת הקבוצה (תמונת כיסוי/תמונה ממוזערת) - best-effort, לא קריטי אם לא נמצאת.
-      // timeout קצר חובה כאן: ברירת המחדל של Playwright (30 שניות) הייתה תוקעת את כל הסנכרון לשעות
-      // כשלא נמצאה תמונה עבור מאות קבוצות ברצף (כל כישלון היה ממתין 30 שניות לפני שעובר הלאה).
-      const imageUrl = (await link.locator("img").first().getAttribute("src", { timeout: 1500 }).catch(() => null)) || undefined
+      // קריאה ישירה ל-DOM דרך evaluate() (לא locator().getAttribute()) בכוונה: locator ממתין ל"actionability"
+      // ומחכה עד timeout מלא בכל פעם שאין img בכלל - עם מאות קבוצות ברצף זו הייתה "מס" של דקות ארוכות על
+      // כל סנכרון (גם אחרי שתוקן ל-1500ms/קבוצה - ראה היסטוריית התיקון). evaluate() קורא את ה-DOM הקיים מיידית
+      // ללא המתנה מובנית, ולכן לא "משלם" timeout בכלל כשלא נמצאה תמונה.
+      const linkHandle = await link.elementHandle({ timeout: 1000 }).catch(() => null)
+      const imageUrl = linkHandle
+        ? ((await linkHandle.evaluate((el) => el.querySelector("img")?.getAttribute("src") ?? null).catch(() => null)) || undefined)
+        : undefined
       seen.set(facebookGroupId, {
         facebookGroupId,
         name,

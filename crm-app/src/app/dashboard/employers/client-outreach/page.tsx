@@ -155,10 +155,6 @@ export default function ClientOutreachPage() {
   const [importing, setImporting] = useState(false)
   const [importMessage, setImportMessage] = useState<string | null>(null)
 
-  const [interestedLeads, setInterestedLeads] = useState<Lead[]>([])
-  const [interestedLoading, setInterestedLoading] = useState(false)
-  const [followUpUpdatingId, setFollowUpUpdatingId] = useState<string | null>(null)
-
   const fetchLeads = (status: LeadStatus = leadStatusFilter) => {
     setLeadsLoading(true)
     fetch(`/api/client-leads?status=${status}&limit=200`)
@@ -171,41 +167,10 @@ export default function ClientOutreachPage() {
       .finally(() => setLeadsLoading(false))
   }
 
-  // מי אמר "כן" בשיחת הבוט הקולי - מסך מעקב ייעודי לאדמינים (voiceCallInterested=true)
-  const fetchInterestedLeads = () => {
-    setInterestedLoading(true)
-    fetch(`/api/client-leads?voiceInterested=true&limit=200`)
-      .then((res) => res.json())
-      .then((data: { leads: Lead[] }) => setInterestedLeads(data.leads || []))
-      .catch(() => {})
-      .finally(() => setInterestedLoading(false))
-  }
-
-  const toggleFollowedUp = async (lead: Lead) => {
-    setFollowUpUpdatingId(lead.id)
-    try {
-      await fetch(`/api/client-leads/${lead.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ voiceCallFollowedUp: !lead.voiceCallFollowedUp }),
-      })
-      fetchInterestedLeads()
-    } catch {
-      // התעלמות - אפשר לנסות שוב מהרשימה
-    } finally {
-      setFollowUpUpdatingId(null)
-    }
-  }
-
   useEffect(() => {
     fetchLeads(leadStatusFilter)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [leadStatusFilter])
-
-  useEffect(() => {
-    fetchInterestedLeads()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
 
   useEffect(() => {
     fetch("/api/send-client-whatsapp")
@@ -499,6 +464,12 @@ export default function ClientOutreachPage() {
           <Button variant="outline" size="sm">
             <ArrowRight className="h-4 w-4" />
             חזרה למעסיקים
+          </Button>
+        </Link>
+        <Link href="/dashboard/employers/voice-leads">
+          <Button variant="outline" size="sm">
+            <Phone className="h-4 w-4" />
+            מעקב שיחות בוט ←
           </Button>
         </Link>
       </div>
@@ -881,69 +852,6 @@ export default function ClientOutreachPage() {
               </div>
             ))}
           </div>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between gap-2">
-          <div>
-            <CardTitle className="flex items-center gap-2">
-              <CheckCircle2 className="h-5 w-5 text-emerald-600" />
-              מי אמר "כן" בשיחת הבוט - מעקב
-            </CardTitle>
-            <CardDescription>
-              מעסיקים שהביעו עניין (ענו "כן") בשיחת מכירות קולית אוטומטית. סמנו "טופל" אחרי שחזרתם אליהם בפועל.
-              מסך זה מוצג לאדמינים בלבד.
-            </CardDescription>
-          </div>
-          <Button variant="outline" size="sm" onClick={fetchInterestedLeads} disabled={interestedLoading}>
-            <RefreshCw className={`h-4 w-4 ${interestedLoading ? "animate-spin" : ""}`} />
-          </Button>
-        </CardHeader>
-        <CardContent className="space-y-1 max-h-96 overflow-y-auto">
-          {interestedLeads.length === 0 && !interestedLoading && (
-            <p className="text-sm text-slate-400">אין עדיין לידים שאמרו "כן" בשיחת בוט קולי.</p>
-          )}
-          {interestedLeads.map((lead) => (
-            <div
-              key={lead.id}
-              className="flex items-center justify-between gap-2 text-sm border-b py-2"
-            >
-              <div className="min-w-0">
-                <p className="font-medium truncate">{lead.name || "ללא שם"}</p>
-                <p className="text-slate-500 truncate">{lead.phone || lead.email}</p>
-                {lead.voiceCallAt && (
-                  <p className="text-xs text-slate-400">
-                    שיחה: {new Date(lead.voiceCallAt).toLocaleDateString("he-IL")}
-                  </p>
-                )}
-                {lead.notes && (
-                  <p className="text-xs text-slate-500 truncate" title={lead.notes}>
-                    {lead.notes.split("\n").slice(-1)[0]}
-                  </p>
-                )}
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <Badge variant={lead.voiceCallFollowedUp ? "default" : "outline"}>
-                  {lead.voiceCallFollowedUp ? "טופל" : "ממתין למעקב"}
-                </Badge>
-                <Button
-                  size="sm"
-                  variant={lead.voiceCallFollowedUp ? "ghost" : "default"}
-                  onClick={() => toggleFollowedUp(lead)}
-                  disabled={followUpUpdatingId === lead.id}
-                >
-                  {followUpUpdatingId === lead.id ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : lead.voiceCallFollowedUp ? (
-                    "בטל סימון"
-                  ) : (
-                    "סמן כטופל"
-                  )}
-                </Button>
-              </div>
-            </div>
-          ))}
         </CardContent>
       </Card>
 

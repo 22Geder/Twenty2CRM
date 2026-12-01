@@ -9,7 +9,7 @@ import { motion } from "framer-motion"
 import { getActiveNavigationHref } from "@/components/ui/dashboard-navigation"
 import { dashboardNavGroups, type DashboardNavItem } from "@/components/ui/dashboard-nav-items"
 import { 
-  Clock, ChevronLeft, ChevronRight, LogOut, Shield, MessageSquarePlus
+  Clock, ChevronLeft, ChevronRight, LogOut, Shield, MessageSquarePlus, Phone
 } from "lucide-react"
 
 type NavItem = DashboardNavItem
@@ -82,6 +82,7 @@ export function Sidebar() {
       label: "פיתוח עסקי",
       items: [
         { name: "גיוס לקוחות חדשים", href: "/dashboard/employers/client-outreach", icon: MessageSquarePlus, color: "#F59E0B" } as NavItem,
+        { name: "מעקב שיחות בוט", href: "/dashboard/employers/voice-leads", icon: Phone, color: "#0EA5E9" } as NavItem,
       ]
     }] : []),
     ...(isAdmin ? [{

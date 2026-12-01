@@ -103,16 +103,18 @@ export async function scrapeJoinedGroups(context: BrowserContext): Promise<Scrap
 
     for (let i = 0; i < count; i++) {
       const link = groupLinks.nth(i)
-      const href = await link.getAttribute("href")
+      const href = await link.getAttribute("href", { timeout: 2000 }).catch(() => null)
       if (!href) continue
       const match = href.match(/\/groups\/([^/?]+)/)
       if (!match) continue
       const facebookGroupId = match[1]
       if (seen.has(facebookGroupId)) continue
-      const name = (await link.innerText().catch(() => ""))?.trim()
+      const name = (await link.innerText({ timeout: 2000 }).catch(() => ""))?.trim()
       if (!name) continue
       // תמונת הקבוצה (תמונת כיסוי/תמונה ממוזערת) - best-effort, לא קריטי אם לא נמצאת.
-      const imageUrl = (await link.locator("img").first().getAttribute("src").catch(() => null)) || undefined
+      // timeout קצר חובה כאן: ברירת המחדל של Playwright (30 שניות) הייתה תוקעת את כל הסנכרון לשעות
+      // כשלא נמצאה תמונה עבור מאות קבוצות ברצף (כל כישלון היה ממתין 30 שניות לפני שעובר הלאה).
+      const imageUrl = (await link.locator("img").first().getAttribute("src", { timeout: 1500 }).catch(() => null)) || undefined
       seen.set(facebookGroupId, {
         facebookGroupId,
         name,

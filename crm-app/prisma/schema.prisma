@@ -598,9 +598,29 @@ model ClientLead {
   voiceCallFollowedUp   Boolean   @default(false) // האם מגייס אנושי כבר חזר אליו בפועל אחרי "כן"
   voiceCallFollowedUpAt DateTime?
 
+  // מעקב טיפול בליד (טבלת הלידים) + הרצה אוטומטית של מיילים ושיחות
+  jobType              String?   // תחום / סוג עבודה
+  seekingWorkers       Boolean?  // האם אמרו שמחפשים עובדים (null = לא ידוע)
+  followUpAt           DateTime? // מתי לחזור אליו
+  handled              Boolean   @default(false) // טופל ע"י מגייס
+  handledAt            DateTime?
+  recruitedAt          DateTime? // גויס כלקוח
+  emailSentAt          DateTime? // מתי נשלח אליו מייל פנייה
+  autoCallEnabled      Boolean   @default(false) // נכנס לתור החיוג האוטומטי
+  voiceCallAttemptedAt DateTime? // מתי המערכת חייגה אליו (גם אם לא היה מענה)
+
   @@index([status])
   @@index([createdAt])
   @@index([voiceCallInterested])
+  @@index([followUpAt])
+  @@index([voiceCallAttemptedAt])
+}
+
+// הגדרות הרצה אוטומטית של גיוס לקוחות (למשל השהיית מיילים/שיחות) - מפתח/ערך
+model ClientOutreachSetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
 }
 
 // תור שליחת מייל מתוזמנת ל"קמפיין" גיוס לקוחות - שולח הודעה אחת כל כמה דקות

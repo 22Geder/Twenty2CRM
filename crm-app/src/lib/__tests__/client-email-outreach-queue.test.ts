@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import {
   computeWorkBreakSchedule,
   getIsraelParts,
+  isIsraelWorkDay,
   israelWallTimeToDate,
   normalizeEmailQueueTargets,
   startOfIsraelDay,
@@ -94,6 +95,27 @@ describe("computeWorkBreakSchedule", () => {
     const times = computeWorkBreakSchedule(51, new Date("2026-06-30T05:00:00Z"))
     const p = getIsraelParts(times[50])
     expect([p.month, p.day, p.hour]).toEqual([7, 1, 8])
+  })
+
+  it("מדלג על שישי ושבת: מה שלא נכנס ביום חמישי ממשיך ביום ראשון", () => {
+    // 18.6.2026 הוא יום חמישי; 21.6.2026 הוא יום ראשון
+    const times = computeWorkBreakSchedule(51, new Date("2026-06-18T05:00:00Z"))
+    expect(il(times[49]).day).toBe(18)
+    expect(il(times[50])).toMatchObject({ day: 21, hour: 8, minute: 0 })
+  })
+
+  it("רשימה שמוזנת בשבת מתחילה ביום ראשון בבוקר", () => {
+    const times = computeWorkBreakSchedule(1, new Date("2026-06-20T09:00:00Z")) // שבת 12:00 בישראל
+    expect(il(times[0])).toMatchObject({ day: 21, hour: 8, minute: 0 })
+  })
+
+  it("isIsraelWorkDay: א'-ה' כן, שישי ושבת לא", () => {
+    expect(isIsraelWorkDay(new Date("2026-06-18T09:00:00Z"))).toBe(true) // חמישי
+    expect(isIsraelWorkDay(new Date("2026-06-19T09:00:00Z"))).toBe(false) // שישי
+    expect(isIsraelWorkDay(new Date("2026-06-20T09:00:00Z"))).toBe(false) // שבת
+    expect(isIsraelWorkDay(new Date("2026-06-21T09:00:00Z"))).toBe(true) // ראשון
+    // מוצאי שבת 23:30 UTC = כבר יום ראשון 02:30 בישראל
+    expect(isIsraelWorkDay(new Date("2026-06-20T23:30:00Z"))).toBe(true)
   })
 
   it("מחזיר מערך ריק עבור count<=0", () => {

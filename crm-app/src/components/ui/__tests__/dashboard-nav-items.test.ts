@@ -56,7 +56,7 @@ describe("dashboardNavItems", () => {
     expect(dashboardNavGroups.map((group) => group.label)).toEqual([
       "ניהול",
       "כלים",
-      "שיווק",
+      "שיווק וגיוס לקוחות",
       "מייל ויומן",
       "מערכת",
     ])

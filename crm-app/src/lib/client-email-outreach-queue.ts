@@ -10,6 +10,7 @@
 import { prisma } from './prisma'
 import { isValidEmail, maskEmail } from './client-outreach'
 import { sendViaGmailApi } from './gmail-send'
+import { getOutreachAutomationSettings } from './client-outreach-settings'
 
 export const DEFAULT_DAILY_START_HOUR = 8
 export const DEFAULT_DAILY_END_HOUR = 19
@@ -71,6 +72,19 @@ export function israelWallTimeToDate(year: number, month: number, day: number, h
 export function startOfIsraelDay(date: Date = new Date()): Date {
   const p = getIsraelParts(date)
   return israelWallTimeToDate(p.year, p.month, p.day, 0)
+}
+
+// ימי פעילות: ראשון עד חמישי. לא פונים לעסקים בשישי ובשבת.
+const WORK_DAYS = [0, 1, 2, 3, 4]
+
+function isWorkDate(year: number, month: number, day: number): boolean {
+  return WORK_DAYS.includes(new Date(Date.UTC(year, month - 1, day)).getUTCDay())
+}
+
+/** האם הרגע הנתון נופל ביום פעילות (א'-ה') לפי שעון ישראל. */
+export function isIsraelWorkDay(date: Date = new Date()): boolean {
+  const p = getIsraelParts(date)
+  return isWorkDate(p.year, p.month, p.day)
 }
 
 export interface WorkBreakScheduleOptions {
@@ -141,6 +155,7 @@ export function computeWorkBreakSchedule(
   const MAX_SAFETY_DAYS = 3650 // הגנה קיצונית מפני לולאה אינסופית - לא אמור לקרות בפועל
 
   for (let dayOffset = 0; times.length < count && dayOffset < MAX_SAFETY_DAYS; dayOffset++) {
+    if (!isWorkDate(first.year, first.month, first.day + dayOffset)) continue
     let remainingToday = opts.dailyLimit - (dayOffset === 0 ? opts.usedOnFirstDay : 0)
     if (remainingToday <= 0) continue
 
@@ -273,6 +288,12 @@ async function sendOneQueuedEmail(item: {
     return { status: 'skipped', reason: 'ליד מסומן כלא רלוונטי' }
   }
 
+  // בדיקה נוספת רגע לפני השליחה: אם הליד כבר קיבל מייל פנייה (למשל בשליחה מיידית
+  // אחרי שנכנס לתור), לא שולחים לו שוב.
+  if (existingLead?.emailSentAt) {
+    return { status: 'skipped', reason: 'הליד כבר קיבל מייל פנייה' }
+  }
+
   const html = `
     <div dir="rtl" style="font-family: Arial, sans-serif; font-size: 16px; line-height: 1.6;">
       ${item.message.replace(/\n/g, '<br>')}
@@ -291,11 +312,13 @@ async function sendOneQueuedEmail(item: {
           source: 'email_send',
           status: 'contacted',
           lastContactedAt: new Date(),
+          emailSentAt: new Date(),
         },
         update: {
           name: existingLead?.name || item.targetName,
           status: !existingLead || existingLead.status === 'new' ? 'contacted' : existingLead.status,
           lastContactedAt: new Date(),
+          emailSentAt: new Date(),
         },
       })
       .catch(() => {})
@@ -345,14 +368,24 @@ export async function processDueClientEmailOutreachQueue(now: Date = new Date())
   const idle = { processed: 0, sent: 0, failed: 0, skipped: 0 }
 
   const { hour } = getIsraelParts(now)
+  if (!isIsraelWorkDay(now)) {
+    return { ...idle, skippedReason: 'not a work day' }
+  }
   if (hour < DEFAULT_DAILY_START_HOUR || hour >= DEFAULT_DAILY_END_HOUR) {
     return { ...idle, skippedReason: 'outside working hours' }
   }
 
+  const settings = await getOutreachAutomationSettings()
+  if (settings.emailPaused) {
+    return { ...idle, skippedReason: 'paused' }
+  }
+
+  // פריט שנתקע באמצע שליחה (קריסת שרת) מסומן כנכשל ולא נשלח שוב, כדי שלקוח
+  // לעולם לא יקבל את אותו מייל פעמיים.
   const staleCutoff = new Date(now.getTime() - 10 * 60 * 1000)
   await prisma.clientEmailOutreachQueueItem.updateMany({
     where: { status: 'PROCESSING', scheduledAt: { lte: staleCutoff } },
-    data: { status: 'QUEUED' },
+    data: { status: 'FAILED', errorReason: 'נתקע באמצע שליחה', sentAt: now },
   })
 
   const sentToday = await prisma.clientEmailOutreachQueueItem.count({
@@ -360,6 +393,17 @@ export async function processDueClientEmailOutreachQueue(now: Date = new Date())
   })
   if (sentToday >= DEFAULT_DAILY_LIMIT) {
     return { ...idle, skippedReason: 'daily limit reached' }
+  }
+
+  // שומר על המרווח בין מיילים גם כשיש צבר (למשל אחרי השהיה), כדי שלא ייצאו ברצף.
+  const lastSent = await prisma.clientEmailOutreachQueueItem.findFirst({
+    where: { status: 'SENT', sentAt: { not: null } },
+    orderBy: { sentAt: 'desc' },
+    select: { sentAt: true },
+  })
+  const minGapMs = DEFAULT_INTERVAL_MINUTES * 60000 - 30000
+  if (lastSent?.sentAt && now.getTime() - lastSent.sentAt.getTime() < minGapMs) {
+    return { ...idle, skippedReason: 'waiting for interval' }
   }
 
   const dueItems = await prisma.clientEmailOutreachQueueItem.findMany({

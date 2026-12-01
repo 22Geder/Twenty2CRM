@@ -190,11 +190,13 @@ export async function POST(request: NextRequest) {
                   source: "email_send",
                   status: "contacted",
                   lastContactedAt: new Date(),
+                  emailSentAt: new Date(),
                 },
                 update: {
                   name: existingLead?.name || target.name || null,
                   status: !existingLead || existingLead.status === "new" ? "contacted" : existingLead.status,
                   lastContactedAt: new Date(),
+                  emailSentAt: new Date(),
                 },
               })
               .catch(() => {})

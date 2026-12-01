@@ -26,6 +26,11 @@ function hasSmtpConfig(): boolean {
   return !!(process.env.SMTP_USER && smtpPassword())
 }
 
+/** בודק אם קיימת תשתית שליחת מייל מוגדרת (Resend או SMTP), לשימוש בבדיקות סטטוס ב-UI. */
+export function isCrmEmailConfigured(): boolean {
+  return Boolean(getResendApiKey()) || hasSmtpConfig()
+}
+
 function errorMessage(err: unknown): string {
   if (!err) return 'unknown error'
   if (err instanceof Error) return err.message

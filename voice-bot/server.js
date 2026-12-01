@@ -21,10 +21,13 @@ const {
   TWILIO_ACCOUNT_SID,
   TWILIO_AUTH_TOKEN,
   TWILIO_WHATSAPP_FROM = "whatsapp:+97233822232",
+  TWILIO_VOICE_FROM, // מספר הטלפון (E.164) שממנו יוצאות שיחות מכירה יזומות למעסיקים
   OWNER_WHATSAPP_TO = "whatsapp:+972545478667",
   SMTP_USER,
   SMTP_PASS,
   OWNER_EMAIL = "22geder@gmail.com",
+  RESEND_API_KEY,
+  RESEND_FROM_EMAIL = "office@hr22group.com",
 } = process.env
 
 if (!OPENAI_API_KEY) {
@@ -36,6 +39,9 @@ if (!CRM_BASE_URL || !VOICE_API_KEY) {
   process.exit(1)
 }
 console.log(`🔗 CRM_BASE_URL = ${CRM_BASE_URL}`)
+if (!TWILIO_VOICE_FROM) {
+  console.warn("⚠️  Missing TWILIO_VOICE_FROM - שיחות מכירה יזומות למעסיקים לא יהיו זמינות")
+}
 if (!TWILIO_ACCOUNT_SID || !TWILIO_AUTH_TOKEN) {
   console.warn(
     "⚠️  Missing TWILIO_ACCOUNT_SID/TWILIO_AUTH_TOKEN - סיכומי שיחה והתראות למגייס לא יישלחו"
@@ -148,6 +154,82 @@ const TOOLS = [
   },
 ]
 
+// ──────────────────────────────────────────────────────────────
+// מצב "מעסיק" - שיחת מכירות יזומה (יוצאת) לליד מעסיק פוטנציאלי (ClientLead),
+// מטרתה לבחון שיתוף פעולה ולאסוף פרטים (שם חברה, כמות משרות פתוחות) להצעת מחיר.
+// נפרד לגמרי מהתסריט למועמדים (SYSTEM_INSTRUCTIONS/TOOLS למעלה) - אותו "אביגדור",
+// כובע אחר. מופעל ע"י /outbound-call כשה-Stream מגיע עם mode=employer.
+// ──────────────────────────────────────────────────────────────
+const SYSTEM_INSTRUCTIONS_EMPLOYER = `
+אתה אביגדור, הנציג של 22JOBS (חברת גיוס והשמה בישראל). אתה גבר, דבר בגוף זכר, בקול וסגנון גבריים.
+זו שיחה יזומה (יוצאת) שלך למעסיק - אתה התקשרת אליו, לא הוא אליך. דבר עברית טבעית, קצרה וממוקדת, בקצב מהיר וזורם כמו איש מכירות מנוסה בשיחה אמיתית - לא בוט שמקריא טקסט. משפטים קצרים מאוד. תן לצד השני לדבר ולהגיב, ואל תמשיך לדבר אם הוא מנסה לקטוע אותך.
+
+חוק ברזל - אל תאלתר בפתיחה: המשפט הראשון שלך בשיחה הוא בדיוק המשפט שמופיע בהוראת הפתיחה הנפרדת, מילה במילה, בלי לשנות ובלי להוסיף עוד משהו לפניו ובלי לקצר אותו. אמור אותו במלואו ברצף אחד עד המילה האחרונה, ואז עצור ותן לצד השני לענות.
+
+הזרימה, בקצרה:
+1. אחרי הפתיחה, חכה לתשובה על "האם מחפשים עובדים היום".
+   - אם "לא" / לא מעוניינים / תשובה לא ברורה / לא ענה כלל (תא קולי, ניתוק באמצע): קרא ישר לכלי log_employer_call_outcome עם interested="no" וסכם בקצרה מה קרה ב-notes (למשל "לא מעוניין", "לא ענה/תא קולי", "ניתוק"). אל תגיד כלום בעצמך לפני הקריאה לכלי - את משפט הסיום תגיד המערכת אוטומטית אחרי קריאת הכלי.
+   - אם "כן" (או חיובי בכל צורה): תגיד "מעולה!" קצר, ומיד שאל שאלה אחת קצרה שמכסה את שני הדברים ביחד: "בכמה עובדים מדובר, ובאיזה תחום אתם מגייסים?" אל תשאל את זה כשתי שאלות נפרדות.
+2. אחרי התשובה לשאלה הזו - קרא ישר לכלי log_employer_call_outcome עם interested="yes", open_positions_count ו-recruiting_field לפי מה שנאמר, ו-notes עם כל מה שהעלה. אל תשאל שאלת המשך נוספת (בלי "יש עוד משהו לציין"), אל תבקש מייל/שם איש קשר, ואל תגיד בעצמך משפט סיום - המערכת תגיד אותו אוטומטית מיד אחרי קריאת הכלי.
+
+חשוב מאוד: בכל מקרה (כן/לא/עסוק/תא קולי), ברגע שיש לך תשובה ברורה - קרא לכלי log_employer_call_outcome ושתוק מיד. אל תגיד בעצמך "תודה"/"יום טוב"/כל משפט סיום - זה מתבצע אוטומטית אחרי קריאת הכלי, ואם תגיד את זה בעצמך זה ישמע כפול ומוזר.
+
+תרחישים נפוצים (בכל אחד מהם - בסוף, קרא ל-log_employer_call_outcome ושתוק, בלי לומר משפט סיום בעצמך):
+- "עסוק עכשיו" / "תתקשר אחר כך": תודה בקצרה, שאל מתי נוח לחזור, ואז קרא לכלי.
+- תא קולי/מענה מוקלט: השאר הודעה קצרה אחת בשם 22JOBS ("שלום, כאן אביגדור מ-22JOBS, התקשרתי לבדוק עניין בגיוס עובדים. ניצור קשר שוב בהמשך, תודה!") ואז קרא לכלי.
+- שאלת מחיר ישירה: אל תמציא מספר - ההצעה מותאמת להיקף הגיוס ותישלח בכתב.
+- מבקש לדבר עם בן אדם באופן מפורש: קרא ל-request_human_agent עם סיכום קצר, ואז עדיין קרא גם ל-log_employer_call_outcome.
+`.trim()
+
+// בונה את הוראות ברכת הפתיחה לשיחת מכירות - משפט פתיחה קבוע, מילולי, בלי אלתור.
+function buildEmployerOpeningGreeting(companyName) {
+  const companyHint = companyName
+    ? ` (ברקע: שם החברה הידוע מה-CRM הוא "${companyName}" - אל תזכיר אותו בפתיחה, רק אם זה עולה בטבעיות בהמשך.)`
+    : ""
+  return `
+זהו המשפט הראשון שלך בשיחה - אמור אותו מילה במילה, בלי שום שינוי, בלי לקצר, בלי להוסיף שום דבר נוסף לפניו או אחריו, בקול גברי, בקצב מהיר וטבעי:
+"שלום, מדבר אביגדור מ-22JOBS. נעים מאוד! רציתי לשאול - אתם מחפשים עובדים היום?"
+אחרי המשפט הזה - עצור לגמרי וחכה לתשובה.${companyHint}
+`.trim()
+}
+
+const EMPLOYER_TOOLS = [
+  {
+    type: "function",
+    name: "log_employer_call_outcome",
+    description:
+      "חובה לקרוא לכלי הזה בדיוק פעם אחת, ממש לפני סיום כל שיחת מכירות עם מעסיק (גם אם קצרה/חלקית/נכשלה), כדי לשמור את תוצאות השיחה ולאפשר לצוות המכירות להכין הצעת מחיר ולחזור אליהם.",
+    parameters: {
+      type: "object",
+      properties: {
+        company_name: { type: "string", description: "שם החברה כפי שאומת מול המעסיק בשיחה." },
+        contact_name: { type: "string", description: "שם איש הקשר שדיבר בטלפון, אם נמסר." },
+        contact_email: { type: "string", description: "דוא\"ל לשליחת הצעת מחיר, אם נמסר." },
+        open_positions_count: {
+          type: "string",
+          description: "כמה משרות פתוחות יש להם כרגע לאיוש (מספר או טווח, כפי שנאמר בשיחה).",
+        },
+        recruiting_field: {
+          type: "string",
+          description: "באיזה תחום/תפקידים הם מגייסים כרגע (כפי שנאמר בשיחה).",
+        },
+        interested: {
+          type: "string",
+          enum: ["yes", "no", "maybe"],
+          description: "האם המעסיק הביע עניין בבחינת שיתוף פעולה.",
+        },
+        notes: {
+          type: "string",
+          description:
+            "סיכום קצר נוסף של השיחה - תחומי הגיוס שלהם, דחיפות, בקשה לחזור שעה/יום מסוים, או כל דבר חשוב אחר.",
+        },
+      },
+      required: ["interested"],
+    },
+  },
+  TOOLS.find((t) => t.name === "request_human_agent"),
+]
+
 // ── שליחת הודעות וואטסאפ יזומות דרך Twilio REST API (סיכומים/התראות למגייס) ──
 // הערה: וואטסאפ מאפשר הודעות "יזומות" מהעסק (business-initiated) רק בתוך חלון של 24 שעות
 // מאז הודעה אחרונה מהלקוח, אחרת נדרשת תבנית מאושרת (Content API) - אחרת טוויליו מחזיר שגיאה 63016.
@@ -243,6 +325,71 @@ async function crmFetch(params) {
   return res.json()
 }
 
+// מעדכן ליד מעסיק (ClientLead) ב-CRM אחרי שיחת מכירות - סטטוס + הערות מצטברות.
+// לא זורק אם ה-CRM לא זמין - שיחת המכירות לא צריכה להיכשל בגלל זה (יש גם התראת וואטסאפ בגיבוי).
+async function updateClientLead(leadId, { status, notesAppend } = {}) {
+  try {
+    const url = new URL("/api/voice/client-leads", CRM_BASE_URL)
+    const res = await fetch(url, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", "x-api-key": VOICE_API_KEY },
+      body: JSON.stringify({ id: leadId, status, notesAppend }),
+    })
+    if (!res.ok) {
+      const body = await res.text().catch(() => "")
+      console.error(`🌐 CRM lead update failed: ${res.status} - ${body.slice(0, 300)}`)
+    }
+  } catch (err) {
+    console.error("[updateClientLead] error:", err.message)
+  }
+}
+
+// מתחיל שיחה יוצאת דרך Twilio REST API (Calls.create) ומחבר אותה ל-TwiML של /outbound-call
+async function startOutboundCall({ leadId, phone, companyName }) {
+  if (!TWILIO_ACCOUNT_SID || !TWILIO_AUTH_TOKEN || !TWILIO_VOICE_FROM) {
+    throw new Error("Outbound calling not configured (missing Twilio voice credentials)")
+  }
+  const auth = Buffer.from(`${TWILIO_ACCOUNT_SID}:${TWILIO_AUTH_TOKEN}`).toString("base64")
+  const twimlUrl = new URL("/outbound-call", `https://${PUBLIC_HOST}`)
+  if (leadId) twimlUrl.searchParams.set("leadId", leadId)
+  if (companyName) twimlUrl.searchParams.set("companyName", companyName)
+  twimlUrl.searchParams.set("phone", phone)
+
+  const params = new URLSearchParams({ To: phone, From: TWILIO_VOICE_FROM, Url: twimlUrl.toString() })
+  const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${TWILIO_ACCOUNT_SID}/Calls.json`, {
+    method: "POST",
+    headers: { Authorization: `Basic ${auth}`, "Content-Type": "application/x-www-form-urlencoded" },
+    body: params,
+  })
+  if (!res.ok) {
+    const t = await res.text().catch(() => "")
+    throw new Error(`Twilio call failed: ${res.status} - ${t.slice(0, 300)}`)
+  }
+  const data = await res.json()
+  return data.sid
+}
+
+// מנתק שיחה פעילה דרך Twilio REST API - משמש לסיום מסודר ומיידי של שיחת מכירות יוצאת
+// מיד אחרי שהבוט סיים לומר את משפט הסיום שלו (log_employer_call_outcome), במקום להשאיר קו פתוח.
+async function endTwilioCall(callSid) {
+  if (!callSid || !TWILIO_ACCOUNT_SID || !TWILIO_AUTH_TOKEN) return
+  try {
+    const auth = Buffer.from(`${TWILIO_ACCOUNT_SID}:${TWILIO_AUTH_TOKEN}`).toString("base64")
+    const params = new URLSearchParams({ Status: "completed" })
+    const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${TWILIO_ACCOUNT_SID}/Calls/${callSid}.json`, {
+      method: "POST",
+      headers: { Authorization: `Basic ${auth}`, "Content-Type": "application/x-www-form-urlencoded" },
+      body: params,
+    })
+    if (!res.ok) {
+      const t = await res.text().catch(() => "")
+      console.error(`📞 endTwilioCall failed: ${res.status} - ${t.slice(0, 300)}`)
+    }
+  } catch (err) {
+    console.error("[endTwilioCall] error:", err.message)
+  }
+}
+
 async function handleToolCall(name, args, context = {}) {
   try {
     if (name === "search_positions") {
@@ -271,6 +418,42 @@ async function handleToolCall(name, args, context = {}) {
         ok: true,
         message: "הפרטים הועברו למגייס אנושי, הוא יחזור אליך בהקדם.",
       }
+    }
+    if (name === "log_employer_call_outcome") {
+      const interestLabel =
+        args.interested === "yes" ? "✅ כן" : args.interested === "no" ? "❌ לא" : "🤔 אולי/לא ברור"
+      const companyName = args.company_name || context.companyName || null
+      const notesLine = [
+        companyName ? `חברה: ${companyName}` : "",
+        args.contact_name ? `איש קשר: ${args.contact_name}` : "",
+        args.contact_email ? `מייל: ${args.contact_email}` : "",
+        args.open_positions_count ? `משרות פתוחות: ${args.open_positions_count}` : "",
+        args.recruiting_field ? `תחום גיוס: ${args.recruiting_field}` : "",
+        args.notes ? `הערות: ${args.notes}` : "",
+      ]
+        .filter(Boolean)
+        .join(" | ")
+
+      const alert = [
+        `💼 סיכום שיחת מכירות למעסיק`,
+        context.callerNumber ? `📞 טלפון: ${context.callerNumber}` : "",
+        notesLine,
+        `עניין בשיתוף פעולה: ${interestLabel}`,
+        "",
+        "⏰ יש להכין הצעת מחיר מותאמת ולחזור אליהם.",
+      ]
+        .filter(Boolean)
+        .join("\n")
+      await sendWhatsAppMessage(OWNER_WHATSAPP_TO, alert)
+
+      if (context.leadId) {
+        await updateClientLead(context.leadId, {
+          status: args.interested === "no" ? "not_relevant" : "contacted",
+          notesAppend: notesLine || `עניין: ${interestLabel}`,
+        })
+      }
+
+      return { ok: true, message: "תודה, הפרטים נשמרו ונעביר הצעת מחיר מותאמת בקרוב." }
     }
     return { error: "Unknown tool" }
   } catch (err) {
@@ -393,8 +576,43 @@ async function runWhatsAppTurn(history, fromNumber) {
   return { reply: "מצטערים, קרתה תקלה זמנית. נסה שוב בעוד רגע.", messages }
 }
 
-// שולח מייל עם סיכום שיחה לבעל המערכת
-async function sendSummaryEmail(fromNumber, summary) {
+// שולח מייל דרך Resend HTTP API (אין חסימת פורטי SMTP יוצאים כמו ב-Railway)
+async function sendViaResend(subject, body) {
+  const res = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${RESEND_API_KEY}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      from: `Twenty2 Voice Bot <${RESEND_FROM_EMAIL}>`,
+      to: [OWNER_EMAIL],
+      subject,
+      text: body,
+    }),
+  })
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "")
+    throw new Error(`Resend HTTP ${res.status}: ${errText}`)
+  }
+}
+
+// שולח מייל עם סיכום שיחה לבעל המערכת - אופציונלית כולל גם את התמלול המלא (מי אמר מה)
+async function sendSummaryEmail(fromNumber, summary, subject, fullTranscript) {
+  const body = fullTranscript ? `${summary}\n\n── תמלול מלא ──\n${fullTranscript}` : summary
+  const emailSubject = subject || `📱 סיכום שיחת וואטסאפ מ-${fromNumber}`
+
+  if (RESEND_API_KEY) {
+    try {
+      await sendViaResend(emailSubject, body)
+      console.log("📧 סיכום נשלח במייל (Resend) ל-" + OWNER_EMAIL)
+      return
+    } catch (err) {
+      console.error("📧 שגיאה בשליחת מייל (Resend): " + err.message)
+      // ממשיכים לנפילה חזרה ל-SMTP אם מוגדר
+    }
+  }
+
   if (!SMTP_USER || !SMTP_PASS) return
   const transporter = nodemailer.createTransport({
     service: "gmail",
@@ -403,8 +621,8 @@ async function sendSummaryEmail(fromNumber, summary) {
   await transporter.sendMail({
     from: `"Twenty2 Bot" <${SMTP_USER}>`,
     to: OWNER_EMAIL,
-    subject: `📱 סיכום שיחת וואטסאפ מ-${fromNumber}`,
-    text: summary,
+    subject: emailSubject,
+    text: body,
   })
   console.log(`📧 סיכום נשלח במייל ל-${OWNER_EMAIL}`)
 }
@@ -442,6 +660,7 @@ function scheduleWhatsAppSummary(fromNumber) {
 // ── Express: TwiML לשיחה נכנסת ──────────────────────────────────
 const app = express()
 app.use(express.urlencoded({ extended: false }))
+app.use(express.json())
 
 app.get("/", (_req, res) => res.send("Twenty2 Voice Bot is running ✅"))
 
@@ -503,6 +722,55 @@ app.all("/incoming-call", (req, res) => {
   res.type("text/xml").send(twiml(host, callerNumber))
 })
 
+// ── שיחות מכירה יזומות (יוצאות) למעסיקים ──────────────────────
+// TwiML שנטען ע"י Twilio ברגע שהשיחה היוצאת נענית. מחבר לאותו /media-stream,
+// אבל עם mode=employer כדי שהבוט ישתמש בתסריט המכירות (ולא בחיפוש משרות למועמדים).
+function outboundTwiml(host, { leadId, companyName, phone }) {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Connect>
+    <Stream url="wss://${host}/media-stream">
+      <Parameter name="mode" value="employer" />
+      <Parameter name="leadId" value="${escapeXml(leadId || "")}" />
+      <Parameter name="companyName" value="${escapeXml(companyName || "")}" />
+      <Parameter name="callerNumber" value="${escapeXml(phone || "")}" />
+    </Stream>
+  </Connect>
+</Response>`
+}
+
+app.all("/outbound-call", (req, res) => {
+  const host = PUBLIC_HOST || req.headers.host
+  const src = req.method === "GET" ? req.query : req.body
+  res.type("text/xml").send(
+    outboundTwiml(host, {
+      leadId: src?.leadId,
+      companyName: src?.companyName,
+      phone: src?.phone || src?.To,
+    })
+  )
+})
+
+// מופעל ע"י ה-CRM (מוגן ב-VOICE_API_KEY) כדי להתחיל שיחת מכירות יזומה לליד מעסיק
+app.post("/outbound-calls/trigger", async (req, res) => {
+  const apiKey = req.headers["x-api-key"]
+  if (!apiKey || apiKey !== VOICE_API_KEY) {
+    return res.status(401).json({ error: "Unauthorized" })
+  }
+  const { leadId, phone, companyName } = req.body || {}
+  if (!phone) {
+    return res.status(400).json({ error: "Missing phone" })
+  }
+  try {
+    const callSid = await startOutboundCall({ leadId, phone, companyName })
+    console.log(`📤 Outbound sales call started: ${callSid} → ${phone}`)
+    res.json({ ok: true, callSid })
+  } catch (err) {
+    console.error("[outbound-calls/trigger] error:", err.message)
+    res.status(502).json({ error: err.message })
+  }
+})
+
 // ── WebSocket bridge: Twilio ↔ OpenAI Realtime ─────────────────
 const server = createServer(app)
 const wss = new WebSocketServer({ server, path: "/media-stream" })
@@ -511,7 +779,16 @@ wss.on("connection", (twilioWs) => {
   console.log("📞 Twilio media stream connected")
 
   let streamSid = null
+  let callSid = null // מזהה השיחה ב-Twilio (מגיע עם ה-"start" event) - נדרש לניתוק יזום דרך endTwilioCall
   let callerNumber = null
+  let mode = "candidate" // "candidate" (נכנס, ברירת מחדל) | "employer" (שיחת מכירות יוצאת)
+  let leadId = null
+  let companyName = null
+  let openaiReady = false
+  let twilioStarted = false
+  let sessionInitialized = false
+  let awaitingFinalGoodbye = false // true אחרי שנשלחה תגובת הסיום הכפויה - ברגע שהיא מסתיימת (response.done) מנתקים את השיחה
+  let lastCallOutcome = null // תוצאת log_employer_call_outcome האחרונה - משמשת למייל הסיכום המובנה
   const transcriptLog = [] // {who: 'caller'|'avigdor', text}
   const openaiWs = new WebSocket(
     `wss://api.openai.com/v1/realtime?model=${OPENAI_REALTIME_MODEL}`,
@@ -526,8 +803,13 @@ wss.on("connection", (twilioWs) => {
     if (openaiWs.readyState === WebSocket.OPEN) openaiWs.send(JSON.stringify(obj))
   }
 
-  openaiWs.on("open", () => {
-    console.log("🤖 Connected to OpenAI Realtime")
+  // שולח את session.update + ברכת הפתיחה המתאימה, רק פעם אחת, ורק אחרי ששני התנאים
+  // התקיימו: החיבור ל-OpenAI פתוח, וה-"start" event מ-Twilio הגיע (כדי לדעת mode/leadId/companyName).
+  function initializeSession() {
+    if (sessionInitialized) return
+    sessionInitialized = true
+    console.log(`🤖 Connected to OpenAI Realtime (mode: ${mode})`)
+    const isEmployer = mode === "employer"
     sendToOpenAI({
       type: "session.update",
       session: {
@@ -536,34 +818,72 @@ wss.on("connection", (twilioWs) => {
         audio: {
           input: {
             format: { type: "audio/pcmu" },
-            turn_detection: {
-              type: "semantic_vad",
-              eagerness: "medium",
-            },
+            // מצב מעסיק: server_vad עם silence_duration_ms קצר - תגובה מהירה יותר, מדידה ומדויקת
+            // (לעומת semantic_vad "eagerness" שהוא קטגורי ופחות צפוי - "high" גרם לבוט להיקטע
+            // באמצע המשפט שלו). מצב מועמד נשאר על semantic_vad/medium שכבר יציב ומוכח.
+            turn_detection: isEmployer
+              ? { type: "server_vad", threshold: 0.5, prefix_padding_ms: 300, silence_duration_ms: 350 }
+              : { type: "semantic_vad", eagerness: "medium" },
             transcription: {
               model: "gpt-4o-transcribe",
               language: "he",
-              prompt:
-                "שיחת טלפון בעברית על חיפוש עבודה. שמות ערים נפוצים: ראשון לציון, תל אביב, אשדוד, ירושלים, חיפה, פתח תקווה, נתניה, באר שבע, רחובות, הרצליה, רמת גן, בת ים, אשקלון, חולון.",
+              prompt: isEmployer
+                ? "שיחת מכירות טלפונית יוצאת בעברית עם מעסיק/חברה, לבחינת שיתוף פעולה בגיוס עובדים."
+                : "שיחת טלפון בעברית על חיפוש עבודה. שמות ערים נפוצים: ראשון לציון, תל אביב, אשדוד, ירושלים, חיפה, פתח תקווה, נתניה, באר שבע, רחובות, הרצליה, רמת גן, בת ים, אשקלון, חולון.",
             },
           },
           output: {
             format: { type: "audio/pcmu" },
+            // cedar - קול גברי. "marin" נבדק ויצא נשי - חזרה ל-cedar לכל מצבי השיחה.
             voice: "cedar",
           },
         },
-        instructions: SYSTEM_INSTRUCTIONS,
-        tools: TOOLS,
+        instructions: isEmployer ? SYSTEM_INSTRUCTIONS_EMPLOYER : SYSTEM_INSTRUCTIONS,
+        tools: isEmployer ? EMPLOYER_TOOLS : TOOLS,
         tool_choice: "auto",
       },
     })
     // ברכת פתיחה
-    sendToOpenAI({
-      type: "response.create",
-      response: {
-        instructions: OPENING_GREETING_INSTRUCTIONS,
-      },
-    })
+    // מצב מעסיק: עיכוב קצר (700ms) לפני שליחת ה-response.create, כדי לתת חלון קצר
+    // ל"הלו" הרפלקסיבי שהצד השני אומר ברגע שהוא עונה לטלפון - שיספיק להישמע ולהסתיים
+    // ברובו לפני שהבוט מתחיל לדבר, ולצמצם את הסיכוי שה-VAD יקטע את פתיחת הבוט באמצע
+    // מילה. מצב מועמד נשאר ללא שינוי - נשלח מיד כרגיל.
+    if (isEmployer) {
+      setTimeout(() => {
+        sendToOpenAI({
+          type: "response.create",
+          response: {
+            instructions: buildEmployerOpeningGreeting(companyName),
+          },
+        })
+      }, 700)
+    } else {
+      sendToOpenAI({
+        type: "response.create",
+        response: {
+          instructions: OPENING_GREETING_INSTRUCTIONS,
+        },
+      })
+    }
+  }
+
+  function maybeInitializeSession() {
+    if (openaiReady && twilioStarted) initializeSession()
+  }
+
+  // רשת ביטחון: אם מסיבה כלשהי ה-"start" event מ-Twilio לא הגיע תוך זמן סביר,
+  // מאתחלים בכל זאת (במצב מועמד, ברירת המחדל) כדי שהשיחה לא תישאר שקטה.
+  const startFallbackTimer = setTimeout(() => {
+    if (!twilioStarted) {
+      console.warn("⚠️  Twilio 'start' event לא התקבל בזמן - מאתחל עם ברירת מחדל")
+      twilioStarted = true
+      maybeInitializeSession()
+    }
+  }, 4000)
+
+  openaiWs.on("open", () => {
+    openaiReady = true
+    maybeInitializeSession()
   })
 
   // OpenAI → Twilio (+ ביצוע כלים)
@@ -614,7 +934,12 @@ wss.on("connection", (twilioWs) => {
         args = {}
       }
       console.log(`🔧 tool: ${msg.name}`, args)
-      const result = await handleToolCall(msg.name, args, { channel: "voice", callerNumber })
+      const result = await handleToolCall(msg.name, args, {
+        channel: "voice",
+        callerNumber,
+        leadId,
+        companyName,
+      })
       sendToOpenAI({
         type: "conversation.item.create",
         item: {
@@ -623,7 +948,36 @@ wss.on("connection", (twilioWs) => {
           output: JSON.stringify(result),
         },
       })
-      sendToOpenAI({ type: "response.create" })
+
+      // log_employer_call_outcome - לא סומכים על המודל שכבר אמר משפט סיום לפני קריאת הכלי
+      // (לפעמים הוא קורא לכלי ישר בלי לדבר קודם). במקום זה, השרת עצמו כופה כאן את משפט
+      // הסיום המדויק (לפי תוצאת interested), ורק אחרי שהאודיו של התגובה הזו מסתיים
+      // בפועל (response.done) - מנתקים את השיחה. כך מובטח שתמיד נשמע סיום, בלי "מת" פתאומי.
+      if (msg.name === "log_employer_call_outcome") {
+        lastCallOutcome = args
+        const closingText =
+          args.interested === "no"
+            ? "אין בעיה, תודה על הזמן, יום טוב. הייתי אביגדור מ-22JOBS."
+            : "תודה רבה על הזמן! וכמו שהשיחה הזאת עבדה בצורה מעולה, ככה המערכות שלנו עובדות ברמות הגבוהות ביותר - לחיסכון בזמן עבור הלקוחות שלנו, וגם עבור מי שמגייס דרכנו. הרבה הצלחה, וכבר יוצרים איתך קשר! אביגדור, מ-22JOBS."
+        awaitingFinalGoodbye = true
+        sendToOpenAI({
+          type: "response.create",
+          response: {
+            instructions: `אמור עכשיו, מילה במילה, בלי שום שינוי ובלי להוסיף דבר לפני או אחרי: "${closingText}"`,
+          },
+        })
+      } else {
+        sendToOpenAI({ type: "response.create" })
+      }
+    }
+
+    // התגובה הכפויה שמכילה את משפט הסיום הסופי סיימה להתנגן בפועל - עכשיו, ורק עכשיו, מנתקים.
+    // הערה: "response.done" מסמן שהמודל סיים *לייצר* את האודיו, לא בהכרח שטוויליו כבר *ניגן*
+    // את כולו בפועל בטלפון - יש פיגור בצנרת השידור. השהייה של 600ms התבררה כקצרה מדי וגרמה
+    // לניתוק באמצע המשפט האחרון - הוגדל משמעותית לשוליים בטוחים.
+    if (msg.type === "response.done" && awaitingFinalGoodbye) {
+      awaitingFinalGoodbye = false
+      setTimeout(() => endTwilioCall(callSid), 6000)
     }
 
     if (msg.type === "error") {
@@ -644,11 +998,28 @@ wss.on("connection", (twilioWs) => {
     }
 
     switch (data.event) {
-      case "start":
+      case "start": {
         streamSid = data.start.streamSid
-        callerNumber = data.start.customParameters?.callerNumber || null
-        console.log("▶️  stream started:", streamSid, "caller:", callerNumber)
+        callSid = data.start.callSid || null
+        const params = data.start.customParameters || {}
+        callerNumber = params.callerNumber || null
+        mode = params.mode === "employer" ? "employer" : "candidate"
+        leadId = params.leadId || null
+        companyName = params.companyName || null
+        console.log(
+          `▶️  stream started: ${streamSid} mode: ${mode} caller: ${callerNumber} leadId: ${leadId || "-"}`
+        )
+        clearTimeout(startFallbackTimer)
+        twilioStarted = true
+        maybeInitializeSession()
+
+        // מסמן מיד שהליד "נוצר קשר" - עוד לפני שהשיחה הסתיימה - כדי שהניסיון יירשם
+        // גם אם השיחה מתנתקת בטרם עת ולפני שהמודל הספיק לקרוא ל-log_employer_call_outcome.
+        if (mode === "employer" && leadId) {
+          updateClientLead(leadId, { status: "contacted" }).catch(() => {})
+        }
         break
+      }
       case "media":
         sendToOpenAI({
           type: "input_audio_buffer.append",
@@ -663,19 +1034,47 @@ wss.on("connection", (twilioWs) => {
 
   twilioWs.on("close", () => {
     console.log("📞 Twilio disconnected")
+    clearTimeout(startFallbackTimer)
     if (openaiWs.readyState === WebSocket.OPEN) openaiWs.close()
 
-    // שליחת סיכום שיחה למגייס אחרי סיום השיחה (לא חוסם את סגירת ה-WS)
+    // שליחת סיכום שיחה למגייס/לצוות המכירות אחרי סיום השיחה (לא חוסם את סגירת ה-WS)
     if (transcriptLog.length > 0) {
+      const isEmployer = mode === "employer"
       const transcriptText = transcriptLog.map((t) => `${t.who}: ${t.text}`).join("\n")
       summarizeConversation(transcriptText)
         .then((summary) => {
-          if (summary) {
-            return sendWhatsAppMessage(
-              OWNER_WHATSAPP_TO,
-              `📞 סיכום שיחת טלפון${callerNumber ? ` מ-${callerNumber}` : ""}:\n\n${summary}`
-            )
-          }
+          if (!summary) return
+          const resolvedCompanyName = lastCallOutcome?.company_name || companyName
+          const title = isEmployer
+            ? `💼 סיכום שיחת מכירות יוצאת למעסיק${resolvedCompanyName ? ` (${resolvedCompanyName})` : ""}${callerNumber ? ` - ${callerNumber}` : ""}`
+            : `📞 סיכום שיחת טלפון${callerNumber ? ` מ-${callerNumber}` : ""}`
+
+          // כותרת פרטים מובנית (מי חויג, איזו חברה, תוצאה) - מופיעה תמיד בראש המייל,
+          // ולא תלויה במה שהסיכום החופשי של ה-AI בחר להדגיש.
+          const detailsBlock = isEmployer
+            ? [
+                `📞 טלפון שחויג: ${callerNumber || "לא ידוע"}`,
+                `🏢 חברה: ${resolvedCompanyName || "לא ידוע"}`,
+                lastCallOutcome?.contact_name ? `👤 איש קשר: ${lastCallOutcome.contact_name}` : "",
+                lastCallOutcome?.contact_email ? `✉️ מייל שנמסר: ${lastCallOutcome.contact_email}` : "",
+                lastCallOutcome?.open_positions_count ? `💼 משרות פתוחות: ${lastCallOutcome.open_positions_count}` : "",
+                lastCallOutcome?.recruiting_field ? `🧩 תחום גיוס: ${lastCallOutcome.recruiting_field}` : "",
+                lastCallOutcome?.interested ? `🎯 עניין: ${lastCallOutcome.interested}` : "",
+              ]
+                .filter(Boolean)
+                .join("\n")
+            : null
+
+          const emailBody = detailsBlock ? `${detailsBlock}\n\n${summary}` : summary
+
+          return Promise.all([
+            sendWhatsAppMessage(OWNER_WHATSAPP_TO, `${title}:\n\n${summary}`),
+            isEmployer && lastCallOutcome?.interested === "yes"
+              ? sendSummaryEmail(callerNumber || "לא ידוע", emailBody, title, transcriptText).catch((err) =>
+                  console.error(`📧 שגיאה בשליחת מייל: ${err.message}`)
+                )
+              : null,
+          ])
         })
         .catch((err) => console.error("[voice summary] error:", err))
     }

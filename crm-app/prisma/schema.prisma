@@ -596,6 +596,24 @@ model ClientLead {
   @@index([createdAt])
 }
 
+// תור שליחת מייל מתוזמנת ל"קמפיין" גיוס לקוחות - שולח הודעה אחת כל כמה דקות
+// בתוך שעות עבודה מוגדרות עם מחזורי עבודה/הפסקה, כדי לא להיראות כמו ספאם בבת אחת.
+// ממשיך אוטומטית למחרת אם לא הספיק לסיים את כל הרשימה באותו יום.
+model ClientEmailOutreachQueueItem {
+  id          String    @id @default(uuid())
+  targetName  String?
+  targetEmail String    // כתובת מייל מנורמלת (lowercase), לא ממוסכת - נדרש לשליחה בפועל
+  subject     String
+  message     String
+  status      String    @default("QUEUED") // QUEUED | PROCESSING | SENT | FAILED | SKIPPED | CANCELLED
+  scheduledAt DateTime
+  sentAt      DateTime?
+  errorReason String?
+  createdAt   DateTime  @default(now())
+
+  @@index([status, scheduledAt])
+}
+
 // ∩┐╜≡ƒףº ╫פ╫ש╫í╫ר╫ץ╫¿╫ש╫ש╫¬ ╫₧╫ש╫ש╫£╫ש╫¥ ╫⌐╫á╫⌐╫£╫ק╫ץ ╫£╫₧╫ó╫í╫ש╫º╫ש╫¥
 model EmployerEmailHistory {
   id              String      @id @default(uuid())

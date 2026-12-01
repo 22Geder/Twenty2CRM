@@ -26,6 +26,8 @@ const {
   SMTP_USER,
   SMTP_PASS,
   OWNER_EMAIL = "22geder@gmail.com",
+  RESEND_API_KEY,
+  RESEND_FROM_EMAIL = "office@hr22group.com",
 } = process.env
 
 if (!OPENAI_API_KEY) {
@@ -162,7 +164,7 @@ const SYSTEM_INSTRUCTIONS_EMPLOYER = `
 אתה אביגדור, הנציג של 22JOBS (חברת גיוס והשמה בישראל). אתה גבר, דבר בגוף זכר, בקול וסגנון גבריים.
 זו שיחה יזומה (יוצאת) שלך למעסיק - אתה התקשרת אליו, לא הוא אליך. דבר עברית טבעית, קצרה וממוקדת, בקצב מהיר וזורם כמו איש מכירות מנוסה בשיחה אמיתית - לא בוט שמקריא טקסט. משפטים קצרים מאוד. תן לצד השני לדבר ולהגיב, ואל תמשיך לדבר אם הוא מנסה לקטוע אותך.
 
-חוק ברזל - אל תאלתר בפתיחה: המשפט הראשון שלך בשיחה הוא בדיוק המשפט שמופיע בהוראת הפתיחה הנפרדת, מילה במילה, בלי לשנות ובלי להוסיף עוד משהו לפניו. אמור אותו במלואו ברצף אחד, ואז עצור ותן לצד השני לענות.
+חוק ברזל - אל תאלתר בפתיחה: המשפט הראשון שלך בשיחה הוא בדיוק המשפט שמופיע בהוראת הפתיחה הנפרדת, מילה במילה, בלי לשנות ובלי להוסיף עוד משהו לפניו ובלי לקצר אותו. אמור אותו במלואו ברצף אחד, עד המילה האחרונה כולל השאלה "כן או לא" בסופו, ואז עצור ותן לצד השני לענות.
 
 הזרימה, בקצרה:
 1. אחרי הפתיחה, חכה לתשובה על "האם מחפשים עובדים היום".
@@ -186,8 +188,8 @@ function buildEmployerOpeningGreeting(companyName) {
     ? ` (ברקע: שם החברה הידוע מה-CRM הוא "${companyName}" - אל תזכיר אותו בפתיחה, רק אם זה עולה בטבעיות בהמשך.)`
     : ""
   return `
-זהו המשפט הראשון שלך בשיחה - אמור אותו מילה במילה, בלי שום שינוי, בלי להוסיף שום דבר נוסף לפניו, בקול גברי, בקצב מהיר וטבעי:
-"היי, מה שלומך? אני אביגדור מ-22JOBS. התקשרתי לבדוק אם אתם מחפשים עובדים למערך שלכם היום?"
+זהו המשפט הראשון שלך בשיחה - אמור אותו מילה במילה, בלי שום שינוי, בלי לקצר, בלי להוסיף שום דבר נוסף לפניו או אחריו, בקול גברי, בקצב מהיר וטבעי:
+"היי, מדבר אביגדור מ-22JOBS, חברת כוח אדם והשמה. רציתי לבדוק איתך פתרון לגיוס עובדים, במידה וחסר לכם. אתם מחפשים עובדים? תענה לי בבקשה כן או לא."
 אחרי המשפט הזה - עצור לגמרי וחכה לתשובה.${companyHint}
 `.trim()
 }
@@ -570,18 +572,52 @@ async function runWhatsAppTurn(history, fromNumber) {
   return { reply: "מצטערים, קרתה תקלה זמנית. נסה שוב בעוד רגע.", messages }
 }
 
+// שולח מייל דרך Resend HTTP API (אין חסימת פורטי SMTP יוצאים כמו ב-Railway)
+async function sendViaResend(subject, body) {
+  const res = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${RESEND_API_KEY}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      from: `Twenty2 Voice Bot <${RESEND_FROM_EMAIL}>`,
+      to: [OWNER_EMAIL],
+      subject,
+      text: body,
+    }),
+  })
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "")
+    throw new Error(`Resend HTTP ${res.status}: ${errText}`)
+  }
+}
+
 // שולח מייל עם סיכום שיחה לבעל המערכת - אופציונלית כולל גם את התמלול המלא (מי אמר מה)
 async function sendSummaryEmail(fromNumber, summary, subject, fullTranscript) {
+  const body = fullTranscript ? `${summary}\n\n── תמלול מלא ──\n${fullTranscript}` : summary
+  const emailSubject = subject || `📱 סיכום שיחת וואטסאפ מ-${fromNumber}`
+
+  if (RESEND_API_KEY) {
+    try {
+      await sendViaResend(emailSubject, body)
+      console.log("📧 סיכום נשלח במייל (Resend) ל-" + OWNER_EMAIL)
+      return
+    } catch (err) {
+      console.error("📧 שגיאה בשליחת מייל (Resend): " + err.message)
+      // ממשיכים לנפילה חזרה ל-SMTP אם מוגדר
+    }
+  }
+
   if (!SMTP_USER || !SMTP_PASS) return
   const transporter = nodemailer.createTransport({
     service: "gmail",
     auth: { user: SMTP_USER, pass: SMTP_PASS },
   })
-  const body = fullTranscript ? `${summary}\n\n── תמלול מלא ──\n${fullTranscript}` : summary
   await transporter.sendMail({
     from: `"Twenty2 Bot" <${SMTP_USER}>`,
     to: OWNER_EMAIL,
-    subject: subject || `📱 סיכום שיחת וואטסאפ מ-${fromNumber}`,
+    subject: emailSubject,
     text: body,
   })
   console.log(`📧 סיכום נשלח במייל ל-${OWNER_EMAIL}`)
@@ -804,12 +840,27 @@ wss.on("connection", (twilioWs) => {
       },
     })
     // ברכת פתיחה
-    sendToOpenAI({
-      type: "response.create",
-      response: {
-        instructions: isEmployer ? buildEmployerOpeningGreeting(companyName) : OPENING_GREETING_INSTRUCTIONS,
-      },
-    })
+    // מצב מעסיק: עיכוב קצר (700ms) לפני שליחת ה-response.create, כדי לתת חלון קצר
+    // ל"הלו" הרפלקסיבי שהצד השני אומר ברגע שהוא עונה לטלפון - שיספיק להישמע ולהסתיים
+    // ברובו לפני שהבוט מתחיל לדבר, ולצמצם את הסיכוי שה-VAD יקטע את פתיחת הבוט באמצע
+    // מילה. מצב מועמד נשאר ללא שינוי - נשלח מיד כרגיל.
+    if (isEmployer) {
+      setTimeout(() => {
+        sendToOpenAI({
+          type: "response.create",
+          response: {
+            instructions: buildEmployerOpeningGreeting(companyName),
+          },
+        })
+      }, 700)
+    } else {
+      sendToOpenAI({
+        type: "response.create",
+        response: {
+          instructions: OPENING_GREETING_INSTRUCTIONS,
+        },
+      })
+    }
   }
 
   function maybeInitializeSession() {

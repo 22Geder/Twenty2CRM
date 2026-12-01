@@ -1,23 +1,77 @@
 /**
  * תור שליחת מייל מתוזמנת ל"קמפיין" גיוס לקוחות: שולח הודעה אחת כל מספר דקות
- * קבוע, רק בתוך שעות עבודה מוגדרות (ברירת מחדל 08:00-19:00), עם מחזורי
- * עבודה/הפסקה (ברירת מחדל 90 דק' עבודה / 60 דק' הפסקה). אם לא מספיק להשלים
- * את כל הרשימה באותו יום, ממשיך אוטומטית באותו דפוס למחרת.
+ * קבוע, רק בתוך שעות עבודה מוגדרות (ברירת מחדל 08:00-19:00 שעון ישראל), עם
+ * מחזורי עבודה/הפסקה (ברירת מחדל 90 דק' עבודה / 60 דק' הפסקה) ותקרה יומית
+ * (ברירת מחדל 50 ביום). מה שלא נכנס היום ממשיך אוטומטית באותו דפוס למחרת.
  *
  * שונה מ-client-outreach-queue.ts (וואטסאפ אוטומטי): שם הפיזור הוא "שעות ספרד
  * אחידות" ללא הפסקות; כאן יש דרישה מפורשת לחלונות עבודה/הפסקה וטווח שעות יומי.
  */
 import { prisma } from './prisma'
 import { isValidEmail, maskEmail } from './client-outreach'
-import { getActiveGmailSenderAddress, sendViaGmailApi } from './gmail-send'
-import { sendCrmEmail } from './email-sender'
+import { sendViaGmailApi } from './gmail-send'
 
 export const DEFAULT_DAILY_START_HOUR = 8
 export const DEFAULT_DAILY_END_HOUR = 19
 export const DEFAULT_INTERVAL_MINUTES = 4
 export const DEFAULT_WORK_MINUTES = 90
 export const DEFAULT_BREAK_MINUTES = 60
+export const DEFAULT_DAILY_LIMIT = 50
 export const MAX_EMAIL_QUEUE_TARGETS = 2000
+
+// כל חישובי השעות נעשים בשעון ישראל במפורש (כולל שעון קיץ/חורף), כי שרת
+// הפרודקשן רץ ב-UTC - בלי זה "08:00" היה יוצא 10:00/11:00 בפועל.
+const SCHEDULE_TIME_ZONE = 'Asia/Jerusalem'
+
+const zonedFormatter = new Intl.DateTimeFormat('en-CA', {
+  timeZone: SCHEDULE_TIME_ZONE,
+  hourCycle: 'h23',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+})
+
+interface ZonedParts {
+  year: number
+  month: number
+  day: number
+  hour: number
+  minute: number
+  second: number
+}
+
+/** רכיבי התאריך/שעה של רגע נתון, כפי שהם נראים בשעון ישראל. */
+export function getIsraelParts(date: Date): ZonedParts {
+  const map: Record<string, number> = {}
+  for (const part of zonedFormatter.formatToParts(date)) {
+    if (part.type !== 'literal') map[part.type] = Number(part.value)
+  }
+  return {
+    year: map.year,
+    month: map.month,
+    day: map.day,
+    hour: map.hour,
+    minute: map.minute,
+    second: map.second,
+  }
+}
+
+/** הרגע (UTC) שבו השעון בישראל מראה את התאריך והשעה הנתונים. day יכול לחרוג מסוף החודש. */
+export function israelWallTimeToDate(year: number, month: number, day: number, hour: number): Date {
+  const guess = Date.UTC(year, month - 1, day, hour)
+  const p = getIsraelParts(new Date(guess))
+  const offsetMs = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - guess
+  return new Date(guess - offsetMs)
+}
+
+/** חצות (שעון ישראל) של היום שבו נמצא הרגע הנתון. */
+export function startOfIsraelDay(date: Date = new Date()): Date {
+  const p = getIsraelParts(date)
+  return israelWallTimeToDate(p.year, p.month, p.day, 0)
+}
 
 export interface WorkBreakScheduleOptions {
   dailyStartHour?: number
@@ -25,6 +79,10 @@ export interface WorkBreakScheduleOptions {
   intervalMinutes?: number
   workMinutes?: number
   breakMinutes?: number
+  /** מקסימום שליחות ביום קלנדרי (שעון ישראל). */
+  dailyLimit?: number
+  /** כמה שליחות כבר תפוסות ביום הראשון (נשלחו או מתוזמנות), כדי לא לחרוג מהתקרה. */
+  usedOnFirstDay?: number
 }
 
 type ResolvedScheduleOptions = Required<WorkBreakScheduleOptions>
@@ -36,20 +94,22 @@ function resolveOptions(options: WorkBreakScheduleOptions): ResolvedScheduleOpti
     intervalMinutes: options.intervalMinutes ?? DEFAULT_INTERVAL_MINUTES,
     workMinutes: options.workMinutes ?? DEFAULT_WORK_MINUTES,
     breakMinutes: options.breakMinutes ?? DEFAULT_BREAK_MINUTES,
+    dailyLimit: Math.max(1, Math.floor(options.dailyLimit ?? DEFAULT_DAILY_LIMIT)),
+    usedOnFirstDay: Math.max(0, Math.floor(options.usedOnFirstDay ?? 0)),
   }
 }
 
-function dateAtHour(reference: Date, hour: number): Date {
-  const d = new Date(reference)
-  d.setHours(hour, 0, 0, 0)
-  return d
+interface IsraelDay {
+  year: number
+  month: number
+  day: number
 }
 
 /** בונה את רשימת חלונות העבודה (ללא ההפסקות) ליום נתון, חתוכים לגבול שעת הסיום. */
-function buildDailyWorkWindows(day: Date, opts: ResolvedScheduleOptions): Array<{ start: Date; end: Date }> {
-  const dayEnd = dateAtHour(day, opts.dailyEndHour)
+function buildDailyWorkWindows(day: IsraelDay, opts: ResolvedScheduleOptions): Array<{ start: Date; end: Date }> {
+  const dayEnd = israelWallTimeToDate(day.year, day.month, day.day, opts.dailyEndHour)
   const windows: Array<{ start: Date; end: Date }> = []
-  let cursor = dateAtHour(day, opts.dailyStartHour)
+  let cursor = israelWallTimeToDate(day.year, day.month, day.day, opts.dailyStartHour)
 
   while (cursor < dayEnd) {
     const workEndMs = Math.min(cursor.getTime() + opts.workMinutes * 60000, dayEnd.getTime())
@@ -63,9 +123,9 @@ function buildDailyWorkWindows(day: Date, opts: ResolvedScheduleOptions): Array<
 
 /**
  * מחשב `count` זמני שליחה, במרווח intervalMinutes אחד מהשני, רק בתוך חלונות
- * עבודה (ללא הפסקות), ממשיך לימים הבאים לפי אותו דפוס עד שמספיק הזמנים נוצרו.
- * אם startAt נמצא כבר בתוך חלון עבודה, הזמן הראשון מעוגל קדימה לרשת ה-4 דקות
- * הקרובה (לא שולח "בעבר").
+ * עבודה (ללא הפסקות) בשעון ישראל, ולא יותר מ-dailyLimit ביום. ממשיך לימים
+ * הבאים לפי אותו דפוס עד שמספיק הזמנים נוצרו. אם startAt נמצא כבר בתוך חלון
+ * עבודה, הזמן הראשון מעוגל קדימה לרשת המרווחים הקרובה (לא שולח "בעבר").
  */
 export function computeWorkBreakSchedule(
   count: number,
@@ -77,13 +137,17 @@ export function computeWorkBreakSchedule(
   const intervalMs = Math.max(opts.intervalMinutes, 1) * 60000
   const times: Date[] = []
 
-  let dayCursor = new Date(startAt)
-  let safetyDays = 0
+  const first = getIsraelParts(startAt)
   const MAX_SAFETY_DAYS = 3650 // הגנה קיצונית מפני לולאה אינסופית - לא אמור לקרות בפועל
 
-  while (times.length < count && safetyDays < MAX_SAFETY_DAYS) {
-    safetyDays += 1
-    const windows = buildDailyWorkWindows(dayCursor, opts)
+  for (let dayOffset = 0; times.length < count && dayOffset < MAX_SAFETY_DAYS; dayOffset++) {
+    let remainingToday = opts.dailyLimit - (dayOffset === 0 ? opts.usedOnFirstDay : 0)
+    if (remainingToday <= 0) continue
+
+    const windows = buildDailyWorkWindows(
+      { year: first.year, month: first.month, day: first.day + dayOffset },
+      opts
+    )
 
     for (const win of windows) {
       let t = win.start
@@ -92,16 +156,13 @@ export function computeWorkBreakSchedule(
         const steps = Math.ceil(diffMs / intervalMs)
         t = new Date(t.getTime() + steps * intervalMs)
       }
-      while (t < win.end && times.length < count) {
+      while (t < win.end && times.length < count && remainingToday > 0) {
         times.push(new Date(t))
+        remainingToday -= 1
         t = new Date(t.getTime() + intervalMs)
       }
-      if (times.length >= count) break
+      if (times.length >= count || remainingToday <= 0) break
     }
-
-    const nextDay = new Date(dayCursor)
-    nextDay.setDate(nextDay.getDate() + 1)
-    dayCursor = nextDay
   }
 
   return times
@@ -118,7 +179,32 @@ export async function enqueueClientEmailOutreachTargets(
   message: string,
   options: WorkBreakScheduleOptions = {}
 ) {
-  const schedule = computeWorkBreakSchedule(targets.length, new Date(), options)
+  const intervalMs = Math.max(options.intervalMinutes ?? DEFAULT_INTERVAL_MINUTES, 1) * 60000
+  const now = new Date()
+
+  // רשימה חדשה מתחילה אחרי מה שכבר ממתין בתור, כדי ששתי רשימות לא ייצאו במקביל
+  // ויחרגו מהקצב או מהתקרה היומית.
+  const lastQueued = await prisma.clientEmailOutreachQueueItem.findFirst({
+    where: { status: { in: ['QUEUED', 'PROCESSING'] } },
+    orderBy: { scheduledAt: 'desc' },
+    select: { scheduledAt: true },
+  })
+  const afterQueue = lastQueued ? new Date(lastQueued.scheduledAt.getTime() + intervalMs) : now
+  const startAt = afterQueue > now ? afterQueue : now
+
+  const dayStart = startOfIsraelDay(startAt)
+  const dayEnd = new Date(dayStart.getTime() + 36 * 60 * 60 * 1000)
+  const nextDayStart = startOfIsraelDay(dayEnd)
+  const usedOnFirstDay = await prisma.clientEmailOutreachQueueItem.count({
+    where: {
+      OR: [
+        { status: 'SENT', sentAt: { gte: dayStart, lt: nextDayStart } },
+        { status: { in: ['QUEUED', 'PROCESSING'] }, scheduledAt: { gte: dayStart, lt: nextDayStart } },
+      ],
+    },
+  })
+
+  const schedule = computeWorkBreakSchedule(targets.length, startAt, { ...options, usedOnFirstDay })
   await prisma.clientEmailOutreachQueueItem.createMany({
     data: targets.map((t, i) => ({
       targetName: t.name,
@@ -137,17 +223,12 @@ export async function enqueueClientEmailOutreachTargets(
   }
 }
 
-function startOfToday(): Date {
-  const d = new Date()
-  d.setHours(0, 0, 0, 0)
-  return d
-}
-
 export async function getClientEmailOutreachQueueSummary() {
+  const todayStart = startOfIsraelDay()
   const [pending, sentToday, failedToday, nextItem] = await Promise.all([
     prisma.clientEmailOutreachQueueItem.count({ where: { status: 'QUEUED' } }),
-    prisma.clientEmailOutreachQueueItem.count({ where: { status: 'SENT', sentAt: { gte: startOfToday() } } }),
-    prisma.clientEmailOutreachQueueItem.count({ where: { status: 'FAILED', sentAt: { gte: startOfToday() } } }),
+    prisma.clientEmailOutreachQueueItem.count({ where: { status: 'SENT', sentAt: { gte: todayStart } } }),
+    prisma.clientEmailOutreachQueueItem.count({ where: { status: 'FAILED', sentAt: { gte: todayStart } } }),
     prisma.clientEmailOutreachQueueItem.findFirst({
       where: { status: 'QUEUED' },
       orderBy: { scheduledAt: 'asc' },
@@ -158,15 +239,14 @@ export async function getClientEmailOutreachQueueSummary() {
     pending,
     sentToday,
     failedToday,
+    dailyLimit: DEFAULT_DAILY_LIMIT,
     nextScheduledAt: nextItem?.scheduledAt ?? null,
   }
 }
 
 /**
- * שולח מייל יחיד ללקוח פוטנציאלי: Gmail API אם מחובר, אחרת SMTP/Resend.
+ * שולח מייל יחיד ללקוח פוטנציאלי דרך Gmail API, מתיבת השולח הנעולה בלבד.
  * מכבד סימון "לא רלוונטי" בליד, ומעדכן/יוצר ליד + לוג שליחה בהתאם לתוצאה.
- * עותק עצמאי של אותה לוגיקה שב-send-client-email/route.ts (לא משותף בכוונה,
- * כדי לא לפתוח מחדש קובץ שכבר נסקר/נבדק בנפרד - ראה הערה בהיסטוריית הקומיטים).
  */
 async function sendOneQueuedEmail(item: {
   id: string
@@ -200,18 +280,7 @@ async function sendOneQueuedEmail(item: {
   `
 
   try {
-    const gmailSenderAddress = await getActiveGmailSenderAddress()
-    if (gmailSenderAddress) {
-      await sendViaGmailApi({ to: item.targetEmail, subject: item.subject, html, text: item.message, fromName: '22JOBS' })
-    } else {
-      await sendCrmEmail({
-        from: `"22JOBS" <${process.env.SMTP_USER || process.env.EMAIL_FROM || 'noreply@22jobs.co.il'}>`,
-        to: item.targetEmail,
-        subject: item.subject,
-        html,
-        text: item.message,
-      })
-    }
+    await sendViaGmailApi({ to: item.targetEmail, subject: item.subject, html, text: item.message, fromName: '22JOBS' })
 
     await prisma.clientLead
       .upsert({
@@ -262,30 +331,46 @@ async function sendOneQueuedEmail(item: {
 }
 
 /**
- * מריץ מה-cron (כל דקה): שולח יעדים שהגיע זמנם. תפיסה אטומית (QUEUED->PROCESSING)
- * מונעת שליחה כפולה אם ריצת cron קודמת לא הספיקה לסיים. ריפוי עצמי לפריטים
- * שנתקעו ב-PROCESSING (קריסת שרת באמצע שליחה).
+ * מריץ מה-cron (כל דקה): שולח לכל היותר מייל אחד בכל ריצה, רק בתוך שעות העבודה
+ * (שעון ישראל) ורק אם לא הגענו לתקרה היומית. כך גם אחרי השבתה של השרת הצבר לא
+ * יוצא בבת אחת או בלילה. תפיסה אטומית (QUEUED->PROCESSING) מונעת שליחה כפולה.
  */
-export async function processDueClientEmailOutreachQueue(): Promise<{
+export async function processDueClientEmailOutreachQueue(now: Date = new Date()): Promise<{
   processed: number
   sent: number
   failed: number
   skipped: number
+  skippedReason?: string
 }> {
-  const staleCutoff = new Date(Date.now() - 10 * 60 * 1000)
+  const idle = { processed: 0, sent: 0, failed: 0, skipped: 0 }
+
+  const { hour } = getIsraelParts(now)
+  if (hour < DEFAULT_DAILY_START_HOUR || hour >= DEFAULT_DAILY_END_HOUR) {
+    return { ...idle, skippedReason: 'outside working hours' }
+  }
+
+  const staleCutoff = new Date(now.getTime() - 10 * 60 * 1000)
   await prisma.clientEmailOutreachQueueItem.updateMany({
     where: { status: 'PROCESSING', scheduledAt: { lte: staleCutoff } },
     data: { status: 'QUEUED' },
   })
 
+  const sentToday = await prisma.clientEmailOutreachQueueItem.count({
+    where: { status: 'SENT', sentAt: { gte: startOfIsraelDay(now) } },
+  })
+  if (sentToday >= DEFAULT_DAILY_LIMIT) {
+    return { ...idle, skippedReason: 'daily limit reached' }
+  }
+
   const dueItems = await prisma.clientEmailOutreachQueueItem.findMany({
-    where: { status: 'QUEUED', scheduledAt: { lte: new Date() } },
+    where: { status: 'QUEUED', scheduledAt: { lte: now } },
     orderBy: { scheduledAt: 'asc' },
+    take: 1,
     select: { id: true },
   })
 
   if (dueItems.length === 0) {
-    return { processed: 0, sent: 0, failed: 0, skipped: 0 }
+    return idle
   }
 
   const dueIds = dueItems.map((item) => item.id)
@@ -323,12 +408,6 @@ export async function processDueClientEmailOutreachQueue(): Promise<{
         data: { status: 'FAILED', errorReason: result.reason, sentAt: new Date() },
       })
       failed += 1
-    }
-
-    // השהייה קצרה בין הודעות באותו tick - נדיר שיש יותר מאחת (המרווח הרגיל הוא 4 דק'),
-    // אבל אם יש פיגור (drift) שמצטבר כמה פריטים, לא שולחים הכל בבת אחת.
-    if (claimedItems.length > 1) {
-      await new Promise((resolve) => setTimeout(resolve, 500 + Math.random() * 1000))
     }
   }
 

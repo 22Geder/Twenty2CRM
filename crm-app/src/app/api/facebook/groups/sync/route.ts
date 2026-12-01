@@ -5,7 +5,7 @@ import { prisma } from "@/lib/prisma"
 import { decryptFacebookSession } from "@/lib/facebook-session-crypto"
 import { isRateLimited } from "@/lib/facebook-rate-limit"
 import { launchFacebookBrowser, createFacebookContext, scrapeJoinedGroups, isBlockedIndicatorUrl } from "@/lib/facebook-playwright"
-import { detectIsraeliCityInText } from "@/lib/facebook-city-match"
+import { detectIsraeliCityInText, looksLikeJobRelatedGroup } from "@/lib/facebook-city-match"
 
 const headers = { "Cache-Control": "private, no-store" }
 
@@ -36,24 +36,27 @@ export async function POST() {
     const now = new Date()
     const scrapedIds = new Set(scraped.map((g) => g.facebookGroupId))
 
-    // שימור תיוג עיר קיים (כולל תיקון ידני) - לא דורסים city שכבר הוגדר, רק ממלאים כשהוא עדיין ריק.
-    const existingCityByGroupId = new Map(
+    // שימור תיוג עיר שהוגדר ידנית בלבד (cityManuallySet) - תיוג אוטומטי (או ריק) תמיד מחושב מחדש בכל סנכרון,
+    // כדי שתיקוני דיוק בלוגיקת הזיהוי (facebook-city-match.ts) יחולו אוטומטית על קבוצות קיימות בסנכרון הבא.
+    const existingStateByGroupId = new Map(
       (
         await prisma.facebookGroup.findMany({
           where: { accountId: account.id, facebookGroupId: { in: [...scrapedIds] } },
-          select: { facebookGroupId: true, city: true },
+          select: { facebookGroupId: true, city: true, cityManuallySet: true },
         })
-      ).map((g) => [g.facebookGroupId, g.city])
+      ).map((g) => [g.facebookGroupId, g])
     )
 
     await prisma.$transaction([
       ...scraped.map((group) => {
         const detectedCity = detectIsraeliCityInText(group.name)
-        const existingCity = existingCityByGroupId.get(group.facebookGroupId)
+        const isJobRelated = looksLikeJobRelatedGroup(group.name)
+        const existing = existingStateByGroupId.get(group.facebookGroupId)
+        const nextCity = existing?.cityManuallySet ? existing.city : detectedCity
         return prisma.facebookGroup.upsert({
           where: { accountId_facebookGroupId: { accountId: account.id, facebookGroupId: group.facebookGroupId } },
-          update: { name: group.name, url: group.url, memberCount: group.memberCount, city: existingCity ?? detectedCity, active: true, missedSyncCount: 0, lastSeenAt: now, lastSyncedAt: now },
-          create: { accountId: account.id, facebookGroupId: group.facebookGroupId, name: group.name, url: group.url, memberCount: group.memberCount, city: detectedCity, lastSeenAt: now, lastSyncedAt: now },
+          update: { name: group.name, url: group.url, memberCount: group.memberCount, city: nextCity, isJobRelated, active: true, missedSyncCount: 0, lastSeenAt: now, lastSyncedAt: now },
+          create: { accountId: account.id, facebookGroupId: group.facebookGroupId, name: group.name, url: group.url, memberCount: group.memberCount, city: detectedCity, isJobRelated, lastSeenAt: now, lastSyncedAt: now },
         })
       }),
       prisma.facebookAccount.update({ where: { id: account.id }, data: { lastSyncedGroupsAt: now, lastUsedAt: now } }),

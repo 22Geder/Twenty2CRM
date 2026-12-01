@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils"
 import { detectIsraeliCityInText, matchGroupsToCity } from "@/lib/facebook-city-match"
 import { generateJobPostContent } from "@/lib/facebook-job-post"
 
-type Group = { id: string; name: string; memberCount: number | null; active: boolean; city: string | null }
+type Group = { id: string; name: string; memberCount: number | null; active: boolean; city: string | null; isJobRelated: boolean }
 type GroupTemplate = { id: string; name: string; groups: { id: string; name: string }[] }
 type PositionSummary = { id: string; title: string; location: string | null; employer: { name: string } | null }
 
@@ -98,8 +98,8 @@ export default function NewFacebookPostPage() {
         setSelectedGroupIds(exact)
         setAutoSelectInfo(
           exact.length > 0
-            ? `זוהתה עיר: ${city} — ${exact.length} קבוצות נבחרו אוטומטית. ניתן לערוך את הבחירה לפני הפרסום.`
-            : `זוהתה עיר: ${city} — אין עדיין קבוצות מתויגות לעיר זו. ניתן לתייג קבוצות במסך "קבוצות", או לבחור ידנית כאן.`
+            ? `זוהתה עיר: ${city} — ${exact.length} קבוצות דרושים נבחרו אוטומטית. ניתן לערוך את הבחירה לפני הפרסום.`
+            : `זוהתה עיר: ${city} — אין עדיין קבוצות דרושים מתויגות לעיר זו. ניתן לתייג קבוצות במסך "קבוצות", או לבחור ידנית כאן.`
         )
       } else if (!city) {
         setAutoSelectInfo("לא זוהתה עיר למשרה זו (מתוך שדה המיקום) - יש לבחור קבוצות ידנית.")

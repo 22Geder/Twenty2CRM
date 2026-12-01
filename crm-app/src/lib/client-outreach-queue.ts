@@ -127,12 +127,29 @@ export async function processDueClientOutreachQueue(): Promise<{
     where: { channel: 'whatsapp-web', status: 'QUEUED', scheduledAt: { lte: new Date() } },
     orderBy: { scheduledAt: 'asc' },
     take: remainingBudget,
+    select: { id: true },
+  })
+
+  if (dueItems.length === 0) {
+    return { processed: 0, sent: 0, failed: 0 }
+  }
+
+  // תפיסה אטומית: מסמן PROCESSING רק פריטים שעדיין QUEUED, כדי שריצות cron
+  // חופפות (אם tick קודם לא הספיק לסיים תוך 5 דקות) לא ישלחו את אותה הודעה פעמיים.
+  const dueIds = dueItems.map((item) => item.id)
+  await prisma.clientOutreachQueueItem.updateMany({
+    where: { id: { in: dueIds }, status: 'QUEUED' },
+    data: { status: 'PROCESSING' },
+  })
+  const claimedItems = await prisma.clientOutreachQueueItem.findMany({
+    where: { id: { in: dueIds }, status: 'PROCESSING' },
+    orderBy: { scheduledAt: 'asc' },
   })
 
   let sent = 0
   let failed = 0
 
-  for (const item of dueItems) {
+  for (const item of claimedItems) {
     try {
       await sendWhatsAppWebText(item.targetPhone, item.message)
       await prisma.clientOutreachQueueItem.update({
@@ -175,5 +192,5 @@ export async function processDueClientOutreachQueue(): Promise<{
     await new Promise((resolve) => setTimeout(resolve, 2000 + Math.random() * 4000))
   }
 
-  return { processed: dueItems.length, sent, failed }
+  return { processed: claimedItems.length, sent, failed }
 }

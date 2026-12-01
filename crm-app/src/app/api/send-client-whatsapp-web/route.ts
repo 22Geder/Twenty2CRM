@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { z } from "zod"
+import { prisma } from "@/lib/prisma"
 import { normalizeMobileForWhatsApp, buildClientOutreachWhatsAppMessage } from "@/lib/client-outreach"
 import { requireAdminSession } from "@/lib/require-admin"
 import {
@@ -88,12 +89,30 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const result = await enqueueClientOutreachTargets(normalized, message, {
+    // דילוג על לידים שסומנו "לא רלוונטי" - לא מכניסים אותם לתור בכלל
+    const notRelevantLeads = await prisma.clientLead
+      .findMany({
+        where: { phone: { in: normalized.map((t) => t.phone) }, status: "not_relevant" },
+        select: { phone: true },
+      })
+      .catch(() => [])
+    const notRelevantPhones = new Set(notRelevantLeads.map((l) => l.phone))
+    const filteredTargets = normalized.filter((t) => !notRelevantPhones.has(t.phone))
+    const notRelevantCount = normalized.length - filteredTargets.length
+
+    if (filteredTargets.length === 0) {
+      return NextResponse.json(
+        { error: "כל היעדים ברשימה סומנו כ'לא רלוונטי'" },
+        { status: 400 }
+      )
+    }
+
+    const result = await enqueueClientOutreachTargets(filteredTargets, message, {
       dailyLimit,
       spreadHours,
     })
 
-    return NextResponse.json({ ...result, invalidCount })
+    return NextResponse.json({ ...result, invalidCount, notRelevantCount })
   } catch (error) {
     console.error("[send-client-whatsapp-web] error", error)
     return NextResponse.json({ error: "הוספה לתור נכשלה" }, { status: 500 })

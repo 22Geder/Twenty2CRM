@@ -184,6 +184,33 @@ export async function POST(request: NextRequest) {
             return
           }
 
+          const existingLead = await prisma.clientLead
+            .findFirst({ where: { phone: mobile } })
+            .catch(() => null)
+
+          if (existingLead?.status === "not_relevant") {
+            results.push({
+              targetMasked: maskPhone(mobile),
+              name: target.name ?? null,
+              status: "skipped",
+              reason: "סומן כ'לא רלוונטי' ברשימת הלידים - לא נשלח",
+            })
+            await prisma.clientOutreachLog
+              .create({
+                data: {
+                  channel: "whatsapp",
+                  targetName: target.name || null,
+                  targetValue: maskPhone(mobile),
+                  status: "skipped",
+                  errorReason: "ליד מסומן כלא רלוונטי",
+                  testMode,
+                  sentByUserId: session.user?.id || null,
+                },
+              })
+              .catch(() => {})
+            return
+          }
+
           try {
             if (contentSid && !testMode) {
               await client.messages.create({

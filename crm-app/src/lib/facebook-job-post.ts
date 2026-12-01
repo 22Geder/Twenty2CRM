@@ -16,6 +16,23 @@ export type JobPostSourceFields = {
   employerName?: string | null
 }
 
+// מספר הטלפון הקבוע של המגייס/ת - חובה להופיע בכל פוסט שמתפרסם בקבוצות פייסבוק (דרישת המשתמש, 2026-12-01).
+// מופיע תמיד, גם אם למשרה אין איש קשר/מייל משלה, וגם אחרי שדרוג AI (ראה ensureRecruiterPhoneInPost).
+export const RECRUITER_PHONE = "0507358667"
+export const RECRUITER_WHATSAPP_URL = `https://wa.me/972${RECRUITER_PHONE.slice(1)}`
+
+// שורת הקשר הקבועה שמתווספת לכל פוסט. נשמרת כקבוע נפרד כדי שבדיקת "האם הטלפון כבר בפוסט" תהיה אחידה.
+export const RECRUITER_CONTACT_LINE = `📞 לפרטים ושליחת קו"ח - התקשרו/שלחו וואטסאפ: ${RECRUITER_PHONE}\n${RECRUITER_WHATSAPP_URL}`
+
+// מוודא שהטלפון של המגייס מופיע בתוכן - אם לא (למשל Gemini השמיט אותו בשדרוג), מוסיף את שורת הקשר הקבועה בסוף.
+export function ensureRecruiterPhoneInPost(content: string): string {
+  const trimmed = (content || "").trim()
+  if (!trimmed) return RECRUITER_CONTACT_LINE
+  const digitsOnly = trimmed.replace(/[\s-]/g, "")
+  if (digitsOnly.includes(RECRUITER_PHONE) || digitsOnly.includes(`972${RECRUITER_PHONE.slice(1)}`)) return trimmed
+  return `${trimmed}\n\n${RECRUITER_CONTACT_LINE}`
+}
+
 export function generateJobPostContent(position: JobPostSourceFields): string {
   const headerLines: string[] = [`🔹 דרושים: ${position.title}`]
 
@@ -35,8 +52,10 @@ export function generateJobPostContent(position: JobPostSourceFields): string {
 
   const contactParts = [position.contactName, position.contactEmail].filter((part): part is string => Boolean(part?.trim()))
   if (contactParts.length > 0) {
-    sections.push(`📩 לפרטים ושליחת קו"ח: ${contactParts.join(" | ")}`)
+    sections.push(`📩 איש/אשת קשר: ${contactParts.join(" | ")}`)
   }
+
+  sections.push(RECRUITER_CONTACT_LINE)
 
   return sections.join("\n\n").trim()
 }

@@ -6,6 +6,8 @@ import { decryptFacebookSession } from "@/lib/facebook-session-crypto"
 import { isRateLimited } from "@/lib/facebook-rate-limit"
 import { launchFacebookBrowser, createFacebookContext, scrapeJoinedGroups, isBlockedIndicatorUrl } from "@/lib/facebook-playwright"
 import { detectIsraeliCityInText, looksLikeJobRelatedGroup } from "@/lib/facebook-city-match"
+import { detectGroupCategory } from "@/lib/facebook-group-category"
+import { refreshAutoGroupTemplates } from "@/lib/facebook-auto-templates"
 
 const headers = { "Cache-Control": "private, no-store" }
 
@@ -51,13 +53,14 @@ export async function POST() {
       ...scraped.map((group) => {
         const detectedCity = detectIsraeliCityInText(group.name)
         const isJobRelated = looksLikeJobRelatedGroup(group.name)
+        const category = detectGroupCategory(group.name)
         const existing = existingStateByGroupId.get(group.facebookGroupId)
         const nextCity = existing?.cityManuallySet ? existing.city : detectedCity
         return prisma.facebookGroup.upsert({
           where: { accountId_facebookGroupId: { accountId: account.id, facebookGroupId: group.facebookGroupId } },
           // imageUrl מתעדכן רק כשסופק (best-effort) - לא מוחקים תמונה קיימת אם הסקרייפינג לא מצא אותה הפעם.
-          update: { name: group.name, url: group.url, memberCount: group.memberCount, city: nextCity, isJobRelated, active: true, missedSyncCount: 0, lastSeenAt: now, lastSyncedAt: now, ...(group.imageUrl ? { imageUrl: group.imageUrl } : {}) },
-          create: { accountId: account.id, facebookGroupId: group.facebookGroupId, name: group.name, url: group.url, memberCount: group.memberCount, imageUrl: group.imageUrl, city: detectedCity, isJobRelated, lastSeenAt: now, lastSyncedAt: now },
+          update: { name: group.name, url: group.url, memberCount: group.memberCount, city: nextCity, isJobRelated, category, active: true, missedSyncCount: 0, lastSeenAt: now, lastSyncedAt: now, ...(group.imageUrl ? { imageUrl: group.imageUrl } : {}) },
+          create: { accountId: account.id, facebookGroupId: group.facebookGroupId, name: group.name, url: group.url, memberCount: group.memberCount, imageUrl: group.imageUrl, city: detectedCity, isJobRelated, category, lastSeenAt: now, lastSyncedAt: now },
         })
       }),
       prisma.facebookAccount.update({ where: { id: account.id }, data: { lastSyncedGroupsAt: now, lastUsedAt: now } }),
@@ -77,13 +80,24 @@ export async function POST() {
           data: {
             missedSyncCount: group.missedSyncCount + 1,
             active: group.missedSyncCount + 1 < 2,
-            ...(group.cityManuallySet ? {} : { city: detectIsraeliCityInText(group.name), isJobRelated: looksLikeJobRelatedGroup(group.name) }),
+            ...(group.cityManuallySet ? {} : { city: detectIsraeliCityInText(group.name) }),
+            isJobRelated: looksLikeJobRelatedGroup(group.name),
+            category: detectGroupCategory(group.name),
           },
         })
       )
     )
 
-    return NextResponse.json({ syncedCount: scraped.length }, { headers })
+    // רענון התבניות המוכנות (לפי עיר / תחום / הכל) מיד אחרי כל סנכרון - כך הן תמיד מסונכרנות עם הקבוצות בפועל.
+    // כשל כאן לא מכשיל את הסנכרון עצמו (הקבוצות כבר נשמרו).
+    let autoTemplatesCount = 0
+    try {
+      autoTemplatesCount = (await refreshAutoGroupTemplates(authorization.user.id)).length
+    } catch {
+      console.error("[facebook-groups-sync] Auto templates refresh failed")
+    }
+
+    return NextResponse.json({ syncedCount: scraped.length, autoTemplatesCount }, { headers })
   } catch (error) {
     const blocked = error instanceof Error && (error.message === "BLOCKED_INDICATOR" || isBlockedIndicatorUrl(error.message))
     if (blocked) {

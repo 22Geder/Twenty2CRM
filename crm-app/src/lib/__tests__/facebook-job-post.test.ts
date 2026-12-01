@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { generateJobPostContent } from "../facebook-job-post"
+import { generateJobPostContent, ensureRecruiterPhoneInPost, RECRUITER_PHONE } from "../facebook-job-post"
 
 describe("generateJobPostContent", () => {
   it("בונה פוסט מלא משדות שסופקו, כולל פרטי קשר", () => {
@@ -19,16 +19,35 @@ describe("generateJobPostContent", () => {
     expect(content).toContain("📍 מיקום: תל אביב")
     expect(content).toContain("💰 שכר: 18,000-22,000 ₪")
     expect(content).toContain("דרוש/ה מפתח/ת עם ניסיון ב-React ו-Node.js")
-    expect(content).toContain("📩 לפרטים ושליחת קו\"ח: דנה | dana@example.com")
+    expect(content).toContain("📩 איש/אשת קשר: דנה | dana@example.com")
+    expect(content).toContain(RECRUITER_PHONE)
   })
 
-  it("לא ממציא שדות חסרים - מדלג על שורות ללא מידע", () => {
+  it("לא ממציא שדות חסרים - אבל טלפון המגייס מופיע תמיד", () => {
     const content = generateJobPostContent({ title: "מחסנאי/ת" })
-    expect(content).toBe("🔹 דרושים: מחסנאי/ת")
+    expect(content.startsWith("🔹 דרושים: מחסנאי/ת")).toBe(true)
+    expect(content).toContain(RECRUITER_PHONE)
+    expect(content).toContain("wa.me/972507358667")
   })
 
-  it("משמיט את שורת הקשר כשאין שם או מייל", () => {
+  it("משמיט את שורת איש הקשר של המשרה כשאין שם או מייל, אך משאיר את טלפון המגייס", () => {
     const content = generateJobPostContent({ title: "קופאי/ת", location: "חיפה" })
-    expect(content).not.toContain("לפרטים ושליחת")
+    expect(content).not.toContain("איש/אשת קשר")
+    expect(content).toContain(RECRUITER_PHONE)
+  })
+})
+
+describe("ensureRecruiterPhoneInPost", () => {
+  it("מוסיף את הטלפון כשהוא חסר", () => {
+    expect(ensureRecruiterPhoneInPost("פוסט בלי טלפון")).toContain(RECRUITER_PHONE)
+  })
+
+  it("לא מכפיל את הטלפון כשהוא כבר קיים (גם עם מקפים/רווחים/קידומת בינלאומית)", () => {
+    expect(ensureRecruiterPhoneInPost("התקשרו 050-735-8667")).toBe("התקשרו 050-735-8667")
+    expect(ensureRecruiterPhoneInPost("וואטסאפ +972 50 735 8667")).toBe("וואטסאפ +972 50 735 8667")
+  })
+
+  it("מחזיר את שורת הקשר בלבד לתוכן ריק", () => {
+    expect(ensureRecruiterPhoneInPost("")).toContain(RECRUITER_PHONE)
   })
 })

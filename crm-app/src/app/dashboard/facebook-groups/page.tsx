@@ -232,7 +232,7 @@ export default function FacebookGroupsOverviewPage() {
           value={
             <>
               {status.publishesToday ?? 0}
-              <span className="text-base font-normal text-[var(--text-muted)]"> / {status.dailyLimit ?? 45}</span>
+              <span className="text-base font-normal text-[var(--text-muted)]"> / {status.dailyLimit ?? 120}</span>
             </>
           }
           sub={`${status.remainingToday ?? 0} נותרו היום`}

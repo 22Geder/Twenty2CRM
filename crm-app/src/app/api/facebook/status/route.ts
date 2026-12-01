@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server"
 import { requireApiUser } from "@/lib/api-authorization"
 import { prisma } from "@/lib/prisma"
+import { clampDailyLimit } from "@/lib/facebook-limits"
 
 const headers = { "Cache-Control": "private, no-store" }
 
@@ -30,7 +31,7 @@ export async function GET() {
     }
 
     const settings = await prisma.facebookModuleSettings.findFirst({ select: { dailyPublishLimit: true } })
-    const dailyLimit = settings?.dailyPublishLimit ?? 45
+    const dailyLimit = clampDailyLimit(settings?.dailyPublishLimit)
     const today = new Date().toDateString()
     const countsToday = account.publishCounterDate && new Date(account.publishCounterDate).toDateString() === today
     const publishesToday = countsToday ? account.publishesToday : 0

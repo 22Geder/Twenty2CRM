@@ -4,6 +4,7 @@ import { requireApiUser } from "@/lib/api-authorization"
 import { prisma } from "@/lib/prisma"
 import { enhanceFacebookPostWithGemini } from "@/lib/gemini-ai"
 import { isRateLimited } from "@/lib/facebook-rate-limit"
+import { ensureRecruiterPhoneInPost } from "@/lib/facebook-job-post"
 
 const headers = { "Cache-Control": "private, no-store" }
 const toneSchema = z.object({ tone: z.enum(["פורמלי", "קליל", "נמרץ"]).optional() })
@@ -25,7 +26,9 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const tone = parsed.success ? parsed.data.tone : undefined
 
   try {
-    const { enhancedContent, addedStructure } = await enhanceFacebookPostWithGemini(post.originalContent, tone)
+    const { enhancedContent: rawEnhanced, addedStructure } = await enhanceFacebookPostWithGemini(post.originalContent, tone)
+    // טלפון המגייס חייב לשרוד גם שדרוג AI - אם Gemini השמיט אותו, מוסיפים אותו חזרה.
+    const enhancedContent = ensureRecruiterPhoneInPost(rawEnhanced)
 
     const updated = await prisma.facebookPost.update({
       where: { id },

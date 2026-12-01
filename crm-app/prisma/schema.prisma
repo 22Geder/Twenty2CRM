@@ -672,6 +672,7 @@ model FacebookGroup {
   city            String?               // עיר מזוהה אוטומטית משם הקבוצה (ראה facebook-city-match.ts) - ניתנת לתיקון ידני במסך "קבוצות"
   cityManuallySet Boolean               @default(false) // true אם עיר הוגדרה/תוקנה ידנית - סנכרון הבא לא ידרוס אותה
   isJobRelated    Boolean               @default(false) // זוהה אוטומטית משם הקבוצה כקבוצת דרושים/גיוס (לא קבוצת מודעות/חברתית כללית) - נבדק מחדש בכל סנכרון
+  category        String?               // תחום עיסוק מזוהה אוטומטית משם הקבוצה (SALES/DRIVERS/LOGISTICS/... או GENERAL) - ראה facebook-group-category.ts, מחושב מחדש בכל סנכרון
   active          Boolean               @default(true) // false לאחר missedSyncCount >= 2
   missedSyncCount Int                   @default(0)
   lastSeenAt      DateTime              @default(now())
@@ -684,6 +685,7 @@ model FacebookGroup {
   @@index([accountId, active])
   @@index([city])
   @@index([isJobRelated])
+  @@index([category])
 }
 
 model FacebookGroupTemplate {
@@ -780,7 +782,7 @@ model FacebookPublishLog {
 model FacebookModuleSettings {
   id                    String   @id @default(uuid())
   active                Boolean  @default(true) // מתג חירום גלובלי - הקרון בודק זאת ראשון
-  dailyPublishLimit     Int      @default(45)
+  dailyPublishLimit     Int      @default(120) // תקרה קשיחה: 120 ביום (ראה facebook-limits.ts) - ערך גבוה יותר מהודק אוטומטית
   delayMinSeconds       Int      @default(45)
   delayMaxSeconds       Int      @default(180)
   maxGroupsPerRun       Int      @default(15)

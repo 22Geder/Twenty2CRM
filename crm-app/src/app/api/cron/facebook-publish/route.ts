@@ -4,6 +4,8 @@ import { timingSafeEqual } from "node:crypto"
 import { prisma } from "@/lib/prisma"
 import { decryptFacebookSession } from "@/lib/facebook-session-crypto"
 import { launchFacebookBrowser, createFacebookContext, publishPostToGroup, randomDelayMs, sleep } from "@/lib/facebook-playwright"
+import { ensureRecruiterPhoneInPost } from "@/lib/facebook-job-post"
+import { clampDailyLimit, clampGroupsPerRun } from "@/lib/facebook-limits"
 
 // Force Node.js runtime (not Edge) - נדרש ל-Playwright ול-Prisma.
 export const runtime = "nodejs"
@@ -42,10 +44,12 @@ export async function GET(request: NextRequest) {
   if (settings && !settings.active) {
     return NextResponse.json({ skipped: true, reason: "MODULE_DISABLED" }, { headers })
   }
-  const dailyLimit = settings?.dailyPublishLimit ?? 45
+  // תקרות קשיחות (facebook-limits.ts): לעולם לא יותר מ-120 פרסומים ביום ולא יותר מ-15 קבוצות לפוסט/ריצה -
+  // גם אם מישהו הזין ערך גבוה יותר בהגדרות.
+  const dailyLimit = clampDailyLimit(settings?.dailyPublishLimit)
   const delayMinSeconds = settings?.delayMinSeconds ?? 45
   const delayMaxSeconds = settings?.delayMaxSeconds ?? 180
-  const maxGroupsPerRun = settings?.maxGroupsPerRun ?? 15
+  const maxGroupsPerRun = clampGroupsPerRun(settings?.maxGroupsPerRun)
   const maxRunDurationMs = (settings?.maxRunDurationMinutes ?? 20) * 60 * 1000
 
   const account = await prisma.facebookAccount.findFirst()
@@ -103,7 +107,10 @@ export async function GET(request: NextRequest) {
   const groupsThisRun = pendingGroupIds.slice(0, Math.min(maxGroupsPerRun, remainingToday))
   const groups = await prisma.facebookGroup.findMany({ where: { id: { in: groupsThisRun }, active: true } })
 
-  const content = schedule.post.useEnhanced && schedule.post.enhancedContent ? schedule.post.enhancedContent : schedule.post.originalContent
+  // טלפון המגייס חייב להופיע בכל פוסט שיוצא - שכבת הגנה אחרונה לפני הפרסום בפועל (גם לפוסטים שנכתבו ידנית/שודרגו ב-AI).
+  const content = ensureRecruiterPhoneInPost(
+    schedule.post.useEnhanced && schedule.post.enhancedContent ? schedule.post.enhancedContent : schedule.post.originalContent
+  )
   const mediaUrls: string[] = schedule.post.mediaUrls ? JSON.parse(schedule.post.mediaUrls) : []
 
   let browser: Browser | undefined

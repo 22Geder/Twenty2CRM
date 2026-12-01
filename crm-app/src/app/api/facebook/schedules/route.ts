@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from "next/server"
 import { z } from "zod"
 import { requireApiUser } from "@/lib/api-authorization"
 import { prisma } from "@/lib/prisma"
-import { computeNextRunAt } from "@/lib/facebook-schedule"
 import { isRateLimited } from "@/lib/facebook-rate-limit"
+import { resolveTargetGroupIds, createBatchedSchedules } from "@/lib/facebook-schedule-create"
+import { describeBatchPlan } from "@/lib/facebook-limits"
 
 const headers = { "Cache-Control": "private, no-store" }
 
@@ -77,43 +78,26 @@ export async function POST(request: NextRequest) {
     const post = await prisma.facebookPost.findFirst({ where: { id: data.postId, createdById: authorization.user.id } })
     if (!post) return NextResponse.json({ error: "פוסט לא נמצא" }, { status: 404, headers })
 
-    let resolvedGroupIds: string[]
-    if (data.groupTemplateId) {
-      const template = await prisma.facebookGroupTemplate.findFirst({
-        where: { id: data.groupTemplateId, createdById: authorization.user.id },
-        include: { groups: { select: { id: true, active: true } } },
-      })
-      if (!template) return NextResponse.json({ error: "תבנית קבוצות לא נמצאה" }, { status: 404, headers })
-      resolvedGroupIds = template.groups.filter((g) => g.active).map((g) => g.id)
-    } else {
-      const activeGroups = await prisma.facebookGroup.findMany({
-        where: { id: { in: data.groupIds! }, active: true },
-        select: { id: true },
-      })
-      resolvedGroupIds = activeGroups.map((g) => g.id)
-    }
+    const resolved = await resolveTargetGroupIds(authorization.user.id, { groupIds: data.groupIds, groupTemplateId: data.groupTemplateId })
+    if ("error" in resolved) return NextResponse.json({ error: resolved.error }, { status: resolved.status, headers })
 
-    if (resolvedGroupIds.length === 0) {
-      return NextResponse.json({ error: "אין קבוצות פעילות לפרסום" }, { status: 400, headers })
-    }
-
-    const nextRunAt = data.type === "ONCE" ? new Date(data.scheduledAt!) : computeNextRunAt(data.recurrenceRule!)
-
-    const schedule = await prisma.facebookSchedule.create({
-      data: {
-        postId: data.postId,
-        groupIds: JSON.stringify(resolvedGroupIds),
-        groupTemplateId: data.groupTemplateId,
-        type: data.type,
-        scheduledAt: data.scheduledAt ? new Date(data.scheduledAt) : null,
-        recurrenceRule: data.recurrenceRule ? JSON.stringify(data.recurrenceRule) : null,
-        nextRunAt,
-      },
+    // פיצול אוטומטי לבאצ'ים של עד 15 קבוצות + פיזור בזמן בכפוף ל-120/יום - ראה facebook-schedule-create.ts
+    const { schedules, batches } = await createBatchedSchedules({
+      postId: data.postId,
+      groupIds: resolved.groupIds,
+      groupTemplateId: data.groupTemplateId,
+      type: data.type,
+      scheduledAt: data.scheduledAt ? new Date(data.scheduledAt) : undefined,
+      recurrenceRule: data.recurrenceRule,
     })
 
-    await prisma.facebookPost.update({ where: { id: data.postId }, data: { status: "SCHEDULED" } })
-
-    return NextResponse.json({ schedule: serialize(schedule) }, { status: 201, headers })
+    return NextResponse.json({
+      schedule: serialize(schedules[0]),
+      schedules: schedules.map(serialize),
+      batchCount: batches.length,
+      groupCount: resolved.groupIds.length,
+      message: describeBatchPlan(batches),
+    }, { status: 201, headers })
   } catch {
     console.error("[facebook-schedules] Create failed")
     return NextResponse.json({ error: "יצירת התזמון נכשלה" }, { status: 500, headers })

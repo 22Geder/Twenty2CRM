@@ -1,14 +1,14 @@
 import { NextResponse } from "next/server"
 import { requireApiUser } from "@/lib/api-authorization"
-import { prisma } from "@/lib/prisma"
 import { isRateLimited } from "@/lib/facebook-rate-limit"
+import { refreshAutoGroupTemplates } from "@/lib/facebook-auto-templates"
 
 const headers = { "Cache-Control": "private, no-store" }
 
 // POST /api/facebook/group-templates/auto-generate-by-city
-// בונה (או מעדכן) תבנית קבוצות מוכנה אחת לכל עיר שיש בה קבוצות "דרושים" פעילות - "דרושים - {עיר}" -
-// כך שמגייס יכול לבחור בלחיצה אחת את כל קבוצות הדרושים הפעילות בעיר נתונה, בלי לסמן אחת-אחת.
-// ניתן להריץ שוב בכל רגע (אחרי סנכרון) - התבניות מתעדכנות (לא נוצרות כפולות) לפי השם הייחודי.
+// בונה (או מעדכן) את כל התבניות המוכנות: לפי עיר, לפי תחום עיסוק, עיר×תחום ו"כל קבוצות הדרושים" -
+// כך שמגייס בוחר בלחיצה אחת, בלי לסמן אחת-אחת. רץ גם אוטומטית בסוף כל סנכרון (ראה groups/sync), כאן - רענון ידני.
+// ניתן להריץ שוב בכל רגע - התבניות מתעדכנות (לא נוצרות כפולות) לפי השם הייחודי.
 export async function POST() {
   const authorization = await requireApiUser("ADMIN")
   if ("response" in authorization) return authorization.response
@@ -18,47 +18,10 @@ export async function POST() {
   }
 
   try {
-    const groups = await prisma.facebookGroup.findMany({
-      where: { active: true, isJobRelated: true, city: { not: null } },
-      select: { id: true, city: true },
-    })
-
-    const groupIdsByCity = new Map<string, string[]>()
-    for (const group of groups) {
-      if (!group.city) continue
-      const list = groupIdsByCity.get(group.city) ?? []
-      list.push(group.id)
-      groupIdsByCity.set(group.city, list)
-    }
-
-    const results: Array<{ city: string; name: string; groupCount: number }> = []
-    for (const [city, groupIds] of groupIdsByCity) {
-      const name = `דרושים - ${city}`
-      const existing = await prisma.facebookGroupTemplate.findUnique({
-        where: { createdById_name: { createdById: authorization.user.id, name } },
-        select: { id: true },
-      })
-      if (existing) {
-        await prisma.facebookGroupTemplate.update({
-          where: { id: existing.id },
-          data: { groups: { set: groupIds.map((id) => ({ id })) } },
-        })
-      } else {
-        await prisma.facebookGroupTemplate.create({
-          data: {
-            name,
-            description: `כל קבוצות הדרושים הפעילות שתויגו לעיר ${city} - מתעדכנת אוטומטית`,
-            createdById: authorization.user.id,
-            groups: { connect: groupIds.map((id) => ({ id })) },
-          },
-        })
-      }
-      results.push({ city, name, groupCount: groupIds.length })
-    }
-
-    return NextResponse.json({ templates: results.sort((a, b) => b.groupCount - a.groupCount) }, { headers })
+    const templates = await refreshAutoGroupTemplates(authorization.user.id)
+    return NextResponse.json({ templates, count: templates.length, message: `${templates.length} תבניות מוכנות עודכנו` }, { headers })
   } catch {
     console.error("[facebook-group-templates-autogen] Failed")
-    return NextResponse.json({ error: "יצירת תבניות העיר נכשלה" }, { status: 500, headers })
+    return NextResponse.json({ error: "יצירת התבניות המוכנות נכשלה" }, { status: 500, headers })
   }
 }

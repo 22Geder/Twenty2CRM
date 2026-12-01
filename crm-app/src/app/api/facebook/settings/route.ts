@@ -3,15 +3,17 @@ import { z } from "zod"
 import { requireApiUser } from "@/lib/api-authorization"
 import { prisma } from "@/lib/prisma"
 import { isRateLimited } from "@/lib/facebook-rate-limit"
+import { MAX_GROUPS_PER_POST, MAX_POSTS_PER_DAY } from "@/lib/facebook-limits"
 
 const headers = { "Cache-Control": "private, no-store" }
 
+// תקרות קשיחות - ראה facebook-limits.ts. ערכים גבוהים יותר נדחים כבר בקלט.
 const updateSchema = z.object({
   active: z.boolean().optional(),
-  dailyPublishLimit: z.number().int().min(1).max(500).optional(),
+  dailyPublishLimit: z.number().int().min(1).max(MAX_POSTS_PER_DAY).optional(),
   delayMinSeconds: z.number().int().min(5).max(600).optional(),
   delayMaxSeconds: z.number().int().min(5).max(1200).optional(),
-  maxGroupsPerRun: z.number().int().min(1).max(100).optional(),
+  maxGroupsPerRun: z.number().int().min(1).max(MAX_GROUPS_PER_POST).optional(),
   maxRunDurationMinutes: z.number().int().min(1).max(60).optional(),
 })
 
@@ -26,7 +28,7 @@ export async function GET() {
   if ("response" in authorization) return authorization.response
 
   const settings = await getOrCreateSettings()
-  return NextResponse.json({ settings }, { headers })
+  return NextResponse.json({ settings, limits: { maxGroupsPerPost: MAX_GROUPS_PER_POST, maxPostsPerDay: MAX_POSTS_PER_DAY } }, { headers })
 }
 
 export async function PATCH(request: NextRequest) {

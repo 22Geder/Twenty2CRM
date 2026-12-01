@@ -20,6 +20,7 @@ const POST_SCHEMA = z.object({
 })
 
 // GET /api/client-leads?status=new - רשימת לידים שמורים (ברירת מחדל: כל הסטטוסים, חדשים קודם)
+// GET /api/client-leads?voiceInterested=true - לידים שאמרו "כן" בשיחת בוט קולי (מסך מעקב, אדמינים בלבד)
 export async function GET(request: NextRequest) {
   const { session, error, status: authStatus } = await requireAdminSession()
   if (!session) {
@@ -27,14 +28,19 @@ export async function GET(request: NextRequest) {
   }
 
   const status = request.nextUrl.searchParams.get("status")
+  const voiceInterested = request.nextUrl.searchParams.get("voiceInterested")
   const limit = Math.min(
     Math.max(parseInt(request.nextUrl.searchParams.get("limit") || "200", 10) || 200, 1),
     1000
   )
 
+  const where: Record<string, unknown> = {}
+  if (status) where.status = status
+  if (voiceInterested === "true") where.voiceCallInterested = true
+
   const leads = await prisma.clientLead.findMany({
-    where: status ? { status } : undefined,
-    orderBy: { createdAt: "desc" },
+    where,
+    orderBy: voiceInterested === "true" ? { voiceCallAt: "desc" } : { createdAt: "desc" },
     take: limit,
   })
 

@@ -8,9 +8,11 @@ export const runtime = "nodejs"
 const PATCH_SCHEMA = z.object({
   status: z.enum(["new", "contacted", "responded", "not_relevant"]).optional(),
   notes: z.string().trim().max(2000).optional().nullable(),
+  voiceCallFollowedUp: z.boolean().optional(),
 })
 
-// PATCH /api/client-leads/[id] - עדכון סטטוס/הערות לליד שמור (new/contacted/responded/not_relevant)
+// PATCH /api/client-leads/[id] - עדכון סטטוס/הערות לליד שמור (new/contacted/responded/not_relevant),
+// וגם סימון "טופל" עבור לידים שאמרו "כן" בשיחת הבוט הקולי (voiceCallFollowedUp).
 export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -30,14 +32,23 @@ export async function PATCH(
   }
 
   const parsed = PATCH_SCHEMA.safeParse(body)
-  if (!parsed.success || (!parsed.data.status && parsed.data.notes === undefined)) {
+  if (
+    !parsed.success ||
+    (!parsed.data.status && parsed.data.notes === undefined && parsed.data.voiceCallFollowedUp === undefined)
+  ) {
     return NextResponse.json({ error: "בקשה לא תקינה" }, { status: 400 })
   }
 
   try {
+    const { voiceCallFollowedUp, ...rest } = parsed.data
     const lead = await prisma.clientLead.update({
       where: { id },
-      data: parsed.data,
+      data: {
+        ...rest,
+        ...(voiceCallFollowedUp !== undefined
+          ? { voiceCallFollowedUp, voiceCallFollowedUpAt: voiceCallFollowedUp ? new Date() : null }
+          : {}),
+      },
     })
     return NextResponse.json({ lead })
   } catch (error) {

@@ -67,6 +67,11 @@ const segmentLabels: Record<string, string> = {
   messages: "הודעות",
   "backup-rescue": "חילוץ גיבוי",
   "calendar-setup": "חיבור יומן",
+  "client-outreach": "גיוס לקוחות",
+  leads: "טבלת לידים",
+  calls: "שיחות",
+  email: "מייל",
+  whatsapp: "וואטסאפ",
 }
 
 function labelFor(segment: string): string {

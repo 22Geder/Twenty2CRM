@@ -48,7 +48,7 @@ export const dashboardNavGroups: DashboardNavGroup[] = [
     ],
   },
   {
-    label: "שיווק",
+    label: "שיווק וגיוס לקוחות",
     items: [
       { name: "פרסום בקבוצות פייסבוק", href: "/dashboard/facebook-groups", icon: Facebook, badge: "NEW", color: "#1877F2", commandGroup: "ניווט" },
     ],

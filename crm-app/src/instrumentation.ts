@@ -123,6 +123,26 @@ export async function register() {
       }
     });
 
+    // 📞 תור חיוג אוטומטי ללידים (גיוס לקוחות) - כל דקה, מחייג לליד הבא אם מותר
+    // (א'-ה', 10:00-19:00, עד 40 ביום, מרווח קבוע - ראה client-lead-calls.ts)
+    cron.schedule('*/1 * * * *', async () => {
+      try {
+        const response = await fetch(`${baseUrl}/api/cron/call-outreach-queue`, {
+          method: 'GET',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(process.env.CRON_SECRET ? { 'X-Cron-Secret': process.env.CRON_SECRET } : {}),
+          },
+        });
+        const result = await response.json();
+        if (result.processed) {
+          console.log(`📞 Call outreach queue: ${result.called} called, ${result.failed} failed`);
+        }
+      } catch (error) {
+        console.error('❌ Failed to process call outreach queue:', error);
+      }
+    });
+
     console.log('✅ Cron jobs scheduled:');
     console.log('   📅 Interview reminders: Every day at 7:00 AM (Israel time)');
     console.log('   🔄 In-process updates: Every 4 hours (8:00, 12:00, 16:00, 20:00)');

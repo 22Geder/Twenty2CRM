@@ -196,7 +196,7 @@ export default function EmployersModernPage() {
         <div className="flex items-center gap-2">
           {isAdmin && (
             <Link
-              href="/dashboard/employers/client-outreach"
+              href="/dashboard/client-outreach"
               className="t22-btn-outline inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold"
             >
               <MessageSquarePlus className="h-5 w-5" />

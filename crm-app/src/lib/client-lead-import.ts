@@ -16,7 +16,9 @@ export interface ParsedLeadRow {
 
 function looksLikePhone(value: string): boolean {
   const digitsOnly = value.replace(/[\s\-().]/g, '')
-  return /^\+?\d{7,13}$/.test(digitsOnly)
+  // רק מספר שנראה כמו טלפון ישראלי (0... / 972... / +972...). מספר חשוף בלי קידומת,
+  // כמו ח.פ או מספר עוסק, לא נחשב טלפון - אחרת המערכת הייתה מחייגת למספר לא קשור.
+  return /^(0\d{8,9}|\+?972\d{8,9})$/.test(digitsOnly)
 }
 
 function classifyCell(raw: string): { email?: string; phone?: string; text?: string } {

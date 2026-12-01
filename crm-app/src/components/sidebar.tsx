@@ -9,7 +9,7 @@ import { motion } from "framer-motion"
 import { getActiveNavigationHref } from "@/components/ui/dashboard-navigation"
 import { dashboardNavGroups, type DashboardNavItem } from "@/components/ui/dashboard-nav-items"
 import { 
-  Clock, ChevronLeft, ChevronRight, LogOut, Shield, MessageSquarePlus
+  Clock, ChevronLeft, ChevronRight, LogOut, Shield, Target, Table2, Mail, PhoneCall, MessageCircle
 } from "lucide-react"
 
 type NavItem = DashboardNavItem
@@ -75,15 +75,20 @@ export function Sidebar() {
   const isAdmin = session?.user?.email === 'office@hr22group.com'
   const isAdminRole = session?.user?.role === 'ADMIN'
 
-  // בנה את קבוצות הניווט דינמית - כפתור אדמין רק לאדמין
+  // בנה את קבוצות הניווט דינמית - מסכי גיוס הלקוחות והאדמין מוצגים רק לבעלי הרשאה
+  const clientOutreachItems: NavItem[] = isAdminRole ? [
+    { name: "לוח גיוס לקוחות", href: "/dashboard/client-outreach", icon: Target, exact: true, color: "#F59E0B", commandGroup: "ניווט" },
+    { name: "טבלת לידים", href: "/dashboard/client-outreach/leads", icon: Table2, color: "#0EA5E9", commandGroup: "ניווט" },
+    { name: "מייל ללקוחות", href: "/dashboard/client-outreach/email", icon: Mail, color: "#EA4335", commandGroup: "ניווט" },
+    { name: "שיחות ללקוחות", href: "/dashboard/client-outreach/calls", icon: PhoneCall, color: "#8B5CF6", commandGroup: "ניווט" },
+    { name: "וואטסאפ ללקוחות", href: "/dashboard/client-outreach/whatsapp", icon: MessageCircle, color: "#25D366", commandGroup: "ניווט" },
+  ] : []
   const dynamicNavGroups = [
-    ...navGroups,
-    ...(isAdminRole ? [{
-      label: "פיתוח עסקי",
-      items: [
-        { name: "גיוס לקוחות חדשים", href: "/dashboard/employers/client-outreach", icon: MessageSquarePlus, color: "#F59E0B" } as NavItem,
-      ]
-    }] : []),
+    ...navGroups.map((group) =>
+      group.label === "שיווק וגיוס לקוחות"
+        ? { ...group, items: [...clientOutreachItems, ...group.items] }
+        : group
+    ),
     ...(isAdmin ? [{
       label: "אדמין",
       items: [

@@ -1,0 +1,144 @@
+/**
+ * קליטת רשימת לידים אחת לכל הערוצים: שומר/מעדכן לידים (בלי כפילויות לפי מייל או
+ * טלפון), מסמן אותם לחיוג אוטומטי, ומכניס את בעלי המייל לתור המיילים המתוזמן.
+ */
+import { prisma } from './prisma'
+import {
+  buildClientOutreachEmailBody,
+  buildClientOutreachEmailSubject,
+  isValidEmail,
+} from './client-outreach'
+import { enqueueClientEmailOutreachTargets } from './client-email-outreach-queue'
+import { toE164Israel } from './client-lead-calls'
+import type { ParsedLeadRow } from './client-lead-import'
+
+export interface IntakeOptions {
+  source: 'manual' | 'csv' | 'excel'
+  jobType: string | null
+  autoEmail: boolean
+  autoCall: boolean
+}
+
+export interface IntakeResult {
+  found: number
+  created: number
+  updated: number
+  emailQueued: number
+  emailSkipped: number
+  callQueued: number
+  firstEmailAt: Date | null
+  lastEmailAt: Date | null
+}
+
+/** צורה אחידה למספר טלפון (ספרות בלבד עם קידומת 972), כדי שאותו מספר בפורמטים שונים יזוהה כליד אחד. */
+export function canonicalPhone(raw: string | null | undefined): string | null {
+  const value = raw?.trim()
+  if (!value) return null
+  const e164 = toE164Israel(value)
+  return e164 ? e164.slice(1) : value
+}
+
+export async function intakeClientLeads(rows: ParsedLeadRow[], options: IntakeOptions): Promise<IntakeResult> {
+  let created = 0
+  let updated = 0
+  let callQueued = 0
+  const emailCandidates: Array<{ email: string; alreadySent: boolean; notRelevant: boolean }> = []
+
+  for (const row of rows) {
+    const email = row.email && isValidEmail(row.email) ? row.email.toLowerCase() : null
+    const phone = canonicalPhone(row.phone)
+    const name = row.name?.trim() || null
+    if (!email && !phone) continue
+
+    const existing =
+      (email ? await prisma.clientLead.findUnique({ where: { email } }) : null) ||
+      (phone ? await prisma.clientLead.findFirst({ where: { phone } }) : null)
+
+    // ליד ישן שכבר נוצר איתו קשר שלא דרך מייל מתועד (כנראה שיחה ידנית) לא נכנס לחיוג אוטומטי.
+    const legacyContact = Boolean(existing?.lastContactedAt && !existing.emailSentAt)
+    const neverCalled =
+      !existing || (!existing.voiceCallAttemptedAt && !existing.voiceCallAt && !legacyContact)
+    const wantsCall = options.autoCall && Boolean(existing?.phone || phone) && neverCalled
+
+    if (existing) {
+      const lead = await prisma.clientLead.update({
+        where: { id: existing.id },
+        data: {
+          name: existing.name || name,
+          phone: existing.phone || phone,
+          // מייל נוסף רק אם לליד הקיים אין מייל (email ייחודי - לא דורסים)
+          ...(email && !existing.email ? { email } : {}),
+          jobType: existing.jobType || options.jobType,
+          ...(wantsCall && existing.status !== 'not_relevant' ? { autoCallEnabled: true } : {}),
+        },
+      })
+      updated += 1
+      if (wantsCall && lead.autoCallEnabled && !existing.autoCallEnabled) callQueued += 1
+      if (lead.email) {
+        emailCandidates.push({
+          email: lead.email,
+          // ליד ישן שנוצר איתו קשר לפני שנוסף תיעוד המייל נחשב כמי שכבר קיבל פנייה
+          alreadySent: Boolean(lead.emailSentAt) || legacyContact,
+          notRelevant: lead.status === 'not_relevant',
+        })
+      }
+    } else {
+      await prisma.clientLead.create({
+        data: {
+          name,
+          email,
+          phone,
+          source: options.source,
+          jobType: options.jobType,
+          autoCallEnabled: wantsCall,
+        },
+      })
+      created += 1
+      if (wantsCall) callQueued += 1
+      if (email) emailCandidates.push({ email, alreadySent: false, notRelevant: false })
+    }
+  }
+
+  let emailQueued = 0
+  let emailSkipped = 0
+  let firstEmailAt: Date | null = null
+  let lastEmailAt: Date | null = null
+
+  if (options.autoEmail && emailCandidates.length > 0) {
+    const emails = [...new Set(emailCandidates.map((c) => c.email))]
+    const alreadyInQueue = await prisma.clientEmailOutreachQueueItem.findMany({
+      where: { targetEmail: { in: emails }, status: { in: ['QUEUED', 'PROCESSING', 'SENT'] } },
+      select: { targetEmail: true },
+    })
+    const blocked = new Set(alreadyInQueue.map((q) => q.targetEmail))
+    for (const c of emailCandidates) {
+      if (c.alreadySent || c.notRelevant) blocked.add(c.email)
+    }
+
+    const targets = emails.filter((e) => !blocked.has(e)).map((email) => ({ name: null, email }))
+    emailSkipped = emails.length - targets.length
+
+    if (targets.length > 0) {
+      // נוסח כללי בלי שם: השם שמזוהה מקובץ לא תמיד שם חברה, ולא רוצים פנייה עם שם שגוי.
+      const queued = await enqueueClientEmailOutreachTargets(
+        targets,
+        buildClientOutreachEmailSubject(),
+        buildClientOutreachEmailBody()
+      )
+      emailQueued = queued.queued
+      firstEmailAt = queued.firstScheduledAt
+      lastEmailAt = queued.lastScheduledAt
+    }
+  }
+
+  return {
+    found: rows.length,
+    created,
+    updated,
+    emailQueued,
+    emailSkipped,
+    callQueued,
+    firstEmailAt,
+    lastEmailAt,
+  }
+}

@@ -1,17 +1,20 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { useRouter } from "next/navigation"
-import { Loader2, Sparkles, Send, Clock, Repeat } from "lucide-react"
+import { useRouter, useSearchParams } from "next/navigation"
+import { Loader2, Sparkles, Send, Clock, Repeat, Briefcase, MapPin } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { cn } from "@/lib/utils"
+import { detectIsraeliCityInText, matchGroupsToCity } from "@/lib/facebook-city-match"
+import { generateJobPostContent } from "@/lib/facebook-job-post"
 
-type Group = { id: string; name: string; memberCount: number | null; active: boolean }
+type Group = { id: string; name: string; memberCount: number | null; active: boolean; city: string | null }
 type GroupTemplate = { id: string; name: string; groups: { id: string; name: string }[] }
+type PositionSummary = { id: string; title: string; location: string | null; employer: { name: string } | null }
 
 const WEEKDAYS = [
   { value: 0, label: "א" }, { value: 1, label: "ב" }, { value: 2, label: "ג" },
@@ -20,8 +23,14 @@ const WEEKDAYS = [
 
 export default function NewFacebookPostPage() {
   const router = useRouter()
+  const searchParams = useSearchParams()
   const [label, setLabel] = useState("")
   const [content, setContent] = useState("")
+
+  const [positions, setPositions] = useState<PositionSummary[]>([])
+  const [selectedPositionId, setSelectedPositionId] = useState("")
+  const [loadingPosition, setLoadingPosition] = useState(false)
+  const [autoSelectInfo, setAutoSelectInfo] = useState<string | null>(null)
   const [postId, setPostId] = useState<string | null>(null)
   const [enhancedContent, setEnhancedContent] = useState<string | null>(null)
   const [useEnhanced, setUseEnhanced] = useState(false)
@@ -47,7 +56,65 @@ export default function NewFacebookPostPage() {
   useEffect(() => {
     fetch("/api/facebook/groups", { cache: "no-store" }).then((r) => r.json()).then((d) => setGroups(d.groups || []))
     fetch("/api/facebook/group-templates", { cache: "no-store" }).then((r) => r.json()).then((d) => setTemplates(d.templates || []))
+    fetch("/api/positions?active=true&fast=true", { cache: "no-store" }).then((r) => r.json()).then((d) => setPositions(d.positions || []))
   }, [])
+
+  const applyPosition = async (positionId: string) => {
+    if (!positionId) return
+    setSelectedPositionId(positionId)
+    setLoadingPosition(true)
+    setAutoSelectInfo(null)
+    try {
+      const response = await fetch(`/api/positions/${positionId}`, { cache: "no-store" })
+      if (!response.ok) return
+      const data = await response.json()
+      const position = data.position || data
+      if (!position?.title) return
+
+      setLabel((prev) => prev || position.title)
+      setContent(
+        generateJobPostContent({
+          title: position.title,
+          description: position.description,
+          location: position.location,
+          salaryRange: position.salaryRange,
+          employmentType: position.employmentType,
+          workHours: position.workHours,
+          benefits: position.benefits,
+          transportation: position.transportation,
+          contactName: position.contactName,
+          contactEmail: position.contactEmail,
+          employerName: position.employer?.name,
+        })
+      )
+      setEnhancedContent(null)
+      setUseEnhanced(false)
+      setPostId(null)
+
+      const city = detectIsraeliCityInText(position.location)
+      if (city && groups.length > 0) {
+        const { exact } = matchGroupsToCity(groups, city)
+        setGroupMode("manual")
+        setSelectedGroupIds(exact)
+        setAutoSelectInfo(
+          exact.length > 0
+            ? `זוהתה עיר: ${city} — ${exact.length} קבוצות נבחרו אוטומטית. ניתן לערוך את הבחירה לפני הפרסום.`
+            : `זוהתה עיר: ${city} — אין עדיין קבוצות מתויגות לעיר זו. ניתן לתייג קבוצות במסך "קבוצות", או לבחור ידנית כאן.`
+        )
+      } else if (!city) {
+        setAutoSelectInfo("לא זוהתה עיר למשרה זו (מתוך שדה המיקום) - יש לבחור קבוצות ידנית.")
+      }
+    } finally {
+      setLoadingPosition(false)
+    }
+  }
+
+  // תמיכה בקישור ישיר ממסך משרה: /posts/new?positionId=... - ממלא אוטומטית, עדיין ניתן לעריכה מלאה לפני פרסום.
+  useEffect(() => {
+    const positionId = searchParams.get("positionId")
+    if (positionId) applyPosition(positionId)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams, groups.length])
 
   const ensurePost = async (): Promise<string | null> => {
     if (postId) return postId
@@ -181,6 +248,27 @@ export default function NewFacebookPostPage() {
       <Card>
         <CardHeader><CardTitle>תוכן הפוסט</CardTitle></CardHeader>
         <CardContent className="space-y-4">
+          <div className="space-y-1.5">
+            <Label className="flex items-center gap-1.5"><Briefcase className="h-3.5 w-3.5" /> מילוי מתוך משרה קיימת (אופציונלי)</Label>
+            <select
+              className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"
+              value={selectedPositionId}
+              onChange={(e) => applyPosition(e.target.value)}
+            >
+              <option value="">בחר/י משרה כדי למלא ולבחור קבוצות אוטומטית...</option>
+              {positions.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.title}{p.location ? ` - ${p.location}` : ""}{p.employer?.name ? ` (${p.employer.name})` : ""}
+                </option>
+              ))}
+            </select>
+            {loadingPosition && <p className="flex items-center gap-1.5 text-xs text-[var(--text-muted)]"><Loader2 className="h-3 w-3 animate-spin" /> טוען פרטי משרה...</p>}
+            {autoSelectInfo && (
+              <p className="flex items-start gap-1.5 rounded-lg bg-slate-50 p-2 text-xs text-[var(--text-body)]">
+                <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--t22-teal)]" /> {autoSelectInfo}
+              </p>
+            )}
+          </div>
           <div className="space-y-1.5">
             <Label>שם לזיהוי (אופציונלי)</Label>
             <Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="לדוגמה: משרת מחסן אשדוד - נובמבר" />

@@ -535,6 +535,67 @@ model WhatsAppLog {
   @@index([positionId])
 }
 
+// לוג פניות גיוס לקוחות חדשים (חברות משאבי אנוש) - וואטסאפ ומייל, לא קשור למועמד קיים
+model ClientOutreachLog {
+  id              String      @id @default(uuid())
+  channel         String      // whatsapp | whatsapp-web | email
+  targetName      String?     // שם איש קשר / חברה (אופציונלי)
+  targetValue     String      // מספר טלפון או כתובת מייל
+  status          String      // sent | failed | skipped
+  errorReason     String?
+  messageSnapshot String?     // תוכן ההודעה שנשלחה בפועל, לצורך תיעוד
+  testMode        Boolean     @default(false)
+  sentByUserId    String?
+  sentAt          DateTime    @default(now())
+
+  @@index([channel])
+  @@index([sentAt])
+}
+
+// תור שליחה מדורגת לערוץ "וואטסאפ אוטומטי" (מספר אישי מחובר דרך QR, לא Twilio)
+// כל יעד מתוזמן לשעה עתידית כדי לפזר שליחה על פני יום/שעות ולהישמע אנושי
+model ClientOutreachQueueItem {
+  id            String    @id @default(uuid())
+  channel       String    @default("whatsapp-web")
+  targetName    String?
+  targetPhone   String    // מספר מנורמל (972XXXXXXXXX), לא ממוסך - נדרש לשליחה בפועל
+  message       String
+  status        String    @default("QUEUED") // QUEUED | SENT | FAILED | SKIPPED | CANCELLED
+  scheduledAt   DateTime
+  sentAt        DateTime?
+  errorReason   String?
+  createdAt     DateTime  @default(now())
+
+  @@index([status, scheduledAt])
+}
+
+// מצב התחברות (creds + signal keys) של חיבור WhatsApp Web אוטומטי - מאוחסן ב-DB
+// כדי לשרוד ריסטארט/דיפלוי (לא תלוי בדיסק המקומי של Railway)
+model WhatsAppWebAuthState {
+  key       String   @id
+  value     String   @db.Text
+  updatedAt DateTime @updatedAt
+}
+
+// ליד של לקוח פוטנציאלי (חברת משאבי אנוש) לפנייה יזומה - נשמר לשימוש חוזר,
+// בניגוד ל-ClientOutreachLog שהוא רק לוג שליחה חד-פעמי. מקור: ידני/CSV/אקסל,
+// או נוצר אוטומטית עם שליחת מייל פנייה יזומה ליעד שעדיין לא נשמר.
+model ClientLead {
+  id              String      @id @default(uuid())
+  name            String?     // שם איש קשר / חברה (אופציונלי)
+  email           String?     @unique
+  phone           String?
+  source          String      @default("manual") // manual | csv | excel | email_send
+  status          String      @default("new")    // new | contacted | responded | not_relevant
+  notes           String?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+  lastContactedAt DateTime?
+
+  @@index([status])
+  @@index([createdAt])
+}
+
 // ∩┐╜≡ƒףº ╫פ╫ש╫í╫ר╫ץ╫¿╫ש╫ש╫¬ ╫₧╫ש╫ש╫£╫ש╫¥ ╫⌐╫á╫⌐╫£╫ק╫ץ ╫£╫₧╫ó╫í╫ש╫º╫ש╫¥
 model EmployerEmailHistory {
   id              String      @id @default(uuid())
@@ -582,6 +643,7 @@ model FacebookGroup {
   name            String
   url             String
   memberCount     Int?
+  city            String?               // עיר מזוהה אוטומטית משם הקבוצה (ראה facebook-city-match.ts) - ניתנת לתיקון ידני במסך "קבוצות"
   active          Boolean               @default(true) // false לאחר missedSyncCount >= 2
   missedSyncCount Int                   @default(0)
   lastSeenAt      DateTime              @default(now())
@@ -592,6 +654,7 @@ model FacebookGroup {
 
   @@unique([accountId, facebookGroupId])
   @@index([accountId, active])
+  @@index([city])
 }
 
 model FacebookGroupTemplate {

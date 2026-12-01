@@ -6,7 +6,7 @@ const nextConfig: NextConfig = {
   typescript: {
     ignoreBuildErrors: true,
   },
-  serverExternalPackages: ['officeparser', 'pdf-parse', 'word-extractor'],
+  serverExternalPackages: ['officeparser', 'pdf-parse', 'word-extractor', 'baileys'],
   
   // 🔒 Security Headers
   async headers() {

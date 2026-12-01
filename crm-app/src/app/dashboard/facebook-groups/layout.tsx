@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils"
 const TABS = [
   { href: "/dashboard/facebook-groups", label: "סקירה", exact: true },
   { href: "/dashboard/facebook-groups/posts/new", label: "פוסט חדש" },
+  { href: "/dashboard/facebook-groups/groups", label: "קבוצות" },
   { href: "/dashboard/facebook-groups/schedules", label: "תזמונים" },
   { href: "/dashboard/facebook-groups/templates", label: "תבניות" },
   { href: "/dashboard/facebook-groups/logs", label: "לוג פרסום" },

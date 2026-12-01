@@ -189,3 +189,81 @@ export function isIsraeliWeekend(d: Date): boolean {
   const day = d.getDay() // 0=Sun, 5=Fri, 6=Sat
   return day === 5 || day === 6
 }
+
+/**
+ * 📋 דוח שעות חודשי - בונה מתוך רשומות נוכחות גולמיות (מ-/api/attendance) תצוגה מוכנה להדפסה.
+ * נבנה לפי מה ש-AdminHoursReportPanel (components/admin-hours-report-panel.tsx) כבר צורך בפועל.
+ */
+export interface HoursReportDay {
+  date: string // 'YYYY-MM-DD'
+  clockIn: string | null // "HH:MM" בשעון ישראל
+  clockOut: string | null // "HH:MM" בשעון ישראל
+  breakMinutes: number
+  netHours: string // מפורמט, לדוגמה "8:00"
+  status: string
+  isOpen: boolean // כניסה נרשמה אך אין עדיין יציאה
+}
+
+export interface HoursReport {
+  days: HoursReportDay[]
+  totalNetHours: string // מפורמט, סכום כל הימים בחודש
+  daysWorked: number
+  openShifts: number
+}
+
+type AttendanceRecordInput = {
+  date: Date | string
+  clockIn?: Date | string | null
+  clockOut?: Date | string | null
+  breakMinutes?: number | null
+  status?: string | null
+}
+
+function formatIsraelTime(d: Date | string | null | undefined): string | null {
+  if (!d) return null
+  const date = new Date(d)
+  if (Number.isNaN(date.getTime())) return null
+  return new Intl.DateTimeFormat('he-IL', {
+    timeZone: 'Asia/Jerusalem',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(date)
+}
+
+export function buildHoursReport(attendances: AttendanceRecordInput[]): HoursReport {
+  let totalNetMinutes = 0
+  let daysWorked = 0
+  let openShifts = 0
+
+  const days: HoursReportDay[] = attendances.map((record) => {
+    const breakMinutes = record.breakMinutes ?? DEFAULT_BREAK_MINUTES
+    const netMinutes = calcWorkedMinutes(record.clockIn, record.clockOut, breakMinutes)
+    const isOpen = Boolean(record.clockIn) && !record.clockOut
+
+    if (netMinutes > 0) daysWorked += 1
+    if (isOpen) openShifts += 1
+    totalNetMinutes += netMinutes
+
+    // record.date הוא כבר UTC חצות של התאריך הישראלי (ראה toWorkDate) - חיתוך ישיר נותן YYYY-MM-DD נכון
+    const dateObj = new Date(record.date)
+    const dateStr = Number.isNaN(dateObj.getTime()) ? String(record.date) : dateObj.toISOString().slice(0, 10)
+
+    return {
+      date: dateStr,
+      clockIn: formatIsraelTime(record.clockIn),
+      clockOut: formatIsraelTime(record.clockOut),
+      breakMinutes,
+      netHours: formatMinutes(netMinutes),
+      status: record.status || 'PRESENT',
+      isOpen,
+    }
+  })
+
+  return {
+    days,
+    totalNetHours: formatMinutes(totalNetMinutes),
+    daysWorked,
+    openShifts,
+  }
+}

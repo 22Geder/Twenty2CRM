@@ -1,5 +1,5 @@
 # TWENTY2CRM — PROJECT MEMORY
-עודכן לאחרונה: 2026-10-18
+עודכן לאחרונה: 2026-11-25
 
 ## פרויקט
 - **Stack:** Next.js 15 (App Router) + Prisma + Railway PostgreSQL + NextAuth
@@ -158,7 +158,7 @@
 
 | 2026-10-11 | **אימות שדרוג bulk (LOOP, איטרציה 1):** תוקן `matchFieldLine` — שורת שדות עם `\|` וחלק שאינו שדה מתויג (`מיקום: X \| משרה חלקית`, אמוג'י בחלק שני) לא חילצה מיקום/שכר; כעת מחלץ ושומר חלק לא מזוהה בתיאור מילה במילה. יושר `openings` ב-review ל-500; תוקנה הוראת UI ("שתי שורות ריקות" אינן מפצלות). vitest ייעודי 50/50. כשלי vitest כלליים (15 קבצים/485) קיימים מראש ואינם קשורים. | `job-text-extractors.ts`, `job-imports/[id]/review/route.ts`, `bulk-upload/page.tsx`, `job-text-extractors.test.ts` |
 | 2026-10-18 | **עדכוני סטטוס מרשימות Gmail הושלמו:** `gmail-update-scan` יוצר הצעות `CandidateUpdate` ממתינות ל-`IN_PROCESS` מרשימות מגייסים, רק בהתאמת שם מלא ייחודית ושמרנית; שמות חלקיים או דו-משמעיים מדולגים. אישור סקירה שומר `employmentStatus=IN_PROCESS` ו-`inProcessAt` בלי להמציא משרה, וה-UI מציג את הסטטוס. בדיקות `gmail-status-proposals` ו-`candidate-update-review`: 7/7; `get_errors` נקי. ללא שינוי schema/env/deploy/DB. | `gmail-status-proposals.ts`, `gmail-update-scan/route.ts`, `candidate-updates/[id]/review/route.ts`, `candidate-updates/page.tsx`, בדיקות ממוקדות |
-
+| 2026-11-25 | **עדכון משרות לוגיסטיקר (נובמבר 2026) — סקריפט מוכן, dry-run בלבד, `--apply` טרם הורץ.** נוצר `update-logistiker-nov2026.js` (dry-run כברירת מחדל; גיבוי מלא ל-`C:\CRM-Backups\Logistiker-PreNov2026_<ts>.json` לפני כתיבה ועצירה אם נכשל; התאמה לפי מזהה/כותרת+מיקום מדויקים; ללא מחיקה/כיבוי; תגית `לוגיסטיקר` ב-connect בלבד; ולידציית keywords 8–15 + חובה בשני המקומות + "יתרון" נשאר יתרון; אימות קריאה-חזרה). dry-run: 16 עדכונים, 6 יצירות (סגן מנהל H&O/מכבי, מפעיל WMS H&O/מכבי, אחראי הפצה, רכזת גיוס, מחסנאי מד"א, מלגזן/מחסנאי חיפה), 3 פעילות שלא ברשימה לא ייגעו (סיסטם, מלגזן ערד, פקיד תפ"י). `node --check` עבר; איטרציה 1 ללא תיקונים. פלט dry-run: `C:\CRM-Backups\Logistiker-Nov2026-DRYRUN_20261125-095018.txt`. | `crm-app/prisma/update-logistiker-nov2026.js` (חדש) |
 ---
 
 ## שדרוג העלאת משרות המונית (bulk-upload) - 2026-10-11
@@ -210,14 +210,13 @@
 | **2026-09-03** | בדיקה (קריאה בלבד): מייל העלאת קורות חיים מכל מגייס — אין סינון לפי משתמש. `sendCandidateUploadEmail` אחרי שמירה ב-`/api/upload` וב-`POST /api/candidates`. נמען `getNotifyEmails()` → `office@hr22group.com`. לא נשלח ב-confirmOnly / 409 / סורק Gmail. לא נדרש שינוי קוד. |
 | **2026-10-06** | תיקון: מייל העלאה מכל מגייס — `sendCandidateUploadEmail` ב-`crm-app/src/app/api/upload/route.ts` הועבר למיד אחרי שמירת המועמד (fire-and-forget, בלי await), לפני תגיות ו-auto-matching; הקריאה בסוף ה-route הוסרה. נמען `office@hr22group.com`. דורש deploy. |
 | **2026-11-05** | מודול חדש: פרסום בקבוצות פייסבוק (בהשראת ezpost.co.il, ללא העתקת קוד/נכסים). 8 מודלים ב-Prisma נדחפו ישירות ל-DB פרודקשן (`prisma db push`, אדיטיבי בלבד, אחרי גיבוי JSON מלא). Playwright נוסף כתלות + `chromium` ב-nixpacks.toml. ראה פירוט מלא בסעיף "משימות פתוחות" למטה. |
+| **2026-11-30** | הרחבה: התאמת משרה-לעיר אוטומטית למודול פרסום בקבוצות פייסבוק + איחוד עם ה-mockup הישן `job-posting-bot`. שדה `city` חדש על `FacebookGroup` (migration מקומי, טרם רץ בפרודקשן). ראה פירוט מלא בסעיף "משימות פתוחות" למטה. |
 
 ---
 
 ## 📌 משימות פתוחות
 
 ### ⏳ [2026-11-05] מודול פרסום בקבוצות פייסבוק — סטטוס: קוד מקומי מלא, ממתין ל-deploy + QA עם חשבון אמיתי
-
-**מה הושלם (הכל מקומי, לא נפרס עדיין):**
 - **DB (כבר רץ בפועל על פרודקשן! לא מקומי):** 8 מודלים חדשים (`FacebookAccount`, `FacebookGroup`, `FacebookGroupTemplate`, `FacebookPostTemplate`, `FacebookPost`, `FacebookSchedule`, `FacebookPublishLog`, `FacebookModuleSettings`) — נוצרו דרך `prisma db push` אחרי גיבוי JSON מלא (`C:\CRM-Backups\CRM-Backup-PreFacebookModule_2026-11-05_11-19.json`). אדיטיבי בלבד, נבדק שהדאטה הקיים שלם.
 - `src/lib/facebook-session-crypto.ts` — הצפנת session (AES-256-GCM, נגזר מ-`NEXTAUTH_SECRET` הקיים — **אין צורך ב-env var חדש**)
 - `src/lib/facebook-playwright.ts` — עטיפת Playwright (scrape קבוצות, פרסום לקבוצה, זיהוי checkpoint/captcha)
@@ -242,6 +241,33 @@
 5. בדיקה ויזואלית של מסכי ה-UI לא בוצעה (לא היו למסמן אישורי כניסה לפרודקשן כדי לא לנחש סיסמת מנהל) — לבדוק ידנית אחרי login
 6. (היגיינה, לא חובה) `.facebook-state-*.json` הוסרו מ-`.gitignore` קדימה, אך נמצאו בהיסטוריית git — לא טופל
 
+### ⏳ [2026-11-30] התאמת משרה-לעיר + איחוד job-posting-bot — סטטוס: קוד מקומי מלא ובדוק; עמודת ה-DB כבר קיימת בפועל (ראה הערה)
+
+**עדכון אימות (אחרי השלמת הקוד):** בדיקת DB חיה (read-only, `information_schema.columns`) העלתה שהעמודה `city` על `FacebookGroup` **כבר קיימת בפועל ב-DB המחובר** - למרות שאני לא הרצתי migrate/db push בעצמי (נמנעתי בכוונה, לפי כללי database-safety). ייתכן שתהליך אחר בסביבה (המכונה משותפת, ריצים עליה כמה תהליכי node/Prisma/VS-Code במקביל) כבר סינכרן את זה. **יש לוודא שזה אכן קרה בכוונה/בבטחה לפני המשך עבודה.** נכון לבדיקה: 0 שורות ב-`FacebookAccount`, 0 ב-`FacebookGroup` (אין עדיין חשבון מחובר, כצפוי).
+
+**מה הושלם (הכל מקומי, לא נפרס עדיין):**
+- `city String?` חדש על `FacebookGroup` ב-`schema.prisma` + migration מקומי `prisma/migrations/20261130110000_add_facebook_group_city/migration.sql` (ADD COLUMN + אינדקס) - **טרם רץ בפרודקשן**, `npx prisma validate` עבר אך לא בוצע `migrate dev/deploy` (נדרשת החלטת DB מפורשת + גיבוי לפי `database-safety.instructions.md`)
+- `src/lib/facebook-city-match.ts` — זיהוי עיר ישראלית מתוך טקסט חופשי (שם קבוצה / מיקום משרה), מבוסס על `israel-locations-complete.ts` הקיים; התאמה **מדויקת בלבד** בין עיר הקבוצה לעיר המשרה (לפי בקשת המשתמש)
+- `src/lib/facebook-job-post.ts` — בניית תוכן פוסט ממשרה קיימת (כותרת/תיאור/מיקום/שכר/קשר וכו') ללא המצאת פרטים
+- `src/app/api/facebook/groups/sync/route.ts` — מתייג `city` אוטומטית בעת סנכרון קבוצות (שומר על תיקון ידני קיים, לא דורס)
+- `src/app/api/facebook/groups/[id]/route.ts` **(חדש)** — PATCH לתיקון ידני של עיר/סטטוס קבוצה בודדת
+- `src/app/dashboard/facebook-groups/groups/page.tsx` **(חדש)** + טאב "קבוצות" ב-layout — סקירה/תיקון ידני חד-פעמי של תיוג הערים
+- `src/app/dashboard/facebook-groups/posts/new/page.tsx` — בורר "מילוי מתוך משרה קיימת": ממלא תוכן + בוחר אוטומטית קבוצות לפי עיר תואמת (`?positionId=` נתמך גם מקישור ישיר), הבחירה האוטומטית **ניתנת לעריכה מלאה** לפני פרסום/תזמון
+- `src/app/dashboard/positions/[id]/page.tsx` — כפתור "פרסם בקבוצות פייסבוק" מקשר למסך הנ"ל
+- `src/app/dashboard/job-posting-bot/page.tsx` — הוחלף: ה-mockup הישן (קבוצות טלגרם/וואטסאפ מומצאות, פרסום לא פעיל) הוסר לגמרי והומר ל-redirect אל `/dashboard/facebook-groups/posts/new` (אין קישור ניווט אליו ממילא - הוגן כבטוח)
+- בדיקות vitest חדשות: `facebook-city-match.test.ts` + `facebook-job-post.test.ts` (8/8 עוברות)
+- `npx vitest run src/lib/__tests__/` - אין רגרסיה בקבצי facebook; כל הכישלונות (490) קיימים מראש ולא קשורים (push-subscribe, send-candidate-attachment, sync-logistikar וכו')
+- `npx tsc --noEmit` - אפס שגיאות חדשות (53 שגיאות pre-existing נשארו ללא שינוי, אף אחת לא בקבצים שנגעתי בהם)
+- `npx eslint` על כל הקבצים החדשים/שהשתנו - נקי
+
+**⚠️ באג קיים שהתגלה (לא תוקן - לא קשור לשינוי הזה, מחוץ לסקופ):** `getProximateLocalities`/`areLocationsProximate` ב-`israel-locations-complete.ts` מערבבים אזורים גיאוגרפית לא קשורים (לדוגמה "תל אביב" מחזיר גם את כל אזור חיפה והגולן) בגלל ש-`normalizeLocalityComplete` ממפה "קריית אתא" בטעות ל"תל אביב" (כי "אתא" מכיל את הכינוי "תא"). בגלל זה ההתאמה כאן היא **מדויקת בלבד**, בלי הצעת "ערים סמוכות".
+
+**נותר לביצוע (לא בוצע ע"י הסוכן - דורש אישור/גישה שאין לסוכן):**
+1. ~~`npx prisma migrate dev --name add_facebook_group_city`~~ - **עדכון: עמודת ה-city כבר קיימת בפועל ב-DB** (ראה הערת אימות למעלה) - לוודא שזה תקין ולא תוצאה של טעות/ריצה לא מכוונת
+2. לאחר חיבור חשבון פייסבוק אמיתי וסנכרון קבוצות (סעיפים 3-4 במשימה הקודמת למעלה) - לבקר במסך "קבוצות" ולוודא שהעיר זוהתה נכון, לתקן ידנית היכן שצריך
+3. שאר הפריטים הפתוחים של המודול המקורי (deploy, CRON_SECRET, חיבור חשבון, QA Phase 8) עדיין רלוונטיים במלואם - ראה משימה למעלה
+4. **בעיה נפרדת ולא קשורה שנמצאה:** `npx next build` מלא נכשל כרגע בגלל תלות חסרה (`jimp`, דרושה ל-`baileys`) מעבודה אחרת לא-committed בסביבה (WhatsApp Web) - לא טופל, לא בסקופ, חוסם דיפלוי של הפרויקט כולו (לא רק המודול הזה) עד שיתוקן
+
 ### ⏳ [2026-10-06] Deploy תיקון מייל העלאה מכל מגייס — סטטוס: קוד מקומי, ממתין לפרודקשן
 - `sendCandidateUploadEmail` ב-`/api/upload` רץ מיד אחרי שמירת המועמד (fire-and-forget), לפני תגיות/matching
 - נמען נשאר `office@hr22group.com`
@@ -262,3 +288,33 @@
 - תגיות: ~40 תגיות עם צבעים לכל משרה
 
 **להשלמה:** הרצת `GET /api/positions/add-stonemillcoop?key=twenty2stonemillcoop2026` בפרודקשן
+
+---
+
+## 2026-11-24 — Video-learning skills + market research + post-design upgrade
+- Incident: PreToolUse hook (.github/hooks/dangerous-commands-guard.json) blocked ALL tools ('hook errored'). Root cause: PowerShell 5.1 mis-parses a .ps1 with Hebrew and no UTF-8 BOM / an over-quoted inline command. Fixed: .github/hooks/scripts/guard-dangerous-commands.ps1 is ASCII-only with try/catch fail-open; JSON calls it with -NoProfile -ExecutionPolicy Bypass -File. Tested isolated on PS 5.1 (normal cmd passes, 'git push --force' asks, empty/garbage stdin passes). Rule: hook scripts must stay ASCII-only or UTF-8 with BOM and fail-open.
+- Skills installed in .github/skills: watch, listen, read, youtube-transcript (psabbagh/*-skill, mmockus/youtube-transcript-skill); security-reviewed; yt-dlp/whisper tools live in ~/.cache/learning-skills; library ~/learning-library. Norton did not interfere. YouTube rate-limits (429/bot-check) after heavy use — space out requests.
+- Research (6 topics, all from verified YouTube videos; digests in the Copilot session files folder, not in repo): paid ads Meta (27 videos/16.0h), post design (48/20.3h), marketing capabilities (22/19.8h), sales books (23/23.8h), AI CRM (25/17.0h), recruiting/staffing (29/25.5h). Caveat: transcripts were read as extracts (about 10-45%, frames for few videos), vendor numbers are claims, Israel-specific evidence thin.
+- Key findings: (1) measure cost per QUALIFIED candidate; send recruiter-approved leads back to Meta as QualifiedLead via CAPI for Click-to-WhatsApp; (2) conflict between our flexible_spec 15-17 interests / ad-set-per-city and 2026 consensus (broad/Advantage+, consolidate to ~50 events/week) — check targeting_automation.advantage_audience before changing; needs user approval; (3) creative diversity (person/format/visual/hook) not recolored templates; (4) top CRM gaps: two-way WhatsApp + AI screening, employer pipeline, self-scheduling, source attribution per candidate, sequences with auto-stop, funnel analytics; (5) honest advantage: Hebrew/RTL, Israeli geography/radius, evidence-based matching with abstention, low cost; NOT an advantage: 'WhatsApp-first', 'FB ad->lead flow' (not in code); (6) quick wins without schema change: speed-to-lead alerts, interview reminder ladder.
+- Post design: NEW skill .github/skills/22jobs-post-design/SKILL.md; rule 11 in 22jobs-facebook-ads/SKILL.md replaced by pointer + palette (blue field/ink, orange single accent, red urgency only, contrast >=4.5:1, never white on #F97316); rule 10 unchanged (22JOBS brand only). NEW crm-app/scripts/build-posts.mjs (2 themes, feed 1080x1350 + story 1080x1920 safe zones, WhatsApp-only CTA, contrast/size guards, no new deps). Old build-posts-nov*.mjs left as legacy (remove only with approval). Hypotheses untested: blue vs white field, salary vs role hero, safe-zone % (verify vs Meta).
+- Pending approvals: any schema.prisma change (employer pipeline, reminders.employerId, source attribution), advanced-matching/gemini-ai changes, package.json, campaign targeting changes on live Meta account, deleting legacy scripts. Legal check needed for WhatsApp/SMS automated cadences (Israeli anti-spam/consent) and Google for Jobs availability in Israel.
+- Nothing committed in this session.
+
+---
+
+## עדכון משרות MRG – 25.11.2026
+**מה בוצע:** עדכון משרות לפי טבלת MRG (68 שורות; מגייסים: יעל / שירן / יונתן; מותגים: אייס, אוטודיפו, ביתילי, אורבן, דובלה).
+- **סקריפט:** `crm-app/prisma/update-mrg-nov2026.js` — DRY-RUN כברירת מחדל; `--apply` כותב גיבוי JSON ל-`C:\CRM-Backups`; אידמפוטנטי; בלי מחיקה; לא דורס תיאור/דרישות קיימים.
+- **מעסיק:** EMG, id `bc525083-0c35-402f-9f47-f3d5365841b8` (אין מעסיק 'קבוצת MRG' נפרד).
+- **תוצאה:** 20 עדכונים; 14 משרות חדשות (עילוט x6, תלפיות נציג און ליין, באר שבע ואשקלון קופאים, רגבה/חוצות עוזר צמיגאי, מבקיעים ו'מרכז בילו' צמיגאי, ביתילי ראשל"צ/עין שמר); עוד 10 תיקוני דרישות (סימון חובה/יתרון); מילוי תיאור לקופאי אשדוד ולמחסנאי פולג.
+- **מוכנות:** 75 משרות פעילות READY.
+
+**הנחות שדורשות אישור:**
+1. 'עילוט' נרשמה כ-'נצרת – עילוט'.
+2. צמיגאי 'מרכז' נרשם כ-'בילו – צומת בילו'.
+3. תאריכי פתיחה לא נשמרים (אין שדה מתאים).
+4. משרות פעילות שאינן בטבלה לא הושבתו (דוח בלבד).
+
+**פתוח:** 3 משרות חוצות (סגן ACE, אינטרנט ACE, עוזר צמיגאי דיפו) עם מיקום 'חוצות (מרכז קניות)' שאינו עיר מדידה — נדרשת עיר.
+
+**⚠️ אזהרה:** אין להריץ `seed-mrg-positions.js` ו-`update-emg-oct2026.js` — יוצרים כפילויות / מכבים משרות.

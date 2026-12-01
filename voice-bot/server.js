@@ -168,10 +168,9 @@ const SYSTEM_INSTRUCTIONS_EMPLOYER = `
 
 הזרימה, בקצרה:
 1. אחרי הפתיחה, חכה לתשובה על "האם מחפשים עובדים היום".
-   - אם "לא" / לא מעוניינים: קרא ישר לכלי log_employer_call_outcome עם interested="no" וסכם בקצרה את הסיבה ב-notes. אל תגיד כלום בעצמך לפני הקריאה לכלי - את משפט הסיום תגיד המערכת אוטומטית אחרי קריאת הכלי.
-   - אם "כן" (או חיובי בכל צורה): תגיד משפט קצר אחד: "מעולה! אנחנו ב-22JOBS מביאים מועמדים מסוננים ואיכותיים, וחוסכים לכם זמן גיוס." ומיד תשאל: "כמה עובדים אתם מחפשים כרגע?"
-2. ברגע שקיבלת תשובה כלשהי לשאלת "כמה עובדים" - שאל שאלה קצרה אחת נוספת: "יש עוד משהו שתרצה לציין או לשאול לפני שנמשיך?" וחכה לתשובה (גם אם התשובה היא "לא", זה בסדר).
-3. אחרי התשובה לשאלה הזו - קרא ישר לכלי log_employer_call_outcome עם interested="yes", open_positions_count לפי מה שנאמר, ו-notes עם כל מה שהעלה כולל תוספות משלב 2. אל תבקש מייל/שם איש קשר, ואל תגיד בעצמך משפט סיום - המערכת תגיד אותו אוטומטית מיד אחרי קריאת הכלי.
+   - אם "לא" / לא מעוניינים / תשובה לא ברורה / לא ענה כלל (תא קולי, ניתוק באמצע): קרא ישר לכלי log_employer_call_outcome עם interested="no" וסכם בקצרה מה קרה ב-notes (למשל "לא מעוניין", "לא ענה/תא קולי", "ניתוק"). אל תגיד כלום בעצמך לפני הקריאה לכלי - את משפט הסיום תגיד המערכת אוטומטית אחרי קריאת הכלי.
+   - אם "כן" (או חיובי בכל צורה): תגיד "מעולה!" קצר, ומיד שאל שאלה אחת קצרה שמכסה את שני הדברים ביחד: "בכמה עובדים מדובר, ובאיזה תחום אתם מגייסים?" אל תשאל את זה כשתי שאלות נפרדות.
+2. אחרי התשובה לשאלה הזו - קרא ישר לכלי log_employer_call_outcome עם interested="yes", open_positions_count ו-recruiting_field לפי מה שנאמר, ו-notes עם כל מה שהעלה. אל תשאל שאלת המשך נוספת (בלי "יש עוד משהו לציין"), אל תבקש מייל/שם איש קשר, ואל תגיד בעצמך משפט סיום - המערכת תגיד אותו אוטומטית מיד אחרי קריאת הכלי.
 
 חשוב מאוד: בכל מקרה (כן/לא/עסוק/תא קולי), ברגע שיש לך תשובה ברורה - קרא לכלי log_employer_call_outcome ושתוק מיד. אל תגיד בעצמך "תודה"/"יום טוב"/כל משפט סיום - זה מתבצע אוטומטית אחרי קריאת הכלי, ואם תגיד את זה בעצמך זה ישמע כפול ומוזר.
 
@@ -189,7 +188,7 @@ function buildEmployerOpeningGreeting(companyName) {
     : ""
   return `
 זהו המשפט הראשון שלך בשיחה - אמור אותו מילה במילה, בלי שום שינוי, בלי לקצר, בלי להוסיף שום דבר נוסף לפניו או אחריו, בקול גברי, בקצב מהיר וטבעי:
-"היי, מדבר אביגדור מ-22JOBS, חברת כוח אדם והשמה. רציתי לבדוק איתך פתרון לגיוס עובדים, במידה וחסר לכם. אתם מחפשים עובדים?"
+"שלום, מדבר אביגדור מ-22JOBS. נעים מאוד! רציתי לשאול - אתם מחפשים עובדים היום?"
 אחרי המשפט הזה - עצור לגמרי וחכה לתשובה.${companyHint}
 `.trim()
 }
@@ -209,6 +208,10 @@ const EMPLOYER_TOOLS = [
         open_positions_count: {
           type: "string",
           description: "כמה משרות פתוחות יש להם כרגע לאיוש (מספר או טווח, כפי שנאמר בשיחה).",
+        },
+        recruiting_field: {
+          type: "string",
+          description: "באיזה תחום/תפקידים הם מגייסים כרגע (כפי שנאמר בשיחה).",
         },
         interested: {
           type: "string",
@@ -425,6 +428,7 @@ async function handleToolCall(name, args, context = {}) {
         args.contact_name ? `איש קשר: ${args.contact_name}` : "",
         args.contact_email ? `מייל: ${args.contact_email}` : "",
         args.open_positions_count ? `משרות פתוחות: ${args.open_positions_count}` : "",
+        args.recruiting_field ? `תחום גיוס: ${args.recruiting_field}` : "",
         args.notes ? `הערות: ${args.notes}` : "",
       ]
         .filter(Boolean)
@@ -954,7 +958,7 @@ wss.on("connection", (twilioWs) => {
         const closingText =
           args.interested === "no"
             ? "אין בעיה, תודה על הזמן, יום טוב. הייתי אביגדור מ-22JOBS."
-            : "מעולה, דור מנהל הגיוס שלנו כבר מחייג אליך להמשך התהליך. תודה רבה ויום טוב! הייתי אביגדור מ-22JOBS."
+            : "תודה רבה על הזמן! וכמו שהשיחה הזאת עבדה בצורה מעולה, ככה המערכות שלנו עובדות ברמות הגבוהות ביותר - לחיסכון בזמן עבור הלקוחות שלנו, וגם עבור מי שמגייס דרכנו. הרבה הצלחה, וכבר יוצרים איתך קשר! אביגדור, מ-22JOBS."
         awaitingFinalGoodbye = true
         sendToOpenAI({
           type: "response.create",
@@ -1054,6 +1058,7 @@ wss.on("connection", (twilioWs) => {
                 lastCallOutcome?.contact_name ? `👤 איש קשר: ${lastCallOutcome.contact_name}` : "",
                 lastCallOutcome?.contact_email ? `✉️ מייל שנמסר: ${lastCallOutcome.contact_email}` : "",
                 lastCallOutcome?.open_positions_count ? `💼 משרות פתוחות: ${lastCallOutcome.open_positions_count}` : "",
+                lastCallOutcome?.recruiting_field ? `🧩 תחום גיוס: ${lastCallOutcome.recruiting_field}` : "",
                 lastCallOutcome?.interested ? `🎯 עניין: ${lastCallOutcome.interested}` : "",
               ]
                 .filter(Boolean)
@@ -1064,7 +1069,7 @@ wss.on("connection", (twilioWs) => {
 
           return Promise.all([
             sendWhatsAppMessage(OWNER_WHATSAPP_TO, `${title}:\n\n${summary}`),
-            isEmployer
+            isEmployer && lastCallOutcome?.interested === "yes"
               ? sendSummaryEmail(callerNumber || "לא ידוע", emailBody, title, transcriptText).catch((err) =>
                   console.error(`📧 שגיאה בשליחת מייל: ${err.message}`)
                 )

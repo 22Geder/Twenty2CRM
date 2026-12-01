@@ -63,10 +63,12 @@ export async function POST() {
       prisma.facebookAccount.update({ where: { id: account.id }, data: { lastSyncedGroupsAt: now, lastUsedAt: now } }),
     ])
 
-    // קבוצות שלא הופיעו בסנכרון הנוכחי - מעלים missedSyncCount; אחרי 2 פעמים רצופות מסמנים כלא פעילות.
+    // קבוצות שלא הופיעו בסנכרון הנוכחי (לא נמצאו בגלילה הנוכחית - לדוגמה כשהעדכון של פייסבוק חלקי) -
+    // עדיין מתקנים את תיוג העיר/דרושים שלהן (אלא אם הוגדר ידנית) כדי שתיקוני דיוק יחולו על כל הקבוצות תמיד,
+    // לא רק על אלו שנסרקו בפועל בריצה הזו; וגם מעלים missedSyncCount (ואחרי 2 פעמים רצופות מסמנים כלא פעילות).
     const existingGroups = await prisma.facebookGroup.findMany({
       where: { accountId: account.id, facebookGroupId: { notIn: [...scrapedIds] } },
-      select: { id: true, missedSyncCount: true },
+      select: { id: true, name: true, missedSyncCount: true, cityManuallySet: true },
     })
     await Promise.all(
       existingGroups.map((group) =>
@@ -75,6 +77,7 @@ export async function POST() {
           data: {
             missedSyncCount: group.missedSyncCount + 1,
             active: group.missedSyncCount + 1 < 2,
+            ...(group.cityManuallySet ? {} : { city: detectIsraeliCityInText(group.name), isJobRelated: looksLikeJobRelatedGroup(group.name) }),
           },
         })
       )

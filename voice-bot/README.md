@@ -99,3 +99,37 @@ ngrok http 5050
 - **קול הבוט**: שנה `voice: "alloy"` ב-`server.js` (alloy / echo / shimmer ועוד).
 - **אישיות/שפה**: ערוך את `SYSTEM_INSTRUCTIONS` ב-`server.js`.
 - **כלים נוספים**: הוסף פונקציות ל-`TOOLS` ול-`handleToolCall`.
+
+---
+
+## 📤 שיחות מכירה יזומות (יוצאות) למעסיקים
+
+מעבר לשיחות הנכנסות של מועמדים, הבוט יודע גם להתקשר **יוזם** ללידים של מעסיקים
+פוטנציאליים (מאותה טבלת `ClientLead` ששולחים אליה וואטסאפ/מייל ב-
+`/dashboard/employers/client-outreach`), ולנהל שיחת מכירות קצרה שמטרתה לבחון
+שיתוף פעולה ולאסוף שם חברה + כמות משרות פתוחות, לקראת הצעת מחיר.
+
+```
+לחיצה בדשבורד → CRM: /api/client-leads/[id]/call
+            → voice-bot: /outbound-calls/trigger → Twilio Calls API
+            → המעסיק עונה → /outbound-call (TwiML, mode=employer)
+            → /media-stream (OpenAI Realtime, תסריט מכירות)
+            → בסוף השיחה: CRM /api/voice/client-leads מתעדכן + התראת וואטסאפ/מייל לצוות
+```
+
+### הגדרה
+1. הוסיפו `TWILIO_VOICE_FROM` ל-`.env` של ה-voice-bot - מספר Voice שרכשתם ב-Twilio
+   (אפשר אותו מספר של `/incoming-call`).
+2. ב-CRM (Railway → Variables), הוסיפו:
+   ```
+   VOICE_BOT_BASE_URL=https://your-voice-bot.up.railway.app
+   VOICE_API_KEY=<אותו מפתח בדיוק כמו ב-voice-bot>
+   ```
+3. בדשבורד, בעמוד "גיוס לקוחות חדשים" (`/dashboard/employers/client-outreach`), לליד עם
+   מספר טלפון יופיע כפתור "📞 התקשר (מכירות)" שמתחיל את השיחה.
+
+### שקיפות וציות
+הבוט חייב לפתוח כל שיחה יזומה בהודעה מפורשת שזו שיחה אוטומטית מטעם Twenty2Jobs
+(מוגדר ב-`SYSTEM_INSTRUCTIONS_EMPLOYER`/`buildEmployerOpeningGreeting`) - לא להעמיד פנים
+שמדובר בבן אדם. אם מעסיק מבקש לא להתקשר שוב, הבוט מסמן את הליד כ-`not_relevant`
+כדי שלא ייכלל בהתקשרויות/שליחות עתידיות.

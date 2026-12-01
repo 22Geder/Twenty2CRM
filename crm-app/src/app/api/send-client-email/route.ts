@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { prisma } from "@/lib/prisma"
 import { z } from "zod"
-import { sendCrmEmail, isCrmEmailConfigured } from "@/lib/email-sender"
-import { getActiveGmailSenderAddress, sendViaGmailApi } from "@/lib/gmail-send"
+import { getActiveGmailSenderAddress, getOutreachSenderEmail, sendViaGmailApi } from "@/lib/gmail-send"
 import { requireAdminSession } from "@/lib/require-admin"
 import {
   CLIENT_OUTREACH_MAX_RECIPIENTS,
@@ -52,12 +51,12 @@ export async function GET() {
     }
 
     const gmailSenderAddress = await getActiveGmailSenderAddress()
-    const emailConfigured = Boolean(gmailSenderAddress) || isCrmEmailConfigured()
 
     return NextResponse.json({
-      emailConfigured,
-      sendingMethod: gmailSenderAddress ? "gmail" : isCrmEmailConfigured() ? "smtp" : null,
+      emailConfigured: Boolean(gmailSenderAddress),
+      sendingMethod: gmailSenderAddress ? "gmail" : null,
       gmailSenderAddress,
+      requiredSenderAddress: getOutreachSenderEmail(),
       maxRecipients: CLIENT_OUTREACH_MAX_RECIPIENTS,
       defaultSubject: buildClientOutreachEmailSubject(),
       defaultMessage: buildClientOutreachEmailBody(),
@@ -101,9 +100,9 @@ export async function POST(request: NextRequest) {
     const { targets } = parsed.data
 
     const gmailSenderAddress = await getActiveGmailSenderAddress()
-    if (!gmailSenderAddress && !isCrmEmailConfigured()) {
+    if (!gmailSenderAddress) {
       return NextResponse.json(
-        { error: "חשבון מייל לא מוגדר ב-CRM (לא מחובר Gmail ואין RESEND_API_KEY/SMTP)." },
+        { error: `התיבה ${getOutreachSenderEmail()} לא מחוברת. יש לחבר אותה בעמוד הגדרת Gmail.` },
         { status: 500 }
       )
     }
@@ -180,17 +179,7 @@ export async function POST(request: NextRequest) {
           `
 
           try {
-            if (gmailSenderAddress) {
-              await sendViaGmailApi({ to: email, subject, html, text, fromName: "22JOBS" })
-            } else {
-              await sendCrmEmail({
-                from: `"22JOBS" <${process.env.SMTP_USER || process.env.EMAIL_FROM || "noreply@22jobs.co.il"}>`,
-                to: email,
-                subject,
-                html,
-                text,
-              })
-            }
+            await sendViaGmailApi({ to: email, subject, html, text, fromName: "22JOBS" })
 
             await prisma.clientLead
               .upsert({

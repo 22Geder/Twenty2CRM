@@ -7,6 +7,7 @@ import {
   DEFAULT_INTERVAL_MINUTES,
   DEFAULT_WORK_MINUTES,
   DEFAULT_BREAK_MINUTES,
+  DEFAULT_DAILY_LIMIT,
   MAX_EMAIL_QUEUE_TARGETS,
   enqueueClientEmailOutreachTargets,
   getClientEmailOutreachQueueSummary,
@@ -44,6 +45,7 @@ export async function GET() {
         intervalMinutes: DEFAULT_INTERVAL_MINUTES,
         workMinutes: DEFAULT_WORK_MINUTES,
         breakMinutes: DEFAULT_BREAK_MINUTES,
+        dailyLimit: DEFAULT_DAILY_LIMIT,
       },
     })
   } catch (error) {

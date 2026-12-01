@@ -13,6 +13,7 @@ const bodySchema = z.object({
   id: z.string().trim().min(1),
   status: z.enum(["new", "contacted", "responded", "not_relevant"]).optional(),
   notesAppend: z.string().trim().max(1000).optional(),
+  interested: z.enum(["yes", "no", "maybe"]).optional(),
 })
 
 export async function PATCH(request: NextRequest) {
@@ -41,7 +42,7 @@ export async function PATCH(request: NextRequest) {
         { status: 400 }
       )
     }
-    const { id, status, notesAppend } = parsed.data
+    const { id, status, notesAppend, interested } = parsed.data
 
     const existing = await prisma.clientLead.findUnique({ where: { id } })
     if (!existing) {
@@ -58,6 +59,9 @@ export async function PATCH(request: NextRequest) {
         status: status ?? existing.status,
         notes: combinedNotes,
         lastContactedAt: new Date(),
+        ...(interested !== undefined
+          ? { voiceCallInterested: interested === "yes", voiceCallAt: new Date() }
+          : {}),
       },
     })
 

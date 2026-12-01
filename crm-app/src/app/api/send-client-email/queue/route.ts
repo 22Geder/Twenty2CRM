@@ -1,0 +1,99 @@
+import { NextRequest, NextResponse } from "next/server"
+import { z } from "zod"
+import { requireAdminSession } from "@/lib/require-admin"
+import {
+  DEFAULT_DAILY_START_HOUR,
+  DEFAULT_DAILY_END_HOUR,
+  DEFAULT_INTERVAL_MINUTES,
+  DEFAULT_WORK_MINUTES,
+  DEFAULT_BREAK_MINUTES,
+  MAX_EMAIL_QUEUE_TARGETS,
+  enqueueClientEmailOutreachTargets,
+  getClientEmailOutreachQueueSummary,
+  normalizeEmailQueueTargets,
+} from "@/lib/client-email-outreach-queue"
+
+export const runtime = "nodejs"
+
+const TargetSchema = z.object({
+  name: z.string().trim().optional().nullable(),
+  value: z.string().trim().min(1),
+})
+
+const POST_SCHEMA = z.object({
+  approved: z.literal(true),
+  subject: z.string().trim().min(1).max(200),
+  message: z.string().trim().min(1).max(5000),
+  targets: z.array(TargetSchema).min(1).max(MAX_EMAIL_QUEUE_TARGETS),
+})
+
+// GET - תקציר מצב התור (ממתינים / נשלחו היום / נכשלו היום / הבא בתור) + פרטי לוח הזמנים
+export async function GET() {
+  try {
+    const { session, error, status } = await requireAdminSession()
+    if (!session) {
+      return NextResponse.json({ error }, { status })
+    }
+
+    const queue = await getClientEmailOutreachQueueSummary()
+    return NextResponse.json({
+      queue,
+      schedule: {
+        dailyStartHour: DEFAULT_DAILY_START_HOUR,
+        dailyEndHour: DEFAULT_DAILY_END_HOUR,
+        intervalMinutes: DEFAULT_INTERVAL_MINUTES,
+        workMinutes: DEFAULT_WORK_MINUTES,
+        breakMinutes: DEFAULT_BREAK_MINUTES,
+      },
+    })
+  } catch (error) {
+    console.error("[send-client-email/queue] status error", error)
+    return NextResponse.json({ error: "Failed to load queue status" }, { status: 500 })
+  }
+}
+
+// POST - מוסיף רשימת יעדים לקמפיין מתוזמן (שולח לפי שעות עבודה + מחזורי עבודה/הפסקה,
+// במקום שליחה מיידית). מסנן מיילים לא תקינים ומסיר כפילויות לפני התזמון.
+export async function POST(request: NextRequest) {
+  try {
+    const { session, error, status } = await requireAdminSession()
+    if (!session) {
+      return NextResponse.json({ error }, { status })
+    }
+
+    let body: unknown
+    try {
+      body = await request.json()
+    } catch {
+      return NextResponse.json({ error: "Invalid JSON" }, { status: 400 })
+    }
+
+    const parsed = POST_SCHEMA.safeParse(body)
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: "בקשה לא תקינה. יש לאשר שליחה (approved=true), נושא, הודעה ויעדים." },
+        { status: 400 }
+      )
+    }
+
+    const normalized = normalizeEmailQueueTargets(
+      parsed.data.targets.map((t) => ({ name: t.name || null, value: t.value }))
+    )
+    const invalidCount = parsed.data.targets.length - normalized.length
+
+    if (normalized.length === 0) {
+      return NextResponse.json({ error: "אף מייל ברשימה לא תקין" }, { status: 400 })
+    }
+
+    const result = await enqueueClientEmailOutreachTargets(
+      normalized,
+      parsed.data.subject,
+      parsed.data.message
+    )
+
+    return NextResponse.json({ ...result, invalidCount })
+  } catch (error) {
+    console.error("[send-client-email/queue] enqueue error", error)
+    return NextResponse.json({ error: "הוספה לתור נכשלה" }, { status: 500 })
+  }
+}

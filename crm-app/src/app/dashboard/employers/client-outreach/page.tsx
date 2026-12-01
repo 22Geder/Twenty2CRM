@@ -72,6 +72,21 @@ interface WhatsAppWebQueueSummary {
   nextScheduledAt: string | null
 }
 
+interface EmailQueueSummary {
+  pending: number
+  sentToday: number
+  failedToday: number
+  nextScheduledAt: string | null
+}
+
+interface EmailQueueSchedule {
+  dailyStartHour: number
+  dailyEndHour: number
+  intervalMinutes: number
+  workMinutes: number
+  breakMinutes: number
+}
+
 type LeadStatus = "new" | "contacted" | "responded" | "not_relevant"
 
 interface Lead {
@@ -117,6 +132,10 @@ export default function ClientOutreachPage() {
   const [wwDailyLimit, setWwDailyLimit] = useState(40)
   const [wwSpreadHours, setWwSpreadHours] = useState(6)
   const [wwEnqueueResult, setWwEnqueueResult] = useState<string | null>(null)
+  const [emailQueue, setEmailQueue] = useState<EmailQueueSummary | null>(null)
+  const [emailSchedule, setEmailSchedule] = useState<EmailQueueSchedule | null>(null)
+  const [emailQueueEnqueueResult, setEmailQueueEnqueueResult] = useState<string | null>(null)
+  const [emailQueueEnqueuing, setEmailQueueEnqueuing] = useState(false)
   const [testMode, setTestMode] = useState(true)
   const [confirmSend, setConfirmSend] = useState(false)
   const [sending, setSending] = useState(false)
@@ -191,9 +210,55 @@ export default function ClientOutreachPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [channel])
 
+  const fetchEmailQueueStatus = () => {
+    fetch("/api/send-client-email/queue")
+      .then((res) => res.json())
+      .then((data: { queue: EmailQueueSummary; schedule: EmailQueueSchedule }) => {
+        setEmailQueue(data.queue)
+        setEmailSchedule(data.schedule)
+      })
+      .catch(() => {})
+  }
+
+  useEffect(() => {
+    if (channel !== "email") return
+    fetchEmailQueueStatus()
+    const interval = setInterval(fetchEmailQueueStatus, 10000)
+    return () => clearInterval(interval)
+  }, [channel])
+
+  // מוסיף את רשימת היעדים הנוכחית (ללא הגבלת 50) לקמפיין מייל מתוזמן, במקום שליחה מיידית
+  const handleStartEmailCampaign = async () => {
+    setEmailQueueEnqueuing(true)
+    setError(null)
+    setEmailQueueEnqueueResult(null)
+    try {
+      const res = await fetch("/api/send-client-email/queue", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ approved: true, subject, message, targets }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || "שגיאה בהוספה לתור")
+      const fmt = (iso: string | null) =>
+        iso ? new Date(iso).toLocaleString("he-IL", { dateStyle: "short", timeStyle: "short" }) : "—"
+      setEmailQueueEnqueueResult(
+        `נוספו ${data.queued} יעדים לקמפיין המתוזמן (${data.invalidCount || 0} לא תקינים דולגו). ` +
+          `הראשון ישלח בסביבות ${fmt(data.firstScheduledAt)}, האחרון בסביבות ${fmt(data.lastScheduledAt)}.`
+      )
+      setPastedText("")
+      fetchEmailQueueStatus()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "שגיאה בהוספה לתור")
+    } finally {
+      setEmailQueueEnqueuing(false)
+    }
+  }
+
   useEffect(() => {
     setResults(null)
     setWwEnqueueResult(null)
+    setEmailQueueEnqueueResult(null)
     setError(null)
     setConfirmSend(false)
     if (channel === "whatsapp") {
@@ -543,6 +608,67 @@ export default function ClientOutreachPage() {
                 />
               </div>
             </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {channel === "email" && emailSchedule && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Clock className="h-5 w-5" />
+              קמפיין מייל מתוזמן
+            </CardTitle>
+            <CardDescription>
+              שולח מייל אחד כל {emailSchedule.intervalMinutes} דקות, בין השעות{" "}
+              {String(emailSchedule.dailyStartHour).padStart(2, "0")}:00-
+              {String(emailSchedule.dailyEndHour).padStart(2, "0")}:00, במחזורים של{" "}
+              {emailSchedule.workMinutes / 60} שעות עבודה ו-{emailSchedule.breakMinutes / 60} שעת הפסקה.
+              אם הרשימה לא מסתיימת באותו יום, ממשיך אוטומטית למחרת באותו דפוס.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {emailQueue && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
+                <div>
+                  <p className="text-slate-400">ממתינים</p>
+                  <p className="font-semibold">{emailQueue.pending}</p>
+                </div>
+                <div>
+                  <p className="text-slate-400">נשלחו היום</p>
+                  <p className="font-semibold">{emailQueue.sentToday}</p>
+                </div>
+                <div>
+                  <p className="text-slate-400">נכשלו היום</p>
+                  <p className="font-semibold">{emailQueue.failedToday}</p>
+                </div>
+                <div>
+                  <p className="text-slate-400">הבא בתור</p>
+                  <p className="font-semibold">
+                    {emailQueue.nextScheduledAt
+                      ? new Date(emailQueue.nextScheduledAt).toLocaleString("he-IL", {
+                          dateStyle: "short",
+                          timeStyle: "short",
+                        })
+                      : "—"}
+                  </p>
+                </div>
+              </div>
+            )}
+            <Button
+              variant="outline"
+              disabled={targets.length === 0 || emailQueueEnqueuing}
+              onClick={handleStartEmailCampaign}
+            >
+              {emailQueueEnqueuing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Clock className="h-4 w-4" />}
+              התחל קמפיין מתוזמן ({targets.length} יעדים)
+            </Button>
+            {emailQueueEnqueueResult && (
+              <p className="text-sm text-emerald-700 flex items-start gap-2">
+                <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
+                {emailQueueEnqueueResult}
+              </p>
+            )}
           </CardContent>
         </Card>
       )}

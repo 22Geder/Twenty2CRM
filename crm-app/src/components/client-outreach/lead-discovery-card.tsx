@@ -1,12 +1,12 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Badge } from "@/components/ui/badge"
-import { Download, Globe, Loader2, Search, Sparkles, Users } from "lucide-react"
+import { Download, Globe, Loader2, Play, Search, Sparkles, Square, Users } from "lucide-react"
 
 export interface DiscoveredLeadSummary {
   id: string | null
@@ -30,6 +30,64 @@ export function ClientLeadDiscoveryCard({ onLeadsDiscovered }: ClientLeadDiscove
   const [status, setStatus] = useState<{ ready: boolean; engineLabel: string } | null>(null)
   const [summary, setSummary] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+
+  // איסוף ארצי אוטומטי במנות עד 5,000 חברות (רץ ישירות מתוך ה-CRM ללא כוח אדם/סיעוד/ממשלה)
+  const [batchRunning, setBatchRunning] = useState(false)
+  const [batchTarget, setBatchTarget] = useState(5000)
+  const [batchAdded, setBatchAdded] = useState(0)
+  const [batchStatusText, setBatchStatusText] = useState<string | null>(null)
+  const stopBatchRef = useRef(false)
+
+  const handleStartNationwideBatch = async () => {
+    stopBatchRef.current = false
+    setBatchRunning(true)
+    setError(null)
+    let addedSoFar = 0
+    setBatchAdded(0)
+
+    try {
+      let queryIndex = 0
+      let page = 1
+
+      while (!stopBatchRef.current && addedSoFar < batchTarget) {
+        setBatchStatusText(`סורק סקטור ${queryIndex + 1}/50 (עמוד ${page}) — נוספו עד כה ${addedSoFar} חברות חדשות...`)
+        const res = await fetch("/api/client-leads/batch-collect", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ queryIndex, page }),
+        })
+        const data = await res.json()
+        if (!res.ok) throw new Error(data.error || "שגיאה באיסוף הארצי")
+        if (data.done) break
+
+        addedSoFar += data.created || 0
+        setBatchAdded(addedSoFar)
+        setBatchStatusText(
+          `סקטור: ${data.sector} (${queryIndex + 1}/${data.totalQueries}, עמוד ${page}) | נוספו במנה: ${data.created} | סה"כ נוספו: ${addedSoFar} | סה"כ ב-CRM: ${data.totalLeadsInDb}`
+        )
+        if (data.created > 0) {
+          onLeadsDiscovered?.([])
+        }
+
+        if (data.hasMorePages && (data.created > 0 || page < 3)) {
+          page += 1
+        } else {
+          queryIndex += 1
+          page = 1
+        }
+      }
+
+      setBatchStatusText(
+        stopBatchRef.current
+          ? `האיסוף נעצר לבקשתך. נוספו ${addedSoFar} חברות חדשות ישירות לטבלת הלידים.`
+          : `האיסוף הארצי הסתיים! נוספו ${addedSoFar} חברות פרטיות חדשות ישירות לטבלת הלידים.`
+      )
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "שגיאה באיסוף הארצי")
+    } finally {
+      setBatchRunning(false)
+    }
+  }
 
   useEffect(() => {
     fetch("/api/client-leads/discover")
@@ -219,6 +277,57 @@ export function ClientLeadDiscoveryCard({ onLeadsDiscovered }: ClientLeadDiscove
 
         {summary && <p className="text-sm text-emerald-700 font-medium">{summary}</p>}
         {error && <p className="text-sm text-rose-700 font-medium">{error}</p>}
+
+        <div className="border-t pt-4 space-y-3">
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <div>
+              <p className="text-sm font-semibold text-slate-900">
+                איסוף ארצי אוטומטי (50 סקטורים ואזורי תעשייה — ללא כוח אדם, ממשלה וסיעוד)
+              </p>
+              <p className="text-xs text-slate-500">
+                סורק אוטומטית אתרי חברות פרטיות בכל הארץ, מחלץ מיילים וניידים ושומר ישר לטבלת הלידים.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              {[500, 2000, 5000].map((target) => (
+                <Button
+                  key={target}
+                  type="button"
+                  size="sm"
+                  variant={batchTarget === target ? "default" : "outline"}
+                  disabled={batchRunning}
+                  onClick={() => setBatchTarget(target)}
+                >
+                  עד {target.toLocaleString("he-IL")}
+                </Button>
+              ))}
+              {!batchRunning ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={handleStartNationwideBatch}
+                  disabled={running || (status !== null && !status.ready)}
+                >
+                  <Play className="h-4 w-4" />
+                  התחל איסוף ארצי
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  onClick={() => { stopBatchRef.current = true }}
+                >
+                  <Square className="h-4 w-4" />
+                  עצור ({batchAdded})
+                </Button>
+              )}
+            </div>
+          </div>
+          {batchStatusText && (
+            <p className="text-sm text-sky-800 font-medium">{batchStatusText}</p>
+          )}
+        </div>
       </CardContent>
     </Card>
   )

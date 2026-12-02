@@ -9,7 +9,7 @@ import { motion } from "framer-motion"
 import { getActiveNavigationHref } from "@/components/ui/dashboard-navigation"
 import { dashboardNavGroups, type DashboardNavItem } from "@/components/ui/dashboard-nav-items"
 import { 
-  Clock, ChevronLeft, ChevronRight, LogOut, Shield, Target, Table2, Mail, PhoneCall, MessageCircle
+  Clock, ChevronLeft, ChevronRight, LogOut, Shield, Target, Table2, Mail, PhoneCall, MessageCircle, Calculator
 } from "lucide-react"
 
 type NavItem = DashboardNavItem
@@ -89,11 +89,14 @@ export function Sidebar() {
         ? { ...group, items: [...clientOutreachItems, ...group.items] }
         : group
     ),
-    ...(isAdmin ? [{
+    ...(isAdmin || isAdminRole ? [{
       label: "אדמין",
       items: [
-        { name: "ניהול אדמין", href: "/dashboard/admin", icon: Shield, color: "#EF4444" } as NavItem,
-        { name: "דוח שעות", href: "/dashboard/admin/hours-report", icon: Clock, color: "#6366F1" } as NavItem,
+        ...(isAdmin ? [
+          { name: "ניהול אדמין", href: "/dashboard/admin", icon: Shield, color: "#EF4444" } as NavItem,
+          { name: "דוח שעות", href: "/dashboard/admin/hours-report", icon: Clock, color: "#6366F1" } as NavItem,
+        ] : []),
+        { name: "מחשבון שכר", href: "/dashboard/admin/payroll", icon: Calculator, color: "#0F766E" } as NavItem,
       ]
     }] : [])
   ]

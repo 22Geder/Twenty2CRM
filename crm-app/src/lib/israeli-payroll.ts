@@ -67,6 +67,7 @@ export const PAYROLL_CONSTANTS_2026 = {
 } as const
 
 export type WorkWeekDays = 5 | 6
+export type SplitDayNightMode = 'split_22_06' | 'whole_shift_law'
 
 export interface PayrollHoursInput {
   /** שעות יום רגילות (100%) */
@@ -256,16 +257,23 @@ export function calculateNightOverlapMinutes(startMin: number, endMin: number): 
   return overlap
 }
 
+function isNightMinute(minuteOfDay: number): boolean {
+  const m = ((minuteOfDay % 1440) + 1440) % 1440
+  return m >= 22 * 60 || m < 6 * 60
+}
+
 /**
- * מפרק משמרת בודדת לפי חוק שעות עבודה ומנוחה בישראל:
- * - משמרת שבה >= 120 דקות בין 22:00 ל-06:00 היא עבודת לילה (תקן 7 שעות רגילות).
+ * מפרק משמרת בודדת לפי חוק שעות עבודה ומנוחה בישראל או פיצול מדויק יום/לילה:
+ * - במצב 'split_22_06': כל דקה בין 22:00 ל-06:00 נרשמת כשעת לילה, ושאר הדקות כשעת יום,
+ *   תוך שמירה על מדרגות השעות במשמרת (עד תקן = 100%, שעתיים ראשונות = 125%, היתר = 150%).
+ * - במצב 'whole_shift_law': משמרת שבה >= 120 דקות בין 22:00 ל-06:00 היא משמרת לילה (תקן 7 שעות).
  * - שבת / חג: 150% מהשעה הראשונה.
  * - יום שישי (ערב שבת): תקן 7 שעות רגילות.
- * - יום חול רגיל: 8 שעות (6 ימים) או 8.6 שעות (5 ימים).
  */
 export function classifyShiftHours(
   shift: ShiftInput,
   workWeekDays: WorkWeekDays = 5,
+  splitMode: SplitDayNightMode = 'split_22_06',
 ): ClassifiedShift {
   const startMinRaw = parseTimeToMinutes(shift.startTime)
   const endMinRaw = parseTimeToMinutes(shift.endTime)
@@ -325,6 +333,60 @@ export function classifyShiftHours(
   }
 
   const isFriday = dayOfWeek === 5
+
+  if (splitMode === 'split_22_06') {
+    // במצב פיצול מדויק: אם רוב המשמרת בלילה או שיש >= 2 שעות לילה ומתחילים בלילה — תקן 7, אחרת תקן יום רגיל (8/8.6 או 7 בשישי)
+    const startsInNight = isNightMinute(startMinRaw)
+    const regularThreshold =
+      isFriday || (startsInNight && isNightShift)
+        ? 7
+        : workWeekDays === 5
+          ? 8.6
+          : 8
+    const regularMinLimit = Math.round(regularThreshold * 60)
+    const ot125MinLimit = regularMinLimit + 120
+
+    let dayRegM = 0
+    let day125M = 0
+    let day150M = 0
+    let nightRegM = 0
+    let night125M = 0
+    let night150M = 0
+
+    // מדלגים על דקות ההפסקה מתחילת המשמרת / מסופה באופן פרופורציונלי ע"י עצירה ב-netMinutes
+    for (let offset = 0; offset < netMinutes; offset++) {
+      const minuteOfDay = startMinRaw + offset
+      const night = isNightMinute(minuteOfDay)
+      if (offset < regularMinLimit) {
+        if (night) nightRegM++
+        else dayRegM++
+      } else if (offset < ot125MinLimit) {
+        if (night) night125M++
+        else day125M++
+      } else {
+        if (night) night150M++
+        else day150M++
+      }
+    }
+
+    return {
+      ...shift,
+      netHours,
+      isNightShift,
+      nightOverlapHours,
+      regularThreshold,
+      breakdown: {
+        dayRegularHours: round2(dayRegM / 60),
+        dayOvertime125Hours: round2(day125M / 60),
+        dayOvertime150Hours: round2(day150M / 60),
+        nightRegularHours: round2(nightRegM / 60),
+        nightOvertime125Hours: round2(night125M / 60),
+        nightOvertime150Hours: round2(night150M / 60),
+        shabbatHours: 0,
+      },
+    }
+  }
+
   const regularThreshold = isNightShift || isFriday ? 7 : workWeekDays === 5 ? 8.6 : 8
 
   const regular = round2(Math.min(netHours, regularThreshold))

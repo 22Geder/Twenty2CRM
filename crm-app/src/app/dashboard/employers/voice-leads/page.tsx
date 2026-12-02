@@ -19,8 +19,58 @@ import {
   ShieldAlert,
   Inbox,
   AlertTriangle,
+  ListOrdered,
 } from "lucide-react"
 import { formatDateHe } from "@/lib/candidate-hired-dates"
+
+interface VoiceQueueSummary {
+  pending: number
+  callingNow: number
+  doneToday: number
+  failedToday: number
+  skippedToday: number
+  dailyLimit: number
+  nextItem: { targetName: string | null; phone: string } | null
+  withinWorkingHours: boolean
+  nextWindowLabel: string
+}
+
+interface VoiceQueueItem {
+  id: string
+  leadId: string
+  targetName: string | null
+  phone: string
+  status: string
+  createdAt: string
+  startedAt: string | null
+  finishedAt: string | null
+  errorReason: string | null
+}
+
+interface VoiceQueueResponse {
+  queue: VoiceQueueSummary
+  items: VoiceQueueItem[]
+  schedule: { startHour: number; endHour: number; endMinute: number; days: string; gapSeconds: number; dailyLimit: number }
+  skipReasonLabels: Record<string, string>
+}
+
+const QUEUE_STATUS_LABELS: Record<string, { label: string; className: string }> = {
+  QUEUED: { label: "ממתין", className: "bg-slate-100 text-slate-700" },
+  CALLING: { label: "מחייג", className: "bg-sky-50 text-sky-700 ring-1 ring-inset ring-sky-200" },
+  DONE: { label: "בוצע", className: "bg-emerald-50 text-emerald-700" },
+  FAILED: { label: "נכשל", className: "bg-rose-50 text-rose-700" },
+  SKIPPED: { label: "דולג", className: "bg-amber-50 text-amber-700" },
+  CANCELLED: { label: "בוטל", className: "bg-slate-50 text-slate-500" },
+}
+
+const VOICE_QUEUE_POLL_MS = 10_000
+
+function formatTimeHe(value: string | null): string {
+  if (!value) return "—"
+  const d = new Date(value)
+  if (Number.isNaN(d.getTime())) return "—"
+  return d.toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jerusalem" })
+}
 
 interface Lead {
   id: string
@@ -101,6 +151,82 @@ export default function VoiceLeadsPage() {
   useEffect(() => {
     fetchLeads()
   }, [])
+
+  // תור החיוג האוטומטי - נשלף מהשרת כל 10 שניות (ומיד אחרי כל פעולה), בלי עדכון אופטימי.
+  const [voiceQueue, setVoiceQueue] = useState<VoiceQueueResponse | null>(null)
+  const [voiceQueueError, setVoiceQueueError] = useState<string | null>(null)
+  const [voiceQueueBusy, setVoiceQueueBusy] = useState<"enqueue" | "cancel" | null>(null)
+  const [voiceQueueMessage, setVoiceQueueMessage] = useState<string | null>(null)
+
+  const fetchVoiceQueue = async () => {
+    try {
+      const res = await fetch("/api/client-leads/voice-call-queue")
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}))
+        throw new Error(data.error || "שגיאה בטעינת תור החיוג")
+      }
+      const data = (await res.json()) as VoiceQueueResponse
+      setVoiceQueue(data)
+      setVoiceQueueError(null)
+    } catch (e) {
+      setVoiceQueueError(e instanceof Error ? e.message : "שגיאה בטעינת תור החיוג")
+    }
+  }
+
+  useEffect(() => {
+    if (sessionStatus !== "authenticated" || session?.user?.role !== "ADMIN") return
+    fetchVoiceQueue()
+    const timer = setInterval(fetchVoiceQueue, VOICE_QUEUE_POLL_MS)
+    return () => clearInterval(timer)
+  }, [sessionStatus, session?.user?.role])
+
+  const enqueueAllEligible = async () => {
+    const confirmed = window.confirm(
+      "להוסיף לתור החיוג את כל הלידים עם טלפון שטרם קיבלו שיחת בוט?\n\n" +
+        "המערכת תחייג אליהם אוטומטית, אחד אחרי השני, בימים א׳–ה׳ בין 09:00 ל-15:30 (עד 50 שיחות ביום)."
+    )
+    if (!confirmed) return
+    setVoiceQueueBusy("enqueue")
+    setVoiceQueueMessage(null)
+    try {
+      const res = await fetch("/api/client-leads/voice-call-queue", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ approved: true, allEligible: true }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || "הוספה לתור נכשלה")
+      const reasons = Object.entries((data.skippedReasons || {}) as Record<string, number>)
+        .map(([key, n]) => `${voiceQueue?.skipReasonLabels?.[key] ?? key}: ${n}`)
+        .join(", ")
+      setVoiceQueueMessage(`נוספו ${data.queued ?? 0} לתור, דולגו ${data.skipped ?? 0}${reasons ? ` (${reasons})` : ""}`)
+      setVoiceQueueError(null)
+    } catch (e) {
+      setVoiceQueueError(e instanceof Error ? e.message : "הוספה לתור נכשלה")
+    } finally {
+      setVoiceQueueBusy(null)
+      fetchVoiceQueue()
+    }
+  }
+
+  const cancelQueue = async () => {
+    const confirmed = window.confirm("לעצור את תור החיוג? כל הלידים שעדיין ממתינים יבוטלו (שיחה שכבר יצאה לא תופסק).")
+    if (!confirmed) return
+    setVoiceQueueBusy("cancel")
+    setVoiceQueueMessage(null)
+    try {
+      const res = await fetch("/api/client-leads/voice-call-queue", { method: "DELETE" })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || "ביטול התור נכשל")
+      setVoiceQueueMessage(`בוטלו ${data.cancelled ?? 0} ממתינים`)
+      setVoiceQueueError(null)
+    } catch (e) {
+      setVoiceQueueError(e instanceof Error ? e.message : "ביטול התור נכשל")
+    } finally {
+      setVoiceQueueBusy(null)
+      fetchVoiceQueue()
+    }
+  }
 
   // סימון/ביטול סימון "טופל" לליד שאמר "כן" בשיחת הבוט. אחרי כל שינוי - שליפה
   // מחדש מהשרת (לא עדכון אופטימי מקומי בלבד), כדי להבטיח סנכרון אמיתי.
@@ -238,6 +364,16 @@ export default function VoiceLeadsPage() {
           </div>
         </header>
 
+        <VoiceQueuePanel
+          data={voiceQueue}
+          error={voiceQueueError}
+          message={voiceQueueMessage}
+          busy={voiceQueueBusy}
+          onEnqueueAll={enqueueAllEligible}
+          onCancel={cancelQueue}
+          onRefresh={fetchVoiceQueue}
+        />
+
         <section className="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="סינון לפי סטטוס שיחה">
           {kpis.map((kpi) => {
             const Icon = kpi.icon
@@ -311,6 +447,149 @@ export default function VoiceLeadsPage() {
         </Card>
       </div>
     </div>
+  )
+}
+
+function VoiceQueuePanel({
+  data,
+  error,
+  message,
+  busy,
+  onEnqueueAll,
+  onCancel,
+  onRefresh,
+}: {
+  data: VoiceQueueResponse | null
+  error: string | null
+  message: string | null
+  busy: "enqueue" | "cancel" | null
+  onEnqueueAll: () => void
+  onCancel: () => void
+  onRefresh: () => void
+}) {
+  const q = data?.queue
+  const tiles: Array<{ label: string; value: string; accent: string; icon: typeof Users }> = [
+    { label: "ממתינים בתור", value: String(q?.pending ?? 0), accent: "text-slate-700", icon: ListOrdered },
+    { label: "מחייג עכשיו", value: String(q?.callingNow ?? 0), accent: "text-sky-600", icon: PhoneCall },
+    { label: "בוצעו היום", value: `${q?.doneToday ?? 0}/${q?.dailyLimit ?? 50}`, accent: "text-emerald-600", icon: CheckCircle2 },
+    { label: "נכשלו היום", value: String(q?.failedToday ?? 0), accent: "text-rose-600", icon: XCircle },
+  ]
+
+  return (
+    <Card className="overflow-hidden rounded-3xl border-slate-200 bg-white shadow-none">
+      <CardHeader className="flex flex-row items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
+        <div className="space-y-1">
+          <h2 className="text-base font-semibold text-slate-950">תור חיוג אוטומטי</h2>
+          <p className="text-xs text-slate-500">
+            המערכת מחייגת ללידים אחד אחרי השני, שיחה אחת בכל רגע, {q?.nextWindowLabel ?? "א׳–ה׳ 09:00–15:30"}, עד {q?.dailyLimit ?? 50} שיחות ביום.
+          </p>
+        </div>
+        <Button variant="ghost" size="sm" onClick={onRefresh} className="h-8 rounded-full px-3" aria-label="רענון תור">
+          <RefreshCw className="h-3.5 w-3.5" />
+        </Button>
+      </CardHeader>
+      <CardContent className="space-y-4 p-4 md:p-5">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {tiles.map((t) => {
+            const Icon = t.icon
+            return (
+              <div key={t.label} className="rounded-2xl border border-slate-100 bg-slate-50/60 p-4">
+                <span className="flex items-center justify-between">
+                  <span className="text-sm text-slate-500">{t.label}</span>
+                  <Icon className={`h-4 w-4 ${t.accent}`} />
+                </span>
+                <span className={`mt-2 block text-2xl font-semibold tabular-nums ${t.accent}`}>{t.value}</span>
+              </div>
+            )
+          })}
+        </div>
+
+        <div className="flex flex-col gap-2 text-sm sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            {q ? (
+              q.withinWorkingHours ? (
+                <span className="inline-flex items-center gap-1.5 text-emerald-700">
+                  <CheckCircle2 className="h-4 w-4" />
+                  בתוך שעות פעילות
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 text-amber-700">
+                  <Clock className="h-4 w-4" />
+                  מחוץ לשעות — החיוג הבא: {q.nextWindowLabel}
+                </span>
+              )
+            ) : (
+              <span className="text-slate-400">טוען מצב תור…</span>
+            )}
+            {q?.nextItem && (
+              <span className="text-slate-600">
+                הבא בתור: <span className="font-medium text-slate-900">{q.nextItem.targetName || "ללא שם"}</span>
+                {" · "}
+                <span dir="ltr" className="tabular-nums">{q.nextItem.phone}</span>
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              onClick={onEnqueueAll}
+              disabled={busy !== null}
+              className="h-9 rounded-full bg-slate-900 px-4 text-white hover:bg-slate-800"
+            >
+              {busy === "enqueue" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <PhoneCall className="h-3.5 w-3.5" />}
+              הוסף לתור את כל הלידים שטרם חויגו
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={onCancel}
+              disabled={busy !== null || !q || q.pending === 0}
+              className="h-9 rounded-full px-4 text-rose-700 hover:bg-rose-50"
+            >
+              {busy === "cancel" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <XCircle className="h-3.5 w-3.5" />}
+              עצור תור (בטל ממתינים)
+            </Button>
+          </div>
+        </div>
+
+        {message && <p className="text-xs text-emerald-700">{message}</p>}
+        {error && <p className="text-xs text-rose-600">{error}</p>}
+
+        {data && data.items.length > 0 && (
+          <div className="overflow-x-auto rounded-2xl border border-slate-100">
+            <table className="w-full text-sm">
+              <thead className="bg-slate-50 text-xs text-slate-500">
+                <tr>
+                  <th className="px-3 py-2 text-start font-medium">שם</th>
+                  <th className="px-3 py-2 text-start font-medium">טלפון</th>
+                  <th className="px-3 py-2 text-start font-medium">סטטוס</th>
+                  <th className="px-3 py-2 text-start font-medium">שעה</th>
+                  <th className="px-3 py-2 text-start font-medium">סיבה</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {data.items.slice(0, 30).map((item) => {
+                  const st = QUEUE_STATUS_LABELS[item.status] ?? { label: item.status, className: "bg-slate-100 text-slate-700" }
+                  return (
+                    <tr key={item.id}>
+                      <td className="px-3 py-2 text-slate-900">{item.targetName || "ללא שם"}</td>
+                      <td className="px-3 py-2 tabular-nums text-slate-600" dir="ltr">{item.phone}</td>
+                      <td className="px-3 py-2">
+                        <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium ${st.className}`}>{st.label}</span>
+                      </td>
+                      <td className="px-3 py-2 tabular-nums text-slate-600">{formatTimeHe(item.finishedAt || item.startedAt || item.createdAt)}</td>
+                      <td className="max-w-[16rem] truncate px-3 py-2 text-xs text-slate-500" title={item.errorReason || undefined}>
+                        {item.errorReason || "—"}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </CardContent>
+    </Card>
   )
 }
 

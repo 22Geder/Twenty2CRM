@@ -123,11 +123,32 @@ export async function register() {
       }
     });
 
+    // 📞 תור חיוג אוטומטי (בוט קולי למעסיקים) - כל דקה, מחייג לליד הבא בתור, שיחה אחת בכל פעם
+    // (א׳-ה׳ 09:00-15:30 שעון ישראל, עד 50 ביום - ראה client-voice-call-queue.ts)
+    cron.schedule('*/1 * * * *', async () => {
+      try {
+        const response = await fetch(`${baseUrl}/api/cron/voice-call-queue`, {
+          method: 'GET',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(process.env.CRON_SECRET ? { 'X-Cron-Secret': process.env.CRON_SECRET } : {}),
+          },
+        });
+        const result = await response.json();
+        if (result.processed) {
+          console.log(`📞 Voice call queue: ${result.called} called, ${result.failed} failed, ${result.skipped} skipped`);
+        }
+      } catch (error) {
+        console.error('❌ Failed to process voice call queue:', error);
+      }
+    });
+
     console.log('✅ Cron jobs scheduled:');
     console.log('   📅 Interview reminders: Every day at 7:00 AM (Israel time)');
     console.log('   🔄 In-process updates: Every 4 hours (8:00, 12:00, 16:00, 20:00)');
     console.log('   ⏰ Weekly process check: Every Monday at 9:00 AM (Israel time)');
     console.log('   📣 WhatsApp outreach queue: Every 5 minutes');
     console.log('   📧 Email outreach queue: Every minute (8:00-19:00 work/break schedule)');
+    console.log('   📞 Voice call queue: Every minute (Sun-Thu 09:00-15:30, one call at a time)');
   }
 }

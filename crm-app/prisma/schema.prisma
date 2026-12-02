@@ -621,6 +621,25 @@ model ClientEmailOutreachQueueItem {
   @@index([status, scheduledAt])
 }
 
+// תור חיוג אוטומטי (בוט קולי) ללידים של מעסיקים - מחייג ליד אחד אחרי השני, שיחה אחת
+// בכל רגע נתון, רק בימים א׳-ה׳ 09:00-15:30 שעון ישראל ועד 50 שיחות ביום
+// (ראה client-voice-call-queue.ts). הפריט עובר ל-DONE כשה-voice-bot מדווח סיום שיחה.
+model ClientVoiceCallQueueItem {
+  id          String    @id @default(uuid())
+  leadId      String
+  targetName  String?
+  phone       String    // E.164 (+972...) - נדרש לחיוג בפועל, לא ממוסך
+  status      String    @default("QUEUED") // QUEUED | CALLING | DONE | FAILED | SKIPPED | CANCELLED
+  startedAt   DateTime?
+  finishedAt  DateTime?
+  callSid     String?
+  errorReason String?
+  createdAt   DateTime  @default(now())
+
+  @@index([status, createdAt])
+  @@index([leadId])
+}
+
 // ∩┐╜≡ƒףº ╫פ╫ש╫í╫ר╫ץ╫¿╫ש╫ש╫¬ ╫₧╫ש╫ש╫£╫ש╫¥ ╫⌐╫á╫⌐╫£╫ק╫ץ ╫£╫₧╫ó╫í╫ש╫º╫ש╫¥
 model EmployerEmailHistory {
   id              String      @id @default(uuid())

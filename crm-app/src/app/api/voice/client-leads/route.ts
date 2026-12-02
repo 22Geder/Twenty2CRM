@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { prisma } from "@/lib/prisma"
 import { z } from "zod"
 import { maskPhone } from "@/lib/client-outreach"
+import { markVoiceCallFinished } from "@/lib/client-voice-call-queue"
 
 export const runtime = "nodejs"
 
@@ -76,6 +77,14 @@ export async function PATCH(request: NextRequest) {
         },
       })
       .catch(() => {})
+
+    // אם הליד חויג מתור החיוג האוטומטי - סוגרים את הפריט כדי שהתור יתקדם לבא.
+    // לעולם לא שובר את הקולבק של הבוט (גם אם טבלת התור לא זמינה).
+    try {
+      await markVoiceCallFinished(id)
+    } catch (queueError) {
+      console.error("[voice/client-leads] markVoiceCallFinished failed", queueError)
+    }
 
     return NextResponse.json({ lead: updated })
   } catch (error) {

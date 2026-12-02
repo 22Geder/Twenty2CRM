@@ -343,6 +343,35 @@ export default function ClientOutreachPage() {
 
   const [callingLeadId, setCallingLeadId] = useState<string | null>(null)
   const [callResults, setCallResults] = useState<Record<string, string>>({})
+  const [voiceQueueEnqueuing, setVoiceQueueEnqueuing] = useState(false)
+  const [voiceQueueResult, setVoiceQueueResult] = useState<string | null>(null)
+
+  // מוסיף את כל הלידים המוצגים שיש להם טלפון לתור החיוג האוטומטי (במקום "התקשר" אחד-אחד)
+  const addShownLeadsToVoiceQueue = async () => {
+    const leadIds = leads.filter((l) => l.phone).map((l) => l.id)
+    if (leadIds.length === 0) return
+    const confirmed = window.confirm(
+      `להוסיף ${leadIds.length} לידים עם טלפון לתור החיוג האוטומטי?\n\n` +
+        "המערכת תחייג אליהם אחד אחרי השני, א׳–ה׳ 09:00–15:30 (עד 50 שיחות ביום)."
+    )
+    if (!confirmed) return
+    setVoiceQueueEnqueuing(true)
+    setVoiceQueueResult(null)
+    try {
+      const res = await fetch("/api/client-leads/voice-call-queue", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ approved: true, leadIds }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || "הוספה לתור החיוג נכשלה")
+      setVoiceQueueResult(`נוספו ${data.queued ?? 0} לתור החיוג, דולגו ${data.skipped ?? 0}`)
+    } catch (e) {
+      setVoiceQueueResult(e instanceof Error ? e.message : "הוספה לתור החיוג נכשלה")
+    } finally {
+      setVoiceQueueEnqueuing(false)
+    }
+  }
 
   // מתחיל שיחת מכירות יזומה (קולית) לליד מעסיק דרך ה-voice-bot
   const callLead = async (lead: Lead) => {
@@ -798,9 +827,31 @@ export default function ClientOutreachPage() {
           </div>
 
           {leads.length > 0 && (
-            <Button size="sm" variant="secondary" onClick={addAllFilteredLeadsToTargets}>
-              הוספת כל הלידים המוצגים לרשימת השליחה (עד {emailStatus?.maxRecipients || 50})
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button size="sm" variant="secondary" onClick={addAllFilteredLeadsToTargets}>
+                הוספת כל הלידים המוצגים לרשימת השליחה (עד {emailStatus?.maxRecipients || 50})
+              </Button>
+              {leads.some((l) => l.phone) && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={addShownLeadsToVoiceQueue}
+                  disabled={voiceQueueEnqueuing}
+                  title="חיוג אוטומטי אחד אחרי השני לכל הלידים המוצגים עם טלפון"
+                >
+                  {voiceQueueEnqueuing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Phone className="h-4 w-4" />}
+                  הוסף לתור חיוג
+                </Button>
+              )}
+            </div>
+          )}
+          {voiceQueueResult && (
+            <p className="text-xs text-slate-600">
+              {voiceQueueResult}{" "}
+              <Link href="/dashboard/employers/voice-leads" className="text-sky-700 underline underline-offset-2">
+                למעקב תור החיוג
+              </Link>
+            </p>
           )}
 
           <div className="space-y-1 max-h-72 overflow-y-auto">

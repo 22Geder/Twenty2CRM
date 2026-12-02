@@ -10,6 +10,7 @@ import {
 } from './client-outreach'
 import { enqueueClientEmailOutreachTargets } from './client-email-outreach-queue'
 import { toE164Israel } from './client-lead-calls'
+import { normalizeLeadJobType } from './client-lead-job-types'
 import type { ParsedLeadRow } from './client-lead-import'
 
 export interface IntakeOptions {
@@ -48,8 +49,8 @@ export async function intakeClientLeads(rows: ParsedLeadRow[], options: IntakeOp
     const email = row.email && isValidEmail(row.email) ? row.email.toLowerCase() : null
     let phone = canonicalPhone(row.phone)
     const name = row.name?.trim() || null
-    // תחום שנבחר בטופס גובר; אחרת התחום שכתוב בקובץ לאותה שורה
-    const jobType = options.jobType || row.jobType?.trim() || null
+    // תחום שנבחר בטופס גובר; אחרת התחום שכתוב בקובץ לאותה שורה (מנורמל לעברית)
+    const jobType = normalizeLeadJobType(options.jobType || row.jobType)
     if (!email && !phone) continue
 
     let existing = email ? await prisma.clientLead.findUnique({ where: { email } }) : null

@@ -4,6 +4,7 @@
  * (מספרי טלפון / מיילים של חברות) שמעולם לא פנו אלינו.
  */
 import { normalizeMobileForWhatsApp, maskPhone } from './recontact-whatsapp'
+import { buildUnsubscribeUrl } from './client-outreach-unsubscribe'
 
 export { normalizeMobileForWhatsApp, maskPhone }
 
@@ -103,7 +104,7 @@ function escapeHtml(value: string): string {
  */
 export function buildClientOutreachEmailHtml(
   text: string,
-  options?: { baseUrl?: string; senderEmail?: string }
+  options?: { baseUrl?: string; senderEmail?: string; recipientEmail?: string }
 ): string {
   const baseUrl = (options?.baseUrl || process.env.NEXTAUTH_URL || 'https://twenty2crm-production.up.railway.app').replace(
     /\/+$/,
@@ -111,6 +112,7 @@ export function buildClientOutreachEmailHtml(
   )
   const senderEmail = options?.senderEmail || 'office@hr22group.com'
   const logoUrl = `${baseUrl}/logo-22jobs-clean.png`
+  const unsubscribeUrl = options?.recipientEmail ? buildUnsubscribeUrl(options.recipientEmail, baseUrl) : null
 
   // אם הטקסט כבר כולל את בלוק החתימה הסטנדרטי בסוף, מסירים אותו מגוף ההודעה כדי
   // שלא יופיע פעמיים מעל כרטיס החתימה המעוצב.
@@ -156,7 +158,7 @@ export function buildClientOutreachEmailHtml(
             </td>
           </tr>
           <tr>
-            <td style="padding:8px 28px 26px 28px;">
+            <td style="padding:8px 28px 20px 28px;">
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="border-top:2px solid #0284c7;padding-top:16px;">
                 <tr>
                   <td style="padding-top:14px;">
@@ -175,6 +177,16 @@ export function buildClientOutreachEmailHtml(
               </table>
             </td>
           </tr>
+          ${
+            unsubscribeUrl
+              ? `<tr>
+            <td style="padding:12px 28px 18px 28px;background-color:#f8fafc;border-top:1px solid #f1f5f9;font-size:11px;color:#64748b;text-align:center;">
+              לא מעוניינים לקבל מאיתנו פניות נוספות?
+              <a href="${escapeHtml(unsubscribeUrl)}" style="color:#475569;text-decoration:underline;">לחצו כאן להסרה מרשימת התפוצה</a>
+            </td>
+          </tr>`
+              : ''
+          }
         </table>
       </td>
     </tr>

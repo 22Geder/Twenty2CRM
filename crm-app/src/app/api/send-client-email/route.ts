@@ -11,6 +11,7 @@ import {
   isValidEmail,
   maskEmail,
 } from "@/lib/client-outreach"
+import { buildUnsubscribeUrl } from "@/lib/client-outreach-unsubscribe"
 
 export const runtime = "nodejs"
 export const maxDuration = 60
@@ -173,10 +174,11 @@ export async function POST(request: NextRequest) {
 
           const subject = parsed.data.subject || buildClientOutreachEmailSubject(target.name)
           const text = parsed.data.message || buildClientOutreachEmailBody(target.name)
-          const html = buildClientOutreachEmailHtml(text)
+          const unsubscribeUrl = buildUnsubscribeUrl(email)
+          const html = buildClientOutreachEmailHtml(text, { recipientEmail: email })
 
           try {
-            await sendViaGmailApi({ to: email, subject, html, text, fromName: "22JOBS" })
+            await sendViaGmailApi({ to: email, subject, html, text, fromName: "22JOBS", unsubscribeUrl })
 
             await prisma.clientLead
               .upsert({

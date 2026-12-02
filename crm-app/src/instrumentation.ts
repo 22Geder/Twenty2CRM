@@ -162,6 +162,25 @@ export async function register() {
       timezone: 'Asia/Jerusalem'
     });
 
+    // 📬 סריקת תשובות נכנסות מלידים בתיבת office@hr22group.com - כל 5 דקות
+    cron.schedule('*/5 * * * *', async () => {
+      try {
+        const response = await fetch(`${baseUrl}/api/cron/client-outreach-replies`, {
+          method: 'GET',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(process.env.CRON_SECRET ? { 'X-Cron-Secret': process.env.CRON_SECRET } : {}),
+          },
+        });
+        const result = await response.json();
+        if (result.updated) {
+          console.log(`📬 Client outreach replies: ${result.updated} lead replies processed`);
+        }
+      } catch (error) {
+        console.error('❌ Failed to scan client outreach replies:', error);
+      }
+    });
+
     // 📘 פרסום אוטומטי בקבוצות פייסבוק - כל 10 דקות, ריצה אחת מטפלת ב-schedule אחד שהגיע זמנו
     // (עד 15 קבוצות לריצה, עד 120 פוסטים ביום, השהיה אנושית בין קבוצות - ראה api/cron/facebook-publish)
     cron.schedule('*/10 * * * *', async () => {

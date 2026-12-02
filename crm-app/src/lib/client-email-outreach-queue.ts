@@ -9,6 +9,7 @@
  */
 import { prisma } from './prisma'
 import { buildClientOutreachEmailHtml, isValidEmail, maskEmail } from './client-outreach'
+import { buildUnsubscribeUrl } from './client-outreach-unsubscribe'
 import { sendViaGmailApi } from './gmail-send'
 import { getOutreachAutomationSettings } from './client-outreach-settings'
 
@@ -294,10 +295,18 @@ async function sendOneQueuedEmail(item: {
     return { status: 'skipped', reason: 'הליד כבר קיבל מייל פנייה' }
   }
 
-  const html = buildClientOutreachEmailHtml(item.message)
+  const unsubscribeUrl = buildUnsubscribeUrl(item.targetEmail)
+  const html = buildClientOutreachEmailHtml(item.message, { recipientEmail: item.targetEmail })
 
   try {
-    await sendViaGmailApi({ to: item.targetEmail, subject: item.subject, html, text: item.message, fromName: '22JOBS' })
+    await sendViaGmailApi({
+      to: item.targetEmail,
+      subject: item.subject,
+      html,
+      text: item.message,
+      fromName: '22JOBS',
+      unsubscribeUrl,
+    })
 
     await prisma.clientLead
       .upsert({

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest"
 import {
   CALL_DAILY_LIMIT,
+  CALL_RESULT_GRACE_MINUTES,
+  callInProgressWhere,
   decideAutoCall,
   getLastCallAt,
   phoneMatchKey,
@@ -52,14 +54,33 @@ describe("decideAutoCall", () => {
     })
   })
 
-  it("שומר מרווח של 2 דקות בין שיחות", () => {
+  it("רצפת מרווח של דקה אחת בין חיוגים (טיק cron)", () => {
     const now = new Date("2026-06-16T08:00:00Z")
-    expect(decideAutoCall({ ...base, now, lastAttemptAt: new Date("2026-06-16T07:59:00Z") })).toEqual({
+    expect(decideAutoCall({ ...base, now, lastAttemptAt: new Date("2026-06-16T07:59:30Z") })).toEqual({
       allowed: false,
       reason: "waiting for interval",
     })
-    expect(decideAutoCall({ ...base, now, lastAttemptAt: new Date("2026-06-16T07:58:00Z") })).toEqual({
+    expect(decideAutoCall({ ...base, now, lastAttemptAt: new Date("2026-06-16T07:59:00Z") })).toEqual({
       allowed: true,
+    })
+  })
+
+  it("לא מחייג כל עוד שיחה קודמת בעיצומה (אין עליה דיווח)", () => {
+    const now = new Date("2026-06-16T08:00:00Z")
+    expect(
+      decideAutoCall({ ...base, now, lastAttemptAt: new Date("2026-06-16T07:58:00Z"), callInProgress: true })
+    ).toEqual({ allowed: false, reason: "call in progress" })
+    expect(
+      decideAutoCall({ ...base, now, lastAttemptAt: new Date("2026-06-16T07:58:00Z"), callInProgress: false })
+    ).toEqual({ allowed: true })
+  })
+
+  it("callInProgressWhere: חיוג בתוך חלון ה-grace בלי שום תוצאה", () => {
+    const now = new Date("2026-06-16T08:00:00Z")
+    expect(callInProgressWhere(now)).toEqual({
+      voiceCallAttemptedAt: { gte: new Date(now.getTime() - CALL_RESULT_GRACE_MINUTES * 60000) },
+      voiceCallAt: null,
+      voiceCallResult: null,
     })
   })
 
@@ -176,8 +197,8 @@ describe("תצוגות לידים", () => {
     expect(leadViewWhere("no_answer", now)).toEqual({
       voiceCallAt: null,
       OR: [
-        { voiceCallResult: { in: ["no_answer", "busy", "failed"] } },
-        { voiceCallResult: null, voiceCallAttemptedAt: { not: null, lt: new Date("2026-06-16T06:45:00Z") } },
+        { voiceCallResult: { in: ["no_answer", "busy", "failed", "voicemail"] } },
+        { voiceCallResult: null, voiceCallAttemptedAt: { not: null, lt: new Date("2026-06-16T06:55:00Z") } },
       ],
     })
     expect(leadViewWhere("answered", now)).toEqual({

@@ -6,10 +6,12 @@ import { requireAdminSession } from "@/lib/require-admin"
 import {
   CLIENT_OUTREACH_MAX_RECIPIENTS,
   buildClientOutreachEmailBody,
+  buildClientOutreachEmailHtml,
   buildClientOutreachEmailSubject,
   isValidEmail,
   maskEmail,
 } from "@/lib/client-outreach"
+import { buildUnsubscribeUrl } from "@/lib/client-outreach-unsubscribe"
 
 export const runtime = "nodejs"
 export const maxDuration = 60
@@ -172,14 +174,11 @@ export async function POST(request: NextRequest) {
 
           const subject = parsed.data.subject || buildClientOutreachEmailSubject(target.name)
           const text = parsed.data.message || buildClientOutreachEmailBody(target.name)
-          const html = `
-            <div dir="rtl" style="font-family: Arial, sans-serif; font-size: 16px; line-height: 1.6;">
-              ${text.replace(/\n/g, "<br>")}
-            </div>
-          `
+          const unsubscribeUrl = buildUnsubscribeUrl(email)
+          const html = buildClientOutreachEmailHtml(text, { recipientEmail: email })
 
           try {
-            await sendViaGmailApi({ to: email, subject, html, text, fromName: "22JOBS" })
+            await sendViaGmailApi({ to: email, subject, html, text, fromName: "22JOBS", unsubscribeUrl })
 
             await prisma.clientLead
               .upsert({

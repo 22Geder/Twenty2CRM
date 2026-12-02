@@ -1,7 +1,8 @@
 /**
  * שיחות מכירה יזומות ללידים דרך הבוט הקולי: פונקציית חיוג משותפת (לכפתור הידני
  * ולהרצה האוטומטית) + התור האוטומטי - עד 200 שיחות ביום, 09:00-16:00 שעון ישראל,
- * ימים א'-ה', במרווח קבוע בין שיחה לשיחה. כל מספר מקבל שיחה אחת בלבד, לעולם.
+ * ימים א'-ה', ברצף - שיחה אחר שיחה: השיחה הבאה יוצאת ברגע שהקודמת הסתיימה.
+ * כל מספר מקבל שיחה אחת בלבד, לעולם.
  */
 import { prisma } from './prisma'
 import { maskPhone } from './client-outreach'
@@ -11,16 +12,23 @@ import { getOutreachAutomationSettings } from './client-outreach-settings'
 export const CALL_START_HOUR = 9
 export const CALL_END_HOUR = 16
 export const CALL_DAILY_LIMIT = 200
-// 7 שעות (420 דקות) / 200 שיחות = 2.1 דקות. 2 דקות = 210 חלונות ביום, משאיר מרווח להשלמת התקרה.
-export const CALL_MIN_GAP_MINUTES = 2
-/** אחרי כמה דקות בלי תוצאה מהבוט מסמנים את השיחה כ"אין מענה". */
-export const CALL_RESULT_GRACE_MINUTES = 15
+/**
+ * רצפת המרווח בין חיוגים: ה-cron רץ כל דקה, כך שבפועל השיחה הבאה יוצאת בטיק הבא אחרי
+ * שהקודמת דווחה כהסתיימה (Twilio status callback / הבוט). החיוג עצמו נחסם כל עוד יש
+ * שיחה "בעיצומה" (ראה decideAutoCall.callInProgress).
+ */
+export const CALL_MIN_GAP_MINUTES = 1
+/**
+ * אחרי כמה דקות בלי תוצאה מהבוט/Twilio מסמנים את השיחה כ"אין מענה" ומשחררים את התור.
+ * שיחות המכירה קצרות (≤60 שניות) וה-callback של Twilio כמעט מיידי, לכן 5 דקות מספיקות.
+ */
+export const CALL_RESULT_GRACE_MINUTES = 5
 
 /** תוצאת חיוג שנשמרת על הליד (voiceCallResult). */
-export type VoiceCallResult = 'answered' | 'no_answer' | 'busy' | 'failed'
-export const VOICE_CALL_RESULTS: readonly VoiceCallResult[] = ['answered', 'no_answer', 'busy', 'failed']
+export type VoiceCallResult = 'answered' | 'no_answer' | 'busy' | 'failed' | 'voicemail'
+export const VOICE_CALL_RESULTS: readonly VoiceCallResult[] = ['answered', 'no_answer', 'busy', 'failed', 'voicemail']
 /** תוצאות שמשמעותן "לא הייתה שיחה בפועל" - משמש לתצוגת "לא היה מענה". */
-export const UNANSWERED_CALL_RESULTS: readonly VoiceCallResult[] = ['no_answer', 'busy', 'failed']
+export const UNANSWERED_CALL_RESULTS: readonly VoiceCallResult[] = ['no_answer', 'busy', 'failed', 'voicemail']
 
 /** ממיר מספר ישראלי לפורמט E.164 (+972...) הנדרש לשיחה יוצאת. */
 export function toE164Israel(phone: string): string | null {
@@ -89,6 +97,7 @@ export type AutoCallSkipReason =
   | 'outside working hours'
   | 'daily limit reached'
   | 'waiting for interval'
+  | 'call in progress'
 
 /** החלטה טהורה: האם מותר לחייג עכשיו שיחה אוטומטית נוספת. */
 export function decideAutoCall(input: {
@@ -96,6 +105,8 @@ export function decideAutoCall(input: {
   paused: boolean
   callsToday: number
   lastAttemptAt: Date | null
+  /** יש שיחה שחויגה לאחרונה ועדיין לא התקבלה עליה תוצאה - כנראה עדיין בעיצומה. */
+  callInProgress?: boolean
 }): { allowed: true } | { allowed: false; reason: AutoCallSkipReason } {
   if (input.paused) return { allowed: false, reason: 'paused' }
   if (!isIsraelWorkDay(input.now)) return { allowed: false, reason: 'not a work day' }
@@ -110,7 +121,17 @@ export function decideAutoCall(input: {
   ) {
     return { allowed: false, reason: 'waiting for interval' }
   }
+  if (input.callInProgress) return { allowed: false, reason: 'call in progress' }
   return { allowed: true }
+}
+
+/**
+ * תנאי "שיחה בעיצומה": חויגה בתוך חלון ה-grace האחרון ועדיין אין עליה שום דיווח
+ * (לא תוצאה מ-Twilio ולא דיווח עניין מהבוט). כל עוד יש ליד כזה - לא מחייגים את הבא.
+ */
+export function callInProgressWhere(now: Date) {
+  const cutoff = new Date(now.getTime() - CALL_RESULT_GRACE_MINUTES * 60000)
+  return { voiceCallAttemptedAt: { gte: cutoff }, voiceCallAt: null, voiceCallResult: null }
 }
 
 /**
@@ -177,13 +198,14 @@ export async function processAutoCallQueue(now: Date = new Date()): Promise<{
 
   const settings = await getOutreachAutomationSettings()
   const todayStart = startOfIsraelDay(now)
-  const [callsToday, lastAttempt] = await Promise.all([
+  const [callsToday, lastAttempt, inProgress] = await Promise.all([
     prisma.clientLead.count({ where: { voiceCallAttemptedAt: { gte: todayStart } } }),
     prisma.clientLead.findFirst({
       where: { voiceCallAttemptedAt: { not: null } },
       orderBy: { voiceCallAttemptedAt: 'desc' },
       select: { voiceCallAttemptedAt: true },
     }),
+    prisma.clientLead.count({ where: callInProgressWhere(now) }),
   ])
 
   const decision = decideAutoCall({
@@ -191,6 +213,7 @@ export async function processAutoCallQueue(now: Date = new Date()): Promise<{
     paused: settings.callPaused,
     callsToday,
     lastAttemptAt: lastAttempt?.voiceCallAttemptedAt ?? null,
+    callInProgress: inProgress > 0,
   })
   if (!decision.allowed) return { ...idle, skippedReason: decision.reason }
 

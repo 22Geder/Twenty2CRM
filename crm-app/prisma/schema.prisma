@@ -608,7 +608,7 @@ model ClientLead {
   emailSentAt          DateTime? // מתי נשלח אליו מייל פנייה
   autoCallEnabled      Boolean   @default(false) // נכנס לתור החיוג האוטומטי
   voiceCallAttemptedAt DateTime? // מתי המערכת חייגה אליו (גם אם לא היה מענה)
-  voiceCallResult      String?   // תוצאת החיוג: answered | no_answer | busy | failed (null = עדיין אין דיווח)
+  voiceCallResult      String?   // תוצאת החיוג: answered | no_answer | busy | failed | voicemail (null = עדיין אין דיווח)
 
   @@index([status])
   @@index([createdAt])

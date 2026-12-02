@@ -564,7 +564,7 @@ export default function ClientOutreachHubPage() {
               </CardTitle>
               {stats && (
                 <CardDescription>
-                  עד {stats.calls.dailyLimit} ביום, שיחה כל {stats.calls.intervalMinutes} דקות לפחות, א׳-ה׳{" "}
+                  עד {stats.calls.dailyLimit} ביום, ברצף — שיחה אחר שיחה, א׳-ה׳{" "}
                   {hours(stats.calls.startHour, stats.calls.endHour)}. כל ליד מקבל ניסיון חיוג אחד.
                 </CardDescription>
               )}

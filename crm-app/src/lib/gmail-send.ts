@@ -16,6 +16,7 @@ export interface GmailApiSendOptions {
   html: string
   text?: string
   fromName?: string
+  unsubscribeUrl?: string
 }
 
 const DEFAULT_OUTREACH_SENDER_EMAIL = "office@hr22group.com"
@@ -43,6 +44,14 @@ function buildRawMessage(from: string, options: GmailApiSendOptions): Promise<st
     subject: options.subject,
     html: options.html,
     text: options.text,
+    ...(options.unsubscribeUrl
+      ? {
+          headers: {
+            "List-Unsubscribe": `<${options.unsubscribeUrl}>`,
+            "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+          },
+        }
+      : {}),
   })
 
   return new Promise((resolve, reject) => {

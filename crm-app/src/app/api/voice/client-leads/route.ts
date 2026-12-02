@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { prisma } from "@/lib/prisma"
 import { z } from "zod"
 import { maskPhone } from "@/lib/client-outreach"
+import { notifyHotLead } from "@/lib/client-outreach-alerts"
 import type { VoiceCallResult } from "@/lib/client-lead-calls"
 
 export const runtime = "nodejs"
@@ -125,6 +126,17 @@ export async function PATCH(request: NextRequest) {
         },
       })
       .catch(() => {})
+
+    if (interested === "yes" && !existing.voiceCallInterested) {
+      await notifyHotLead({
+        leadId: updated.id,
+        name: updated.name,
+        email: updated.email,
+        phone: updated.phone,
+        channel: "voice",
+        summary: notesAppend || "הליד הביע עניין בגיוס עובדים בשיחה",
+      })
+    }
 
     return NextResponse.json({ lead: updated })
   } catch (error) {

@@ -358,7 +358,7 @@ async function structureHitsWithGemini(
 - phone (טלפון ישראלי אם מופיע, עדיפות לנייד 05X, אחרת null)
 - website (אתר החברה אם מופיע ואינו facebook.com, אחרת null)
 - sectorHint (תחום קצר בעברית, למשל "לוגיסטיקה", "מוסכים", "תעשייה")
-- isStaffingOrGov (true אם זו חברת כוח אדם/השמה/לוח דרושים/רשות ממשלתית/סיעוד, אחרת false)
+- isStaffingOrGov (סמן true אך ורק אם האתר/העסק עצמו הוא חברת כוח אדם/השמה, לוח משרות כללי, רשות ממשלתית או סיעוד. שים לב: דף "דרושים" באתר של חברה פרטית רגילה כמו חברת לוגיסטיקה, מפעל, יבואן, מוסך או רשת הוא הלקוח שאנחנו מחפשים -> סמן false!)
 - hiringSignal (true אם יש עדות לגיוס עובדים פעיל)
 
 תוצאות:
@@ -699,8 +699,8 @@ export async function runAutonomousLeadDiscovery(
   const existingEmails = options?.existingEmails || new Set<string>()
 
   // הפרדה בין תוצאות פייסבוק/לינקדאין לאתרי חברות (העשרה מקבילית)
-  const webCandidates: Array<{ hit: RawSearchHit; idx: number; domain: string; ai?: GeminiExtractedItem; originChannel?: "linkedin" | "website" }> = []
-  const linkedinCompanyNames: Array<{ companyName: string; sourceUrl: string; sectorHint: string }> = []
+  const webCandidates: Array<{ hit: RawSearchHit; idx: number; domain: string; ai?: GeminiExtractedItem; originChannel?: "facebook" | "linkedin" | "website" }> = []
+  const companySiteLookups: Array<{ companyName: string; sourceUrl: string; sectorHint: string; originChannel: "facebook" | "linkedin" }> = []
 
   for (let idx = 0; idx < rawHits.length; idx += 1) {
     if (leads.length >= limit) break
@@ -732,11 +732,12 @@ export async function runAutonomousLeadDiscovery(
           continue
         }
       }
-      if (!linkedinCompanyNames.some((c) => c.companyName.toLowerCase() === companyName.toLowerCase())) {
-        linkedinCompanyNames.push({
+      if (!companySiteLookups.some((c) => c.companyName.toLowerCase() === companyName.toLowerCase())) {
+        companySiteLookups.push({
           companyName,
           sourceUrl: hit.link,
           sectorHint: (ai?.sectorHint || req.query || "לינקדאין").trim().slice(0, 80),
+          originChannel: "linkedin",
         })
       }
       continue
@@ -757,14 +758,28 @@ export async function runAutonomousLeadDiscovery(
 
       const email = aiEmail || regexContacts.email
       const phone = aiPhone || regexContacts.phone
-      if (!email && !phone) continue
+      const companyName = (ai?.companyName || "").trim() || cleanCompanyNameFromTitle(hit.title, "")
 
-      const companyName = (ai?.companyName || "").trim() || cleanCompanyNameFromTitle(hit.title, "מגייס מפייסבוק")
+      if (!email && !phone) {
+        // אם בפוסט בפייסבוק לא הופיע מייל/טלפון בתקציר אבל זוהה שם חברה אמיתי — מאתרים את האתר הרשמי שלה
+        const genericFbName = !companyName || /^(דרושים|משרות|עבודה|פייסבוק|facebook|jobs)/i.test(companyName)
+        if (!genericFbName && !isExcludedText(companyName) && !companySiteLookups.some((c) => c.companyName.toLowerCase() === companyName.toLowerCase())) {
+          companySiteLookups.push({
+            companyName,
+            sourceUrl: hit.link,
+            sectorHint: (ai?.sectorHint || req.query || "פייסבוק דרושים").trim().slice(0, 80),
+            originChannel: "facebook",
+          })
+        }
+        continue
+      }
+
+      const finalName = companyName || "מגייס מפייסבוק"
       const siteUrl = ai?.website && isSafePublicHttpUrl(ai.website) ? ai.website : null
       const siteDomain = siteUrl ? normalizeDomain(siteUrl) : null
 
       const exclusion = evaluateLeadExclusion({
-        name: companyName,
+        name: finalName,
         email,
         domain: siteDomain,
         website: siteUrl,
@@ -774,12 +789,12 @@ export async function runAutonomousLeadDiscovery(
       if (email && existingEmails.has(email)) continue
       if (siteDomain && existingDomains.has(siteDomain)) continue
 
-      const dedupeKey = email || phone || companyName.toLowerCase()
+      const dedupeKey = email || phone || finalName.toLowerCase()
       if (seenKeys.has(dedupeKey)) continue
       seenKeys.add(dedupeKey)
 
       leads.push({
-        companyName,
+        companyName: finalName,
         email,
         phone,
         secondaryPhone: regexContacts.secondaryPhone,
@@ -800,12 +815,12 @@ export async function runAutonomousLeadDiscovery(
     webCandidates.push({ hit, idx, domain, ai })
   }
 
-  // עבור חברות שנמצאו בלינקדאין ללא אתר — מאתרים את האתר הרשמי שלהן דרך Serper ומוסיפים להעשרה
-  if (req.mode === "linkedin_hiring" && serperApiKey && linkedinCompanyNames.length > 0) {
-    const lookupTargets = linkedinCompanyNames.slice(0, Math.min(limit, 8))
+  // עבור חברות שנמצאו בלינקדאין או בפייסבוק ללא מייל/טלפון בתקציר — מאתרים את האתר הרשמי שלהן דרך Serper ומוסיפים להעשרה
+  if (serperApiKey && companySiteLookups.length > 0 && leads.length < limit) {
+    const lookupTargets = companySiteLookups.slice(0, Math.min(limit, 8))
     const resolved = await Promise.all(
       lookupTargets.map(async (item) => {
-        const siteHits = await searchViaSerper([`"${item.companyName}" (site:co.il OR Israel) contact OR careers`], serperApiKey, 5)
+        const siteHits = await searchViaSerper([`"${item.companyName}" (site:co.il OR Israel) ("צור קשר" OR contact OR careers)`], serperApiKey, 5)
         for (const sh of siteHits) {
           const d = normalizeDomain(sh.link)
           if (!d || isExcludedDomain(d) || existingDomains.has(d)) continue
@@ -814,7 +829,7 @@ export async function runAutonomousLeadDiscovery(
             idx: -1,
             domain: d,
             ai: { companyName: item.companyName, sectorHint: item.sectorHint, hiringSignal: true },
-            originChannel: "linkedin" as const,
+            originChannel: item.originChannel,
           }
         }
         return null

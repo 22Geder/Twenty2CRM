@@ -336,6 +336,14 @@ const EMPLOYER_TRANSCRIPT_NOTE_MAX_CHARS = 3000
 
 // פרומפט התמלול במצב מעסיק - שמות פרטיים בלבד (ראה הערה ב-session.update).
 const EMPLOYER_TRANSCRIPTION_PROMPT = "22JOBS, אביגדור"
+// הגדרת ה-VAD הרגילה של מצב מעסיק (אחרי הפתיחה). server_vad עם silence_duration_ms קצר - תגובה
+// מהירה ומדידה (semantic_vad "high" גרם בעבר לבוט להיקטע באמצע המשפט שלו).
+const EMPLOYER_TURN_DETECTION = Object.freeze({
+  type: "server_vad",
+  threshold: 0.5,
+  prefix_padding_ms: 300,
+  silence_duration_ms: 350,
+})
 // הפרומפט הישן, התיאורי - עדיין מסונן למקרה שהמודל "מהדהד" אותו כתמלול.
 const LEGACY_EMPLOYER_TRANSCRIPTION_PROMPT =
   "שיחת מכירות טלפונית יוצאת בעברית עם מעסיק/חברה, לבחינת שיתוף פעולה בגיוס עובדים."
@@ -916,6 +924,11 @@ wss.on("connection", (twilioWs) => {
   let lastCallOutcome = null // תוצאת log_employer_call_outcome האחרונה - משמשת למייל הסיכום המובנה
   let greetingSent = false // guard (מצב מעסיק): ברכת הפתיחה הכפויה נשלחת פעם אחת בלבד לשיחה
   let closingSent = false // guard (מצב מעסיק): משפט הסיום הכפוי נשלח פעם אחת בלבד (גם אם המודל קרא לכלי פעמיים)
+  // מצב מעסיק: true מרגע שליחת ברכת הפתיחה ועד שה-response שלה הסתיים (response.done). בזמן הזה
+  // "הלו"/"שלום"/"כן?" של הצד השני לא קוטעים את הבוט ולא מייצרים תגובה - הפתיחה (כולל השאלה
+  // "האם אתם מחפשים עובדים היום?") נמסרת במלואה, ורק אחר כך מחכים לתשובה.
+  let openingInProgress = false
+  let openingFallbackTimer = null
 
   // עוטף את endTwilioCall עם ה-guard - נקודת הניתוק היחידה בכל ה-handler הזה, כדי שלא
   // נקרא ל-Twilio REST API פעמיים על אותה שיחה (idempotent).
@@ -956,8 +969,11 @@ wss.on("connection", (twilioWs) => {
             // מצב מעסיק: server_vad עם silence_duration_ms קצר - תגובה מהירה יותר, מדידה ומדויקת
             // (לעומת semantic_vad "eagerness" שהוא קטגורי ופחות צפוי - "high" גרם לבוט להיקטע
             // באמצע המשפט שלו). מצב מועמד נשאר על semantic_vad/medium שכבר יציב ומוכח.
+            // מצב מעסיק: בשלב הפתיחה ה-VAD עדיין מזהה דיבור (ומוסיף אותו לשיחה) אבל לא קוטע
+            // את הבוט ולא יוצר תגובה (interrupt_response/create_response = false). מיד אחרי
+            // שברכת הפתיחה הסתיימה (response.done) חוזרים ל-EMPLOYER_TURN_DETECTION הרגיל.
             turn_detection: isEmployer
-              ? { type: "server_vad", threshold: 0.5, prefix_padding_ms: 300, silence_duration_ms: 350 }
+              ? { ...EMPLOYER_TURN_DETECTION, interrupt_response: false, create_response: false }
               : { type: "semantic_vad", eagerness: "medium" },
             transcription: {
               model: "gpt-4o-transcribe",
@@ -989,6 +1005,10 @@ wss.on("connection", (twilioWs) => {
       setTimeout(() => {
         if (greetingSent) return
         greetingSent = true
+        openingInProgress = true
+        // רשת ביטחון: אם response.done של הפתיחה לא הגיע תוך 30 שניות (קטיעה/שגיאה), משחררים
+        // את ה-VAD הרגיל בכל מקרה כדי שהשיחה לא תישאר "חירשת".
+        openingFallbackTimer = setTimeout(() => finishOpeningPhase("timeout"), 30000)
         sendToOpenAI({
           type: "response.create",
           response: {
@@ -1008,6 +1028,19 @@ wss.on("connection", (twilioWs) => {
 
   function maybeInitializeSession() {
     if (openaiReady && twilioStarted) initializeSession()
+  }
+
+  // סיום שלב הפתיחה (מצב מעסיק): מחזירים את ה-VAD להתנהגות הרגילה - מעכשיו הצד השני יכול
+  // לענות/לקטוע והמודל מגיב כרגיל. נקרא פעם אחת (response.done של הפתיחה או רשת הביטחון).
+  function finishOpeningPhase(reason) {
+    if (!openingInProgress) return
+    openingInProgress = false
+    clearTimeout(openingFallbackTimer)
+    console.log(`🎬 [employer][${leadId || "-"}] הפתיחה הסתיימה (${reason}) - מאזינים לתשובה`)
+    sendToOpenAI({
+      type: "session.update",
+      session: { audio: { input: { turn_detection: { ...EMPLOYER_TURN_DETECTION } } } },
+    })
   }
 
   // רשת ביטחון: אם מסיבה כלשהי ה-"start" event מ-Twilio לא הגיע תוך זמן סביר,
@@ -1048,8 +1081,14 @@ wss.on("connection", (twilioWs) => {
     // (ראה תיעוד: "the server will automatically cancel any in-progress model response").
     // לכן לא שולחים response.cancel ידני - זה רק גורם לשגיאת race condition (response_cancel_not_active).
     // כאן רק מנקים את בופר האודיו הממתין ב-Twilio כדי שלא ישמע חפיפה/שאריות.
-    if (msg.type === "input_audio_buffer.speech_started" && streamSid) {
+    // בשלב הפתיחה (מצב מעסיק) לא מנקים - הבוט ממשיך לדבר ו"הלו"/"שלום" של הצד השני לא קוטעים אותו.
+    if (msg.type === "input_audio_buffer.speech_started" && streamSid && !openingInProgress) {
       twilioWs.send(JSON.stringify({ event: "clear", streamSid }))
+    }
+
+    // ברכת הפתיחה של מצב מעסיק הסתיימה (כולל השאלה) - משחררים את ה-VAD הרגיל ומחכים לתשובה
+    if (msg.type === "response.done" && openingInProgress) {
+      finishOpeningPhase(msg.response?.status || "done")
     }
 
     // לוג של מה שהבוט עצמו אמר בקול - עוזר לאבחן מה קרה בפועל בשיחה
@@ -1198,6 +1237,7 @@ wss.on("connection", (twilioWs) => {
   twilioWs.on("close", () => {
     console.log("📞 Twilio disconnected")
     clearTimeout(startFallbackTimer)
+    clearTimeout(openingFallbackTimer)
     if (openaiWs.readyState === WebSocket.OPEN) openaiWs.close()
 
     // שליחת סיכום שיחה למגייס/לצוות המכירות אחרי סיום השיחה (לא חוסם את סגירת ה-WS)

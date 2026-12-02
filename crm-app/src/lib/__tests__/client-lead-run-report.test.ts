@@ -150,7 +150,7 @@ describe("דוח התקדמות למייל", () => {
   it("הדוח כולל כמה נשלח היום וכמה נשאר", () => {
     const email = buildOutreachReportEmail(data, "12:00", "https://crm.example/dashboard/client-outreach")
     expect(email.subject).toBe("דוח גיוס לקוחות של 12:00 - 02.12.2026: 23 מיילים, 7 שיחות")
-    expect(email.text).toContain("נשלחו היום: 23 מתוך 50")
+    expect(email.text).toContain("נשלחו היום: 23 מתוך 90")
     expect(email.text).toContain("ממתינים בתור: 374")
     expect(email.text).toContain("המייל הבא: 02.12.2026 12:04")
     expect(email.text).toContain("חויגו היום: 7 מתוך 200")

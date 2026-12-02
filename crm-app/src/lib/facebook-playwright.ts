@@ -138,24 +138,68 @@ export type PublishResult = { success: boolean; blocked?: boolean; error?: strin
 
 // וריאציות הטקסט שפייסבוק מציג על "פותח תיבת הפוסט" בקבוצה - משתנה לפי שפה, גרסת UI ומגדר המשתמש.
 const COMPOSER_TRIGGER_PATTERN =
-  /מה בא לך לכתוב|כתוב משהו|כתבי משהו|כתבו משהו|על מה את.? חושב|על מה אתה חושב|מה שלומך|צור פוסט|יצירת פוסט|כתיבת פוסט|write something|what'?s on your mind|create a public post|create post|write a public post|start a discussion|הצטרפ.? לשיחה|התחל.? דיון/i
+  /מה בא לך לכתוב|כתוב.{0,6}משהו|כתבי משהו|כתבו משהו|על מה את.? חושב|על מה אתה חושב|מה שלומך|צור פוסט|יצירת פוסט|כתיבת פוסט|פוסט ציבורי|פרסם משהו|שתף.{0,3} משהו|write something|what'?s on your mind|public post|create post|start a discussion|share something|הצטרפ.? לשיחה|התחל.? דיון/i
+
+// טריגר קומפוזר גנרי: כפתור קצר שמסתיים ב-"..." או "?" (placeholder) - משמש רק כניסיון אחרון, מחוץ לפוסטים בפיד.
+const COMPOSER_PLACEHOLDER_HINT = /(\.\.\.|…|\?)\s*$/
 
 const NOT_MEMBER_PATTERN = /^(הצטרפות לקבוצה|הצטרף לקבוצה|הצטרפי לקבוצה|join group|join this group|ביטול בקשה|cancel request)$/i
 
-// אבחון קצר למקרה כישלון - ללא PII: רק URL (בלי query), כותרת הדף ומוני אלמנטים.
+// כפתורי סגירה של חלונות קופצים שפייסבוק מציג בכניסה לקבוצה (התראות, "שמור פרטי התחברות", כללי קבוצה וכו').
+const DISMISS_BUTTON_PATTERN = /^(סגור|סגירה|close|לא עכשיו|not now|אולי מאוחר יותר|maybe later|הבנתי|got it|אישור|ok|okay|המשך|continue|דלג|skip)$/i
+const POST_BUTTON_PATTERN = /^(פרסם|פרסום|פרסמי|post)$/i
+
+// אבחון קצר למקרה כישלון - ללא PII: רק URL (בלי query), כותרת הדף, מוני אלמנטים ותווית הדיאלוג הפתוח.
 async function describePageState(page: import("playwright").Page): Promise<string> {
   try {
     const url = page.url().split("?")[0]
     const title = (await page.title()).slice(0, 60)
-    const [buttons, textboxes, dialogs, joinButtons] = await Promise.all([
+    const [buttons, textboxes, dialogs, joinButtons, dialogLabel] = await Promise.all([
       page.locator('[role="button"]').count(),
       page.locator('[role="textbox"], [contenteditable="true"]').count(),
       page.locator('[role="dialog"]').count(),
       page.getByRole("button", { name: NOT_MEMBER_PATTERN }).count(),
+      page.locator('[role="dialog"]').first().getAttribute("aria-label", { timeout: 1_000 }).catch(() => null),
     ])
-    return `url=${url} title="${title}" buttons=${buttons} textboxes=${textboxes} dialogs=${dialogs} joinButtons=${joinButtons}`
+    const label = dialogLabel ? ` dialogLabel="${dialogLabel.slice(0, 40)}"` : ""
+    return `url=${url} title="${title}" buttons=${buttons} textboxes=${textboxes} dialogs=${dialogs} joinButtons=${joinButtons}${label}`
   } catch {
     return "state=unavailable"
+  }
+}
+
+// סוגר חלונות קופצים שאינם תיבת הפוסט (אין בהם עורך טקסט): קודם כפתור סגירה, אחרת Escape. עד 3 סבבים.
+async function dismissOverlays(page: import("playwright").Page): Promise<void> {
+  for (let i = 0; i < 3; i++) {
+    const dialog = page.locator('[role="dialog"]').first()
+    if (!(await dialog.isVisible().catch(() => false))) return
+    if (await dialog.locator('[role="textbox"], [contenteditable="true"]').first().isVisible().catch(() => false)) return
+    const closeButton = dialog.getByRole("button", { name: DISMISS_BUTTON_PATTERN }).first()
+    if (await closeButton.isVisible().catch(() => false)) {
+      await closeButton.click({ timeout: 3_000 }).catch(() => {})
+    } else {
+      await page.keyboard.press("Escape").catch(() => {})
+    }
+    await page.waitForTimeout(800)
+  }
+}
+
+// במצב COMPOSER_NOT_FOUND: טקסטים קצרים של כפתורי placeholder באזור הראשי (לא בתוך פוסטים) - כדי ללמוד
+// איך פייסבוק מכנה את טריגר הקומפוזר בפועל. שם המשתמש אחרי פסיק מוסתר (ללא PII).
+async function describeComposerHints(page: import("playwright").Page): Promise<string> {
+  try {
+    const texts = await page
+      .locator('[role="main"] [role="button"]:not([role="article"] [role="button"])')
+      .evaluateAll((els) =>
+        els
+          .map((el) => (el.textContent ?? "").replace(/\s+/g, " ").trim())
+          .filter((t) => t.length >= 4 && t.length <= 60 && /(\.\.\.|…|\?)\s*$/.test(t))
+          .slice(0, 5)
+          .map((t) => t.replace(/,.*$/, ",***").slice(0, 40))
+      )
+    return texts.length ? `hints=[${texts.map((t) => `"${t}"`).join(", ")}]` : "hints=[]"
+  } catch {
+    return "hints=unavailable"
   }
 }
 
@@ -176,47 +220,54 @@ export async function publishPostToGroup(
     await page.waitForTimeout(1_200)
     await page.mouse.wheel(0, -300)
 
+    await dismissOverlays(page)
+
     if (await page.getByRole("button", { name: NOT_MEMBER_PATTERN }).first().isVisible().catch(() => false)) {
       return { success: false, error: "NOT_MEMBER: החשבון אינו חבר בקבוצה (או שהבקשה ממתינה לאישור)" }
     }
 
-    // ניסיון 1: טקסט ה-placeholder; ניסיון 2: כפתור בשם תואם; ניסיון 3: כל role=button שהטקסט שלו תואם.
+    // ניסיון 1: טקסט ה-placeholder; ניסיון 2: כפתור בשם תואם; ניסיון 3: כל role=button שהטקסט שלו תואם;
+    // ניסיון 4: כפתור placeholder (מסתיים ב-"..."/"?") באזור הראשי שאינו בתוך פוסט בפיד (role=article -
+    // שם יושבות תיבות התגובה, ואסור לגעת בהן). הצלחה תמיד = נפתח דיאלוג עם עורך טקסט.
+    const mainButtons = page.locator('[role="main"] [role="button"]:not([role="article"] [role="button"])')
     const candidates = [
       page.getByText(COMPOSER_TRIGGER_PATTERN).first(),
       page.getByRole("button", { name: COMPOSER_TRIGGER_PATTERN }).first(),
       page.locator('[role="button"]').filter({ hasText: COMPOSER_TRIGGER_PATTERN }).first(),
+      mainButtons.filter({ hasText: COMPOSER_PLACEHOLDER_HINT }).first(),
     ]
+    const dialogWithEditor = page.locator('[role="dialog"]').filter({ has: page.locator('[role="textbox"], [contenteditable="true"]') }).last()
     let opened = false
     for (const candidate of candidates) {
       if (!(await candidate.isVisible().catch(() => false))) continue
       await candidate.scrollIntoViewIfNeeded().catch(() => {})
       await candidate.click({ timeout: 8_000 }).catch(() => {})
-      if (await page.locator('[role="dialog"] [role="textbox"], [role="dialog"] [contenteditable="true"]').first().isVisible({ timeout: 6_000 }).catch(() => false)) {
+      if (await dialogWithEditor.isVisible({ timeout: 6_000 }).catch(() => false)) {
         opened = true
         break
       }
     }
     if (!opened) {
-      return { success: false, error: `COMPOSER_NOT_FOUND: לא נמצאה תיבת כתיבת פוסט. ${await describePageState(page)}` }
+      return { success: false, error: `COMPOSER_NOT_FOUND: לא נמצאה תיבת כתיבת פוסט. ${await describePageState(page)} ${await describeComposerHints(page)}` }
     }
 
-    const editor = page.locator('[role="dialog"] [role="textbox"], [role="dialog"] [contenteditable="true"]').first()
+    const editor = dialogWithEditor.locator('[role="textbox"], [contenteditable="true"]').first()
     await editor.click()
     // העורך של פייסבוק (Lexical) לא תמיד מגיב ל-fill() - insertText מדמה הקלדה אמיתית ועובד יציב יותר.
     await page.keyboard.insertText(content)
     await page.waitForTimeout(800)
 
     if (mediaFilePaths.length > 0) {
-      const fileInput = page.locator('input[type="file"]').first()
+      const fileInput = dialogWithEditor.locator('input[type="file"]').first()
       await fileInput.setInputFiles(mediaFilePaths)
       await page.waitForTimeout(2_000)
     }
 
-    const postButton = page.locator('[role="dialog"]').getByRole("button", { name: /^(פרסם|פרסום|post)$/i }).last()
+    const postButton = dialogWithEditor.getByRole("button", { name: POST_BUTTON_PATTERN }).last()
     await postButton.waitFor({ state: "visible", timeout: 10_000 })
     await postButton.click({ timeout: 15_000 })
-    // הצלחה = הדיאלוג נסגר; אם נשאר פתוח אחרי 15 שנ' - כנראה שגיאת פייסבוק (אישור מנהל/חסימה/שדה חובה).
-    const closed = await page.locator('[role="dialog"]').first().waitFor({ state: "hidden", timeout: 15_000 }).then(() => true).catch(() => false)
+    // הצלחה = דיאלוג הקומפוזר נסגר; אם נשאר פתוח אחרי 15 שנ' - כנראה שגיאת פייסבוק (אישור מנהל/חסימה/שדה חובה).
+    const closed = await dialogWithEditor.waitFor({ state: "hidden", timeout: 15_000 }).then(() => true).catch(() => false)
     await page.waitForTimeout(2_000)
 
     if (isBlockedIndicatorUrl(page.url())) return { success: false, blocked: true, error: "BLOCKED_INDICATOR" }

@@ -143,6 +143,25 @@ export async function register() {
       }
     });
 
+    // 📊 דוח התקדמות גיוס לקוחות למייל - 12:00 ו-18:00 שעון ישראל (בימי פעילות א'-ה')
+    cron.schedule('0 12,18 * * *', async () => {
+      try {
+        const response = await fetch(`${baseUrl}/api/cron/client-outreach-report`, {
+          method: 'GET',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(process.env.CRON_SECRET ? { 'X-Cron-Secret': process.env.CRON_SECRET } : {}),
+          },
+        });
+        const result = await response.json();
+        console.log(`📊 Client outreach report: ${result.status || result.error}`);
+      } catch (error) {
+        console.error('❌ Failed to send client outreach report:', error);
+      }
+    }, {
+      timezone: 'Asia/Jerusalem'
+    });
+
     // 📘 פרסום אוטומטי בקבוצות פייסבוק - כל 10 דקות, ריצה אחת מטפלת ב-schedule אחד שהגיע זמנו
     // (עד 15 קבוצות לריצה, עד 120 פוסטים ביום, השהיה אנושית בין קבוצות - ראה api/cron/facebook-publish)
     cron.schedule('*/10 * * * *', async () => {

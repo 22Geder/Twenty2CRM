@@ -10,6 +10,7 @@ import {
   ClipboardList,
   Handshake,
   Loader2,
+  Mail,
   Pause,
   Phone,
   PhoneCall,
@@ -58,6 +59,7 @@ interface Stats {
     configured: boolean
   }
   jobTypes: string[]
+  report?: { recipient: string }
   cronConfigured: boolean
 }
 
@@ -145,6 +147,10 @@ export default function ClientOutreachHubPage() {
   const [intakeResult, setIntakeResult] = useState<IntakeResult | null>(null)
   const [toggling, setToggling] = useState<"email" | "calls" | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const [running, setRunning] = useState(false)
+  const [runMessage, setRunMessage] = useState<{ ok: boolean; text: string } | null>(null)
+  const [sendingReport, setSendingReport] = useState(false)
+  const [reportMessage, setReportMessage] = useState<{ ok: boolean; text: string } | null>(null)
 
   const loadStats = useCallback(() => {
     fetch("/api/client-leads/stats")
@@ -196,6 +202,54 @@ export default function ClientOutreachHubPage() {
       setIntakeError(e instanceof Error ? e.message : "קליטת הלידים נכשלה")
     } finally {
       setSubmitting(false)
+    }
+  }
+
+  const runWholeList = async () => {
+    const total = stats?.views.all ?? 0
+    if (!window.confirm(`להפעיל מיילים ושיחות לכל ${total} הלידים שעוד לא קיבלו פנייה?`)) return
+    setRunning(true)
+    setRunMessage(null)
+    try {
+      const res = await fetch("/api/client-leads/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filter: {} }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || "הפעלת הרשימה נכשלה")
+      const skipped = data.emailAlreadySent + data.emailAlreadyQueued + data.callAlreadyDone + data.callAlreadyQueued
+      setRunMessage({
+        ok: true,
+        text:
+          `${data.emailQueued} מיילים נכנסו לתור` +
+          (data.emailQueued > 0
+            ? ` (הראשון ${formatDateTime(data.firstEmailAt)}, האחרון ${formatDateTime(data.lastEmailAt)})`
+            : "") +
+          `, ${data.callQueued} לידים נכנסו לתור החיוג` +
+          (skipped > 0 ? `, ${skipped} כבר טופלו או כבר בתור` : "") +
+          ".",
+      })
+      loadStats()
+    } catch (e) {
+      setRunMessage({ ok: false, text: e instanceof Error ? e.message : "הפעלת הרשימה נכשלה" })
+    } finally {
+      setRunning(false)
+    }
+  }
+
+  const sendReportNow = async () => {
+    setSendingReport(true)
+    setReportMessage(null)
+    try {
+      const res = await fetch("/api/client-leads/report", { method: "POST" })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || "שליחת הדוח נכשלה")
+      setReportMessage({ ok: true, text: `הדוח נשלח אל ${data.to}.` })
+    } catch (e) {
+      setReportMessage({ ok: false, text: e instanceof Error ? e.message : "שליחת הדוח נכשלה" })
+    } finally {
+      setSendingReport(false)
     }
   }
 
@@ -546,6 +600,40 @@ export default function ClientOutreachHubPage() {
                   </div>
                 </>
               )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <Play className="h-5 w-5" />
+                הפעלת כל הרשימה ודוח למייל
+              </CardTitle>
+              <CardDescription>
+                מכניס לתור את כל הלידים שעוד לא קיבלו מייל או שיחה. מי שכבר קיבל לא מקבל שוב.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3 text-sm">
+              <Button disabled={running || !stats || (stats.views.all ?? 0) === 0} onClick={runWholeList}>
+                {running ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
+                הפעל את כל הרשימה{stats ? ` (${stats.views.all ?? 0} לידים)` : ""}
+              </Button>
+              {runMessage && (
+                <p className={runMessage.ok ? "text-emerald-700" : "text-red-600"}>{runMessage.text}</p>
+              )}
+              <div className="border-t border-slate-200 pt-3 space-y-2">
+                <p className="text-slate-700">
+                  דוח התקדמות נשלח למייל בכל יום פעילות ב-12:00 וב-18:00
+                  {stats?.report ? ` אל ${stats.report.recipient}` : ""}: כמה מיילים ושיחות יצאו ומה נשאר.
+                </p>
+                <Button size="sm" variant="outline" disabled={sendingReport} onClick={sendReportNow}>
+                  {sendingReport ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mail className="h-4 w-4" />}
+                  שלח לי דוח עכשיו
+                </Button>
+                {reportMessage && (
+                  <p className={reportMessage.ok ? "text-emerald-700" : "text-red-600"}>{reportMessage.text}</p>
+                )}
+              </div>
             </CardContent>
           </Card>
         </div>

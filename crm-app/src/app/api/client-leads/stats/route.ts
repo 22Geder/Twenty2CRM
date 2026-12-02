@@ -1,3 +1,4 @@
+import { getReportRecipient } from "@/lib/client-outreach-report"
 import { NextResponse } from "next/server"
 import { prisma } from "@/lib/prisma"
 import { requireAdminSession } from "@/lib/require-admin"
@@ -113,6 +114,7 @@ export async function GET() {
         configured: Boolean(process.env.VOICE_BOT_BASE_URL && process.env.VOICE_API_KEY),
       },
       jobTypes,
+      report: { recipient: getReportRecipient() },
       // בלי CRON_SECRET בשרת, נקודות ה-cron דוחות את הקריאות ושום דבר לא רץ אוטומטית
       cronConfigured: Boolean(process.env.CRON_SECRET) || process.env.NODE_ENV !== "production",
     })

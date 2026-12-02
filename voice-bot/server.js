@@ -1766,7 +1766,6 @@ wss.on("connection", (twilioWs) => {
     clearTimeout(openingEndFallbackTimer)
     clearSilenceWatchdog()
     clearForcedReplyTimer()
-    clearPhaseBTimers()
     if (openaiWs.readyState === WebSocket.OPEN) openaiWs.close()
 
     // שליחת סיכום שיחה למגייס/לצוות המכירות אחרי סיום השיחה (לא חוסם את סגירת ה-WS)

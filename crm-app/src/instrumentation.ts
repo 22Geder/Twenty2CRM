@@ -181,6 +181,29 @@ export async function register() {
       }
     });
 
+    // 🌅 סנכרון בוקר קבוע (משרות ↔ קבוצות פייסבוק) - كل בוקר ב-07:30 שעון ישראל (א'-ה')
+    cron.schedule('30 7 * * 0-4', async () => {
+      try {
+        const response = await fetch(`${baseUrl}/api/cron/facebook-morning-sync`, {
+          method: 'GET',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(process.env.CRON_SECRET ? { 'X-Cron-Secret': process.env.CRON_SECRET } : {}),
+          },
+        });
+        const result = await response.json();
+        if (result.syncedCount !== undefined) {
+          console.log(`🌅 Facebook morning sync: ${result.syncedCount} groups, ${result.positionsSynced?.readyWithGroups ?? 0} positions ready`);
+        } else if (result.error && !result.skipped) {
+          console.error(`❌ Facebook morning sync failed: ${result.error}`);
+        }
+      } catch (error) {
+        console.error('❌ Failed to run Facebook morning sync cron:', error);
+      }
+    }, {
+      timezone: 'Asia/Jerusalem'
+    });
+
     // 📘 פרסום אוטומטי בקבוצות פייסבוק - כל 10 דקות, ריצה אחת מטפלת ב-schedule אחד שהגיע זמנו
     // (עד 15 קבוצות לריצה, עד 120 פוסטים ביום, השהיה אנושית בין קבוצות - ראה api/cron/facebook-publish)
     cron.schedule('*/10 * * * *', async () => {
@@ -205,6 +228,7 @@ export async function register() {
 
     console.log('✅ Cron jobs scheduled:');
     console.log('   📅 Interview reminders: Every day at 7:00 AM (Israel time)');
+    console.log('   🌅 Facebook morning sync (groups + positions): Sun-Thu at 7:30 AM (Israel time)');
     console.log('   🔄 In-process updates: Every 4 hours (8:00, 12:00, 16:00, 20:00)');
     console.log('   ⏰ Weekly process check: Every Monday at 9:00 AM (Israel time)');
     console.log('   📣 WhatsApp outreach queue: Every 5 minutes');

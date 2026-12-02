@@ -21,6 +21,7 @@ import { LEAD_VIEWS, leadViewWhere } from './client-lead-views'
 import { getOutreachAutomationSettings } from './client-outreach-settings'
 import { getActiveGmailSenderAddress, getOutreachSenderEmail } from './gmail-send'
 import { getReportRecipient } from './client-outreach-report'
+import { clampDailyLimit, MAX_GROUPS_PER_POST } from './facebook-limits'
 
 export async function getClientOutreachStats(now: Date = new Date()) {
   const todayStart = startOfIsraelDay(now)
@@ -43,6 +44,11 @@ export async function getClientOutreachStats(now: Date = new Date()) {
     settings,
     gmailSender,
     recruitedOfCalledCount,
+    activePositionsCount,
+    facebookAccount,
+    facebookSettings,
+    facebookGroupsCount,
+    facebookJobGroupsCount,
   ] = await Promise.all([
     prisma.clientLead.count({ where: { emailSentAt: { gte: todayStart } } }),
     prisma.clientEmailOutreachQueueItem.count({ where: { status: 'FAILED', sentAt: { gte: todayStart } } }),
@@ -62,6 +68,33 @@ export async function getClientOutreachStats(now: Date = new Date()) {
     getOutreachAutomationSettings(),
     getActiveGmailSenderAddress(),
     prisma.clientLead.count({ where: { AND: [leadViewWhere('recruited', now), leadViewWhere('called', now)] } }),
+    prisma.position.count({ where: { active: true } }).catch(() => 0),
+    prisma.facebookAccount
+      .findFirst({
+        select: {
+          status: true,
+          isPublishing: true,
+          publishesToday: true,
+          publishCounterDate: true,
+          lastSyncedGroupsAt: true,
+        },
+        orderBy: { createdAt: 'desc' },
+      })
+      .catch(() => null),
+    prisma.facebookModuleSettings
+      .findFirst({
+        select: {
+          active: true,
+          dailyPublishLimit: true,
+          maxGroupsPerRun: true,
+          autopilotEnabled: true,
+          autopilotRepublishAfterDays: true,
+          autopilotLastRunAt: true,
+        },
+      })
+      .catch(() => null),
+    prisma.facebookGroup.count({ where: { active: true } }).catch(() => 0),
+    prisma.facebookGroup.count({ where: { active: true, isJobRelated: true } }).catch(() => 0),
   ])
 
   const called = views.called
@@ -74,6 +107,12 @@ export async function getClientOutreachStats(now: Date = new Date()) {
       ...jobTypeRows.map((row) => row.jobType).filter((value): value is string => Boolean(value)),
     ]),
   ]
+
+  const fbDailyLimit = clampDailyLimit(facebookSettings?.dailyPublishLimit)
+  const fbCountsToday =
+    facebookAccount?.publishCounterDate &&
+    new Date(facebookAccount.publishCounterDate).toDateString() === now.toDateString()
+  const fbPublishesToday = fbCountsToday ? facebookAccount!.publishesToday : 0
 
   return {
     views,
@@ -104,6 +143,21 @@ export async function getClientOutreachStats(now: Date = new Date()) {
       intervalMinutes: CALL_MIN_GAP_MINUTES,
       paused: settings.callPaused,
       configured: Boolean(process.env.VOICE_BOT_BASE_URL && process.env.VOICE_API_KEY),
+    },
+    facebook: {
+      connected: facebookAccount?.status === 'CONNECTED',
+      status: facebookAccount?.status ?? null,
+      moduleActive: facebookSettings?.active ?? true,
+      autopilotEnabled: facebookSettings?.autopilotEnabled ?? true,
+      republishAfterDays: facebookSettings?.autopilotRepublishAfterDays ?? 3,
+      publishesToday: fbPublishesToday,
+      dailyLimit: fbDailyLimit,
+      maxGroupsPerPost: MAX_GROUPS_PER_POST,
+      groupsTotal: facebookGroupsCount,
+      jobGroupsTotal: facebookJobGroupsCount,
+      activePositions: activePositionsCount,
+      lastSyncedGroupsAt: facebookAccount?.lastSyncedGroupsAt ?? null,
+      morningSyncTime: '07:30',
     },
     jobTypes,
     report: { recipient: getReportRecipient() },

@@ -126,7 +126,9 @@ export function computeBoard(positions: BoardPositionInput[], groups: BoardGroup
 
   for (const position of positions) {
     const city = detectIsraeliCityInText(position.location)
-    const category = detectGroupCategory(`${position.title} ${position.description ?? ""}`)
+    // הכותרת קובעת את התחום; התיאור משמש רק כשהכותרת כללית (תיאור עשוי להזכיר תחומים אחרים)
+    const titleCategory = detectGroupCategory(position.title)
+    const category = titleCategory !== "GENERAL" ? titleCategory : detectGroupCategory(position.description ?? "")
     const post = postByPosition.get(position.id) ?? null
 
     const overrideIds = parseGroupIds(post?.suggestedGroupIds)

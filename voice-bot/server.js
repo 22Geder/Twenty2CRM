@@ -1068,9 +1068,11 @@ wss.on("connection", (twilioWs) => {
     clearTimeout(openingFallbackTimer)
     console.log(`🎬 [employer][${leadId || "-"}] הפתיחה הסתיימה (${reason}) - מאזינים לתשובה`)
     sendToOpenAI({ type: "input_audio_buffer.clear" })
+    // חובה לציין session.type - בלי זה ה-API דוחה את העדכון (missing_required_parameter) וה-VAD
+    // נשאר עם create_response:false → הבוט לא עונה לעולם אחרי הפתיחה.
     sendToOpenAI({
       type: "session.update",
-      session: { audio: { input: { turn_detection: { ...EMPLOYER_TURN_DETECTION } } } },
+      session: { type: "realtime", audio: { input: { turn_detection: { ...EMPLOYER_TURN_DETECTION } } } },
     })
     armSilenceWatchdog()
   }

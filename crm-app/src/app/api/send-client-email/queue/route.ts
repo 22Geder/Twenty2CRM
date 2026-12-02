@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { z } from "zod"
 import { prisma } from "@/lib/prisma"
 import { requireAdminSession } from "@/lib/require-admin"
+import { buildClientOutreachEmailBody, buildClientOutreachEmailSubject } from "@/lib/client-outreach"
 import {
   DEFAULT_DAILY_START_HOUR,
   DEFAULT_DAILY_END_HOUR,
@@ -130,5 +131,46 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     console.error("[send-client-email/queue] enqueue error", error)
     return NextResponse.json({ error: "הוספה לתור נכשלה" }, { status: 500 })
+  }
+}
+
+const PATCH_SCHEMA = z.object({
+  subject: z.string().trim().min(1).max(200).optional(),
+  message: z.string().trim().min(1).max(5000).optional(),
+})
+
+// PATCH - מעדכן את הנושא והתוכן של כל המיילים שעדיין ממתינים בתור (QUEUED)
+export async function PATCH(request: NextRequest) {
+  try {
+    const { session, error, status } = await requireAdminSession()
+    if (!session) {
+      return NextResponse.json({ error }, { status })
+    }
+
+    let body: unknown = {}
+    try {
+      const text = await request.text()
+      if (text) body = JSON.parse(text)
+    } catch {
+      return NextResponse.json({ error: "Invalid JSON" }, { status: 400 })
+    }
+
+    const parsed = PATCH_SCHEMA.safeParse(body)
+    if (!parsed.success) {
+      return NextResponse.json({ error: "בקשה לא תקינה" }, { status: 400 })
+    }
+
+    const subject = parsed.data.subject || buildClientOutreachEmailSubject()
+    const message = parsed.data.message || buildClientOutreachEmailBody()
+
+    const updated = await prisma.clientEmailOutreachQueueItem.updateMany({
+      where: { status: "QUEUED" },
+      data: { subject, message },
+    })
+
+    return NextResponse.json({ updated: updated.count, subject })
+  } catch (error) {
+    console.error("[send-client-email/queue] update queued error", error)
+    return NextResponse.json({ error: "עדכון התור נכשל" }, { status: 500 })
   }
 }

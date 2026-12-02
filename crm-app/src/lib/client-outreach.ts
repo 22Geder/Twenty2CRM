@@ -63,8 +63,8 @@ export function buildClientOutreachWhatsAppMessage(companyName?: string | null):
 
 export function buildClientOutreachEmailSubject(companyName?: string | null): string {
   return companyName?.trim()
-    ? `שיתוף פעולה בגיוס עובדים - ${companyName.trim()}`
-    : 'שיתוף פעולה בגיוס עובדים'
+    ? `22JOBS | שיתוף פעולה בגיוס עובדים - ${companyName.trim()}`
+    : '22JOBS | שיתוף פעולה בגיוס והשמת עובדים עבורכם'
 }
 
 export function buildClientOutreachEmailBody(companyName?: string | null): string {
@@ -72,7 +72,7 @@ export function buildClientOutreachEmailBody(companyName?: string | null): strin
   return [
     greeting,
     '',
-    `כאן צוות ${OUTREACH_COMPANY_NAME} — חברת גיוס והשמה הפועלת בכל פלטפורמות הפרסום הקיימות, עם צוותי גיוס ברמה הגבוהה ביותר.`,
+    `כאן דור מצוות ${OUTREACH_COMPANY_NAME} — חברת גיוס והשמה הפועלת בכל פלטפורמות הפרסום הקיימות, עם צוותי גיוס ברמה הגבוהה ביותר.`,
     'נשמח להכיר ולבחון שיתוף פעולה מול מחלקת משאבי האנוש אצלכם - אנחנו מביאים מועמדים איכותיים ומסוננים, ואתם מכירים את הצרכים בפנים.',
     '',
     OUTREACH_SYSTEM_PITCH,
@@ -81,6 +81,10 @@ export function buildClientOutreachEmailBody(companyName?: string | null): strin
     '',
     'בברכה,',
     `צוות ${OUTREACH_COMPANY_NAME}`,
+    '',
+    'מנהל קשרי לקוחות - 0505229520',
+    'משרדים - 08-610-22-22',
+    'סניף ראשי - הבנאים 3 אשדוד',
   ].join('\n')
 }
 

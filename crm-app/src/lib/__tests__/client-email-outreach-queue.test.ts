@@ -42,30 +42,42 @@ describe("שעון ישראל", () => {
 })
 
 describe("computeWorkBreakSchedule", () => {
-  it("שולח במרווח קבוע של 4 דקות כשמתחילים בדיוק בתחילת חלון העבודה", () => {
-    const times = computeWorkBreakSchedule(5, DAY1_8AM)
+  const FIXED_4M = { minIntervalMinutes: 4, maxIntervalMinutes: 4 }
+
+  it("שולח במרווח קבוע של 4 דקות כשמבקשים מרווח קבוע בתחילת חלון העבודה", () => {
+    const times = computeWorkBreakSchedule(5, DAY1_8AM, FIXED_4M)
     expect(times.map((t) => il(t).total)).toEqual([8 * 60, 8 * 60 + 4, 8 * 60 + 8, 8 * 60 + 12, 8 * 60 + 16])
   })
 
+  it("כברירת מחדל מפזר זמנים במרווח אנושי משתנה של 3-5 דקות", () => {
+    const times = computeWorkBreakSchedule(15, DAY1_8AM)
+    expect(times).toHaveLength(15)
+    for (let i = 1; i < times.length; i++) {
+      const gapMin = (times[i].getTime() - times[i - 1].getTime()) / 60000
+      expect(gapMin).toBeGreaterThanOrEqual(3)
+      expect(gapMin).toBeLessThanOrEqual(5)
+    }
+  })
+
   it("קופץ לחלון העבודה הבא (אחרי הפסקה) כשחלון נוכחי מתמלא", () => {
-    // חלון 1 (08:00-09:30) מכיל בדיוק 23 זמנים -> הפריט ה-24 בחלון 2 (10:30)
-    const times = computeWorkBreakSchedule(24, DAY1_8AM)
+    // חלון 1 (08:00-09:30) מכיל בדיוק 23 זמנים במרווח 4 דק' -> הפריט ה-24 בחלון 2 (10:30)
+    const times = computeWorkBreakSchedule(24, DAY1_8AM, FIXED_4M)
     expect(times).toHaveLength(24)
     expect(il(times[23])).toMatchObject({ hour: 10, minute: 30 })
   })
 
   it("מעגל קדימה לרשת 4 הדקות הקרובה כש-startAt באמצע חלון עבודה", () => {
-    const times = computeWorkBreakSchedule(1, new Date("2026-06-15T05:45:00Z")) // 08:45 בישראל
+    const times = computeWorkBreakSchedule(1, new Date("2026-06-15T05:45:00Z"), FIXED_4M) // 08:45 בישראל
     expect(il(times[0])).toMatchObject({ hour: 8, minute: 48 })
   })
 
   it("מדלג לחלון העבודה הבא כש-startAt נמצא בתוך הפסקה", () => {
-    const times = computeWorkBreakSchedule(1, new Date("2026-06-15T07:00:00Z")) // 10:00 בישראל
+    const times = computeWorkBreakSchedule(1, new Date("2026-06-15T07:00:00Z"), FIXED_4M) // 10:00 בישראל
     expect(il(times[0])).toMatchObject({ hour: 10, minute: 30 })
   })
 
   it("בלי תקרה יומית: 107 ביום ואז ממשיך למחרת ב-08:00", () => {
-    const times = computeWorkBreakSchedule(110, DAY1_8AM, NO_CAP)
+    const times = computeWorkBreakSchedule(110, DAY1_8AM, { ...NO_CAP, ...FIXED_4M })
     expect(times).toHaveLength(110)
     for (let i = 0; i < 107; i++) expect(il(times[i]).day).toBe(15)
     expect(il(times[107])).toMatchObject({ day: 16, hour: 8, minute: 0 })
@@ -77,36 +89,36 @@ describe("computeWorkBreakSchedule", () => {
     for (const t of times) expect(il(t).total).toBeLessThan(19 * 60)
   })
 
-  it("תקרה יומית של 50 כברירת מחדל: ה-51 עובר למחרת", () => {
-    const times = computeWorkBreakSchedule(120, DAY1_8AM)
+  it("תקרה יומית של 90 כברירת מחדל: ה-91 עובר למחרת", () => {
+    const times = computeWorkBreakSchedule(200, DAY1_8AM)
     const perDay = new Map<number, number>()
     for (const t of times) perDay.set(il(t).day, (perDay.get(il(t).day) || 0) + 1)
-    expect([...perDay.entries()]).toEqual([[15, 50], [16, 50], [17, 20]])
-    expect(il(times[50])).toMatchObject({ day: 16, hour: 8, minute: 0 })
+    expect([...perDay.entries()]).toEqual([[15, 90], [16, 90], [17, 20]])
+    expect(il(times[90])).toMatchObject({ day: 16, hour: 8, minute: 0 })
   })
 
   it("מתחשב במה שכבר נשלח או מתוזמן היום (usedOnFirstDay)", () => {
-    const times = computeWorkBreakSchedule(15, DAY1_8AM, { usedOnFirstDay: 40 })
+    const times = computeWorkBreakSchedule(15, DAY1_8AM, { usedOnFirstDay: 80 })
     expect(times.filter((t) => il(t).day === 15)).toHaveLength(10)
     expect(times.filter((t) => il(t).day === 16)).toHaveLength(5)
   })
 
   it("אם התקרה של היום כבר מלאה, מתחיל רק מחר", () => {
-    const times = computeWorkBreakSchedule(2, DAY1_8AM, { usedOnFirstDay: 50 })
+    const times = computeWorkBreakSchedule(2, DAY1_8AM, { usedOnFirstDay: 90 })
     expect(il(times[0])).toMatchObject({ day: 16, hour: 8, minute: 0 })
   })
 
   it("עובר נכון מסוף חודש לחודש הבא", () => {
-    const times = computeWorkBreakSchedule(51, new Date("2026-06-30T05:00:00Z"))
-    const p = getIsraelParts(times[50])
+    const times = computeWorkBreakSchedule(91, new Date("2026-06-30T05:00:00Z"))
+    const p = getIsraelParts(times[90])
     expect([p.month, p.day, p.hour]).toEqual([7, 1, 8])
   })
 
   it("מדלג על שישי ושבת: מה שלא נכנס ביום חמישי ממשיך ביום ראשון", () => {
     // 18.6.2026 הוא יום חמישי; 21.6.2026 הוא יום ראשון
-    const times = computeWorkBreakSchedule(51, new Date("2026-06-18T05:00:00Z"))
-    expect(il(times[49]).day).toBe(18)
-    expect(il(times[50])).toMatchObject({ day: 21, hour: 8, minute: 0 })
+    const times = computeWorkBreakSchedule(91, new Date("2026-06-18T05:00:00Z"))
+    expect(il(times[89]).day).toBe(18)
+    expect(il(times[90])).toMatchObject({ day: 21, hour: 8, minute: 0 })
   })
 
   it("רשימה שמוזנת בשבת מתחילה ביום ראשון בבוקר", () => {

@@ -180,7 +180,11 @@ const SYSTEM_INSTRUCTIONS_EMPLOYER = `
    - אם "לא" / לא מעוניינים / תשובה לא ברורה / לא ענה כלל (תא קולי, ניתוק באמצע): קרא ישר לכלי log_employer_call_outcome עם interested="no" וסכם בקצרה מה קרה ב-notes (למשל "לא מעוניין", "לא ענה/תא קולי", "ניתוק"). אל תגיד כלום בעצמך לפני הקריאה לכלי - את משפט הסיום תגיד המערכת אוטומטית אחרי קריאת הכלי.
    - אם התשובה היא "כן"/חיובי וכבר כוללת בתוכה גם פרטים ספציפיים (כמות ו/או תחום, למשל "כן, 5 אנשי מכירות"): אל תשאל שאלת המשך נפרדת בכלל - עבור ישר לשלב 2 (משפט שיקוף קצר + קריאה לכלי) עם הפרטים שכבר נמסרו.
    - אם התשובה חיובית אבל בלי פרטים ספציפיים (למשל רק "כן" או "יש לנו צורך", בלי מספר ובלי תחום): תגיד "מעולה!" קצר וחם, ומיד שאל שאלה נפרדת אחת קצרה שמכסה את שני הדברים ביחד: "בכמה עובדים מדובר, ובאיזה תחום?" אל תשאל את זה כשתי שאלות נפרדות, וחכה לתשובה לפני שתמשיך לשלב 2.
-2. ברגע שיש לך גם אישור עניין וגם פרטים (כמות/תחום) - בין אם הם הגיעו ביחד בתשובה הראשונה או רק אחרי שאלת ההמשך - קודם אמר משפט קצרצר אחד, בנשימה אחת (לא משפט סיום מלא, רק שיקוף קצר), שמראה שבאמת הקשבת למה שנאמר, תוך ציון הכמות והתחום הספציפיים שהועלו (למשל "מעולה, 2-3 בשירות לקוחות, מבינים" או "יופי, הבנתי - שלושה בהנהלת חשבונות"). מיד אחרי המשפט הקצר הזה - קרא לכלי log_employer_call_outcome עם interested="yes", open_positions_count ו-recruiting_field לפי מה שנאמר, ו-notes עם כל מה שהעלה. אל תשאל שאלת המשך נוספת (בלי "יש עוד משהו לציין"), אל תבקש מייל/שם איש קשר, ואל תגיד בעצמך משפט סיום מלא - רק את משפט השיקוף הקצר; את משפט הסיום המלא תגיד המערכת אוטומטית מיד אחרי קריאת הכלי.
+2. אחרי שהמעסיק אישר שחסרים עובדים / שיש עניין בגיוס, **כל תשובה לשאלת הכמות והתחום מתקבלת בברכה — לא משנה באיזה תחום או תפקיד הם מגייסים, וגם אם הוא לא רוצה להגיד או לפרט!**
+   - אם נמסרו פרטים (כמות ו/או תחום, מכל סוג שהוא): אמר משפט קצרצר אחד, בנשימה אחת (לא משפט סיום מלא, רק שיקוף קצר), שמראה שבאמת הקשבת למה שנאמר, תוך ציון הכמות והתחום הספציפיים שהועלו (למשל "מעולה, 2-3 בשירות לקוחות, מבינים" או "יופי, הבנתי - שלושה בהנהלת חשבונות"). מיד אחרי המשפט הקצר הזה - קרא לכלי log_employer_call_outcome עם interested="yes", open_positions_count ו-recruiting_field לפי מה שנאמר, ו-notes עם כל מה שהעלה.
+   - אם המעסיק לא רוצה להגיד / מעדיף לא לפרט / אומר "לא משנה" / "נדבר עם הנציג" / "אין לי זמן לפרט" / "לא יכול לפרט עכשיו": **לעולם אל תלחץ ואל תשאל שוב!** אמר משפט קצר וחם של קבלה ("בסדר גמור, אין בעיה בכלל") וקרא **מיד** לכלי log_employer_call_outcome עם interested="yes" (עם מה שכן נמסר אם נמסר, או עם open_positions_count ו-recruiting_field ריקים ו-notes: "מעוניין בגיוס, לא פירט תחום/כמות").
+   - **כלל ברזל**: אם המעסיק כבר אישר שחסרים לו עובדים או שהוא מעוניין בגיוס — **לעולם אל תשלח interested="no" או interested="maybe"**, גם אם סירב למסור פרטים על התחום או הכמות. תמיד interested="yes"!
+   - בכל מקרה, אל תשאל שאלת המשך נוספת (בלי "יש עוד משהו לציין"), אל תבקש מייל/שם איש קשר, ואל תגיד בעצמך משפט סיום מלא - רק את משפט השיקוף/הקבלה הקצר; את משפט הסיום המלא תגיד המערכת אוטומטית מיד אחרי קריאת הכלי.
 
 חשוב מאוד: בכל מקרה (כן/לא/עסוק/תא קולי), ברגע שיש לך תשובה ברורה - קרא לכלי log_employer_call_outcome ושתוק מיד (במקרה "כן" - רק אחרי משפט השיקוף הקצרצר שתואר למעלה). אל תגיד בעצמך "תודה"/"יום טוב"/כל משפט סיום מלא - זה מתבצע אוטומטית אחרי קריאת הכלי, ואם תגיד את זה בעצמך זה ישמע כפול ומוזר.
 
@@ -453,6 +457,26 @@ function isOpeningYesNoAnswer(text) {
   return EMPLOYER_OPENING_YESNO_ANSWER_RE.test(words.join(" "))
 }
 
+// רשת ביטחון בצד השרת: מזהה מתמלול שיחת מעסיק אם הלקוח הביע עניין חיובי בגיוס,
+// למקרה שהמודל לא הספיק לקרוא ל-log_employer_call_outcome לפני שהשיחה נסגרה.
+const EMPLOYER_TRANSCRIPT_YES_TOKEN_RE =
+  /^(כן|בטח|בוודאי|בהחלט|מחפשים|מחפש|חסר|חסרים|מעוניינים|מעוניין|צריכים|צריך|אשמח)$/
+const EMPLOYER_TRANSCRIPT_NEGATED_YES_RE =
+  /(?:^|\s)לא\s+(?:צריך|צריכים|מחפש|מחפשים|מעוניין|מעוניינים|חסר|חסרים|אשמח)(?=\s|$)/g
+
+function detectEmployerYesFromTranscript(transcriptLog) {
+  if (!Array.isArray(transcriptLog) || transcriptLog.length === 0) return false
+  for (const entry of transcriptLog) {
+    if (!entry || entry.who !== "לקוח") continue
+    const words = normalizeTranscriptWords(entry.text)
+    if (words.length === 0) continue
+    const cleaned = words.join(" ").replace(EMPLOYER_TRANSCRIPT_NEGATED_YES_RE, " ")
+    const remainingWords = cleaned.split(/\s+/).filter(Boolean)
+    if (remainingWords.some((w) => EMPLOYER_TRANSCRIPT_YES_TOKEN_RE.test(w))) return true
+  }
+  return false
+}
+
 // בדיקה עצמית של מסנן ההד: VOICE_SELFTEST=1 node server.js (עם משתני סביבה דמה)
 if (process.env.VOICE_SELFTEST) {
   const mustPass = ["כן", "לא", "בסדר", "עשרה בלוגיסטיקה", "שניים בסבלות", "בסדר, מה קורה?", "מי זה?"]
@@ -462,6 +486,22 @@ if (process.env.VOICE_SELFTEST) {
   for (const t of mustDrop) if (!isEchoedTranscript(t)) { failed++; console.error(`❌ echo filter kept boilerplate: "${t}"`) }
   for (const t of ["כן", "לא", "לא צריך", "כן מחפשים"]) if (!isOpeningYesNoAnswer(t)) { failed++; console.error(`❌ yes/no not detected: "${t}"`) }
   for (const t of ["בסדר", "מי זה?", "בסדר, מה קורה?"]) if (isOpeningYesNoAnswer(t)) { failed++; console.error(`❌ false yes/no: "${t}"`) }
+  for (const t of ["כן", "בטח, חסרים עובדים", "אנחנו מחפשים אבל לא רוצה לפרט", "אשמח שתחזרו"]) {
+    if (!detectEmployerYesFromTranscript([{ who: "לקוח", text: t }])) {
+      failed++
+      console.error(`❌ employer yes not detected: "${t}"`)
+    }
+  }
+  for (const t of ["לא תודה", "לא צריך כרגע", "לא מעוניינים", "לא מחפשים עובדים", "מי זה?"]) {
+    if (detectEmployerYesFromTranscript([{ who: "לקוח", text: t }])) {
+      failed++
+      console.error(`❌ false employer yes: "${t}"`)
+    }
+  }
+  if (detectEmployerYesFromTranscript([{ who: "אביגדור", text: "כן, מחפשים עובדים" }])) {
+    failed++
+    console.error("❌ employer yes matched bot line")
+  }
   console.log(failed ? `❌ VOICE_SELFTEST failed (${failed})` : "✅ VOICE_SELFTEST passed")
   process.exit(failed ? 1 : 0)
 }
@@ -1738,15 +1778,30 @@ wss.on("connection", (twilioWs) => {
     if (transcriptLog.length > 0) {
       const isEmployer = mode === "employer"
       const transcriptText = transcriptLog.map((t) => `${t.who}: ${t.text}`).join("\n")
+      const effectiveInterestedYes =
+        isEmployer &&
+        (lastCallOutcome?.interested === "yes" ||
+          (!lastCallOutcome && detectEmployerYesFromTranscript(transcriptLog)))
 
       // מצב מעסיק: התמלול המלא נשמר גם על הליד ב-CRM (הערות), כדי שאפשר יהיה לראות מה נאמר בשיחה.
       if (isEmployer && leadId) {
         const transcriptNote = `תמלול שיחה:\n${transcriptText}`.slice(0, EMPLOYER_TRANSCRIPT_NOTE_MAX_CHARS)
         updateClientLead(leadId, { notesAppend: transcriptNote }).catch(() => {})
+        if (!lastCallOutcome && effectiveInterestedYes) {
+          updateClientLead(leadId, {
+            interested: "yes",
+            notesAppend: "מעוניין בגיוס (זוהה מתמלול השיחה)",
+          }).catch(() => {})
+        }
       }
 
       summarizeConversation(transcriptText)
-        .then((summary) => {
+        .then((rawSummary) => {
+          const summary =
+            rawSummary ||
+            (effectiveInterestedYes
+              ? "המעסיק הביע עניין בגיוס עובדים (ללא פירוט מלא בשיחה)."
+              : null)
           if (!summary) return
           const resolvedCompanyName = lastCallOutcome?.company_name || companyName
           const title = isEmployer
@@ -1755,6 +1810,8 @@ wss.on("connection", (twilioWs) => {
 
           // כותרת פרטים מובנית (מי חויג, איזו חברה, תוצאה) - מופיעה תמיד בראש המייל,
           // ולא תלויה במה שהסיכום החופשי של ה-AI בחר להדגיש.
+          const effectiveInterestLabel =
+            lastCallOutcome?.interested || (effectiveInterestedYes ? "yes (זוהה מתמלול)" : "")
           const detailsBlock = isEmployer
             ? [
                 `📞 טלפון שחויג: ${callerNumber || "לא ידוע"}`,
@@ -1763,7 +1820,7 @@ wss.on("connection", (twilioWs) => {
                 lastCallOutcome?.contact_email ? `✉️ מייל שנמסר: ${lastCallOutcome.contact_email}` : "",
                 lastCallOutcome?.open_positions_count ? `💼 משרות פתוחות: ${lastCallOutcome.open_positions_count}` : "",
                 lastCallOutcome?.recruiting_field ? `🧩 תחום גיוס: ${lastCallOutcome.recruiting_field}` : "",
-                lastCallOutcome?.interested ? `🎯 עניין: ${lastCallOutcome.interested}` : "",
+                effectiveInterestLabel ? `🎯 עניין: ${effectiveInterestLabel}` : "",
               ]
                 .filter(Boolean)
                 .join("\n")
@@ -1773,7 +1830,7 @@ wss.on("connection", (twilioWs) => {
 
           return Promise.all([
             sendWhatsAppMessage(OWNER_WHATSAPP_TO, `${title}:\n\n${summary}`),
-            isEmployer && lastCallOutcome?.interested === "yes"
+            effectiveInterestedYes
               ? sendSummaryEmail(callerNumber || "לא ידוע", emailBody, title, transcriptText).catch((err) =>
                   console.error(`📧 שגיאה בשליחת מייל: ${err.message}`)
                 )

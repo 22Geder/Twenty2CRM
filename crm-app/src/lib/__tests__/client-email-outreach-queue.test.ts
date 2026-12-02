@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import {
   buildClientOutreachEmailBody,
+  buildClientOutreachEmailHtml,
   buildClientOutreachEmailSubject,
 } from "../client-outreach"
 import {
@@ -161,5 +162,24 @@ describe("נוסח ונושא המייל ללקוחות", () => {
     expect(body).toContain("מנהל קשרי לקוחות - 0505229520")
     expect(body).toContain("משרדים - 08-610-22-22")
     expect(body).toContain("סניף ראשי - הבנאים 3 אשדוד")
+  })
+
+  it("HTML המייל כולל לוגו 22JOBS, חתימה עסקית בלי כפילות ומגן מפני HTML", () => {
+    const html = buildClientOutreachEmailHtml(buildClientOutreachEmailBody() + "\n<script>alert(1)</script>", {
+      baseUrl: "https://crm.example",
+    })
+    expect(html).toContain('src="https://crm.example/logo-22jobs-clean.png"')
+    expect(html).toContain('alt="22JOBS"')
+    expect(html).toContain('href="tel:0505229520"')
+    expect(html).toContain('href="tel:086102222"')
+    expect(html).toContain("הבנאים 3, אשדוד")
+    expect(html).not.toContain("<script>")
+    expect(html).toContain("&lt;script&gt;")
+
+    // בדיקה שהחתימה מופיעה פעם אחת בלבד ככרטיס חתימה מסודר
+    const cleanHtml = buildClientOutreachEmailHtml(buildClientOutreachEmailBody(), {
+      baseUrl: "https://crm.example",
+    })
+    expect(cleanHtml.match(/050-522-9520/g)?.length).toBe(1)
   })
 })

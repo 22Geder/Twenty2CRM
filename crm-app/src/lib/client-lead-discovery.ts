@@ -109,33 +109,33 @@ export function buildDiscoveryQueries(req: DiscoveryRequest): string[] {
   if (req.mode === "facebook_hiring") {
     const topicPart = cleanQuery ? ` ${cleanQuery}` : " לוגיסטיקה OR מחסנאי OR נהג OR מכירות"
     return [
-      `site:facebook.com "דרושים"${topicPart}${cityPart} -manpower -danel -alljobs`,
-      `site:facebook.com ("קורות חיים" OR "לשליחת קו\\"ח" OR "05")${topicPart}${cityPart} -manpower -danel`,
+      `site:facebook.com "קורות חיים"${topicPart}${cityPart} -manpower -danel -alljobs`,
+      `site:facebook.com "דרושים" ("05" OR "וואטסאפ" OR "לשליחת")${topicPart}${cityPart} -manpower -danel`,
     ]
   }
 
   if (req.mode === "linkedin_hiring") {
-    const topicPart = cleanQuery ? ` ${cleanQuery}` : " logistics OR warehouse OR operations OR sales"
+    const topicPart = cleanQuery ? ` ${cleanQuery}` : " logistics OR warehouse OR manufacturing"
     const loc = cleanCity || "Israel"
     return [
-      `site:il.linkedin.com/jobs${topicPart} ${loc} -manpower -danel -gotfriends`,
-      `site:linkedin.com/jobs${topicPart} ${loc} Israel -manpower -danel`,
+      `site:il.linkedin.com/company${topicPart} ${loc} -manpower -danel`,
+      `site:linkedin.com/in ("HR" OR "משאבי אנוש" OR "גיוס")${topicPart} ${loc} -manpower -danel`,
     ]
   }
 
   if (req.mode === "company_lookup") {
     const target = cleanQuery || "לוגיסטיקה"
     return [
-      `"${target}"${cityPart} (דרושים OR קריירה OR "צור קשר") -alljobs -drushim -jobmaster`,
-      `site:facebook.com "${target}"${cityPart} (דרושים OR מגייסים OR "קורות חיים")`,
+      `"${target}"${cityPart} site:co.il -alljobs -drushim -jobmaster`,
+      `site:facebook.com "${target}"${cityPart}`,
     ]
   }
 
-  // web_hiring
-  const topicPart = cleanQuery ? ` ${cleanQuery}` : " לוגיסטיקה OR מפעל OR מחסנאי OR מוסך"
+  // web_hiring — שאילתות שמחזירות אתרי חברות ישירים (.co.il) בלי להפעיל את Google Jobs widget
+  const topicPart = cleanQuery ? ` ${cleanQuery}` : " לוגיסטיקה OR מפעל OR אחסנה OR הובלות"
   return [
-    `site:co.il "דרושים"${topicPart}${cityPart} -alljobs -drushim -jobmaster -manpower -danel -tigbur`,
-    `site:co.il "קריירה" OR "משרות פתוחות"${topicPart}${cityPart} -alljobs -drushim -jobmaster -manpower -danel`,
+    `site:co.il "קריירה"${topicPart}${cityPart} -alljobs -drushim -jobmaster -manpower -danel -tigbur`,
+    `site:co.il "קורות חיים" "צור קשר"${topicPart}${cityPart} -alljobs -drushim -jobmaster -manpower -danel -tigbur`,
   ]
 }
 
@@ -850,7 +850,22 @@ export async function runAutonomousLeadDiscovery(
       continue
     }
 
-    // אתר חברה רגיל
+    // אתר חברה רגיל — אם גוגל החזיר קישור google.com/goto אבל Gemini זיהה שם חברה אמיתי, נשלים את האתר הרשמי
+    if (domain === "google.com" || domain.endsWith(".google.com")) {
+      const resolvedName = (ai?.companyName || "").trim()
+      if (resolvedName && !isExcludedText(resolvedName) && !companySiteLookups.some((c) => c.companyName.toLowerCase() === resolvedName.toLowerCase())) {
+        companySiteLookups.push({
+          companyName: resolvedName,
+          sourceUrl: hit.link,
+          sectorHint: (ai?.sectorHint || req.query || "").trim().slice(0, 80),
+          originChannel: req.mode === "linkedin_hiring" ? "linkedin" : "facebook",
+        })
+      } else {
+        bumpSkip("google_goto_unresolved")
+      }
+      continue
+    }
+
     if (!domain || isExcludedDomain(domain)) {
       bumpSkip("excluded_domain")
       continue
@@ -871,7 +886,7 @@ export async function runAutonomousLeadDiscovery(
     const lookupTargets = companySiteLookups.slice(0, Math.min(limit, 8))
     const resolved = await Promise.all(
       lookupTargets.map(async (item) => {
-        const siteHits = await searchViaSerper([`"${item.companyName}" (site:co.il OR Israel) ("צור קשר" OR contact OR careers)`], serperApiKey, 5)
+        const siteHits = await searchViaSerper([`"${item.companyName}" site:co.il`], serperApiKey, 5)
         for (const sh of siteHits) {
           const d = normalizeDomain(sh.link)
           if (!d || isExcludedDomain(d) || existingDomains.has(d)) continue

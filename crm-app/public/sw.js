@@ -2,7 +2,7 @@
 // =====================================
 // עודכן: יולי 2026 - ניקוי cache ישן שגרם ל-Application error בדפי משרות
 
-const CACHE_NAME = 'twenty2-crm-v9-lion-icons'
+const CACHE_NAME = 'twenty2-crm-v10-fold-desktop'
 const STATIC_ASSETS = [
   '/',
   '/upload-cv',

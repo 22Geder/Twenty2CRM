@@ -1568,9 +1568,9 @@ main > * {
 }
 ::-webkit-scrollbar-track { background: transparent !important; }
 
-/* מגע: שדות בגובה נוח ובגודל 16px כדי ש-iOS לא יעשה zoom בפוקוס */
+/* מגע: שדות בגובה נוח ובגודל 16px כדי ש-iOS לא יעשה zoom בפוקוס (במובייל רגיל בלבד; במצב מחשב על מסך מתקפל שומרים על מידות הדסקטופ המדויקות) */
 @media (pointer: coarse) {
-  :is(input, select, textarea):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]) {
+  html:not([data-fold-desktop="true"]) :is(input, select, textarea):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]) {
     font-size: 16px;
     min-height: 44px;
   }
@@ -1617,6 +1617,14 @@ main > * {
 /* צללים: רמה רכה אחת במקום צללים כבדים או צבעוניים */
 .shadow-xl,
 .shadow-2xl { --tw-shadow: 0 12px 32px -12px rgba(15, 23, 42, 0.30) !important; }
+
+/* מצב מחשב מלא על מכשירים מתקפלים פתוחים (כגון Galaxy Fold): מניעת ניפוח פונטים אוטומטי ב-Android/Samsung Internet */
+html[data-fold-desktop="true"],
+html[data-fold-desktop="true"] body {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
 
 
 

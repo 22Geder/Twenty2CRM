@@ -42,7 +42,7 @@ interface Lead {
   voiceCallAttemptedAt: string | null
   voiceCallAt: string | null
   voiceCallInterested: boolean | null
-  voiceCallResult: "answered" | "no_answer" | "busy" | "failed" | null
+  voiceCallResult: "answered" | "no_answer" | "busy" | "failed" | "voicemail" | null
 }
 
 type LeadPatch = Partial<{
@@ -111,6 +111,7 @@ const CALL_RESULT_CHIP: Record<NonNullable<Lead["voiceCallResult"]>, { tone: Chi
   no_answer: { tone: "red", label: "אין מענה" },
   busy: { tone: "amber", label: "תפוס" },
   failed: { tone: "red", label: "נכשל" },
+  voicemail: { tone: "amber", label: "תא קולי" },
 }
 
 const selectClass =

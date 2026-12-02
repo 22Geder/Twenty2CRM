@@ -25,10 +25,10 @@ export const CALL_MIN_GAP_MINUTES = 1
 export const CALL_RESULT_GRACE_MINUTES = 5
 
 /** תוצאת חיוג שנשמרת על הליד (voiceCallResult). */
-export type VoiceCallResult = 'answered' | 'no_answer' | 'busy' | 'failed'
-export const VOICE_CALL_RESULTS: readonly VoiceCallResult[] = ['answered', 'no_answer', 'busy', 'failed']
+export type VoiceCallResult = 'answered' | 'no_answer' | 'busy' | 'failed' | 'voicemail'
+export const VOICE_CALL_RESULTS: readonly VoiceCallResult[] = ['answered', 'no_answer', 'busy', 'failed', 'voicemail']
 /** תוצאות שמשמעותן "לא הייתה שיחה בפועל" - משמש לתצוגת "לא היה מענה". */
-export const UNANSWERED_CALL_RESULTS: readonly VoiceCallResult[] = ['no_answer', 'busy', 'failed']
+export const UNANSWERED_CALL_RESULTS: readonly VoiceCallResult[] = ['no_answer', 'busy', 'failed', 'voicemail']
 
 /** ממיר מספר ישראלי לפורמט E.164 (+972...) הנדרש לשיחה יוצאת. */
 export function toE164Israel(phone: string): string | null {

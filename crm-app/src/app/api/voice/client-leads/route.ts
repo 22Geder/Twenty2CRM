@@ -20,13 +20,15 @@ const bodySchema = z.object({
   // עד 4000: כולל תמלול שיחה מלא מהבוט (עד 3000 תווים + כותרת)
   notesAppend: z.string().trim().max(4000).optional(),
   interested: z.enum(["yes", "no", "maybe"]).optional(),
-  callStatus: z.enum(["no-answer", "busy", "failed", "canceled", "completed"]).optional(),
+  callStatus: z.enum(["no-answer", "busy", "failed", "canceled", "completed", "voicemail"]).optional(),
   durationSec: z.number().int().min(0).optional(),
 })
 
+type IncomingCallStatus = NonNullable<z.infer<typeof bodySchema>["callStatus"]>
+
 /** ממפה סטטוס Twilio לתוצאת חיוג + טקסט בעברית לתיעוד. */
 function mapCallStatus(
-  callStatus: "no-answer" | "busy" | "failed" | "canceled" | "completed",
+  callStatus: IncomingCallStatus,
   durationSec: number | undefined
 ): { result: VoiceCallResult; label: string } {
   switch (callStatus) {
@@ -37,6 +39,9 @@ function mapCallStatus(
       return { result: "failed", label: "שיחה נכשלה" }
     case "no-answer":
       return { result: "no_answer", label: "אין מענה" }
+    // זיהוי משיבון (Twilio AMD) מהבוט - לא הייתה שיחה עם בן אדם
+    case "voicemail":
+      return { result: "voicemail", label: "תא קולי" }
     case "completed":
       return durationSec !== undefined && durationSec < MIN_ANSWERED_DURATION_SEC
         ? { result: "no_answer", label: "אין מענה" }
@@ -90,8 +95,12 @@ export async function PATCH(request: NextRequest) {
       if (mapped.result === "answered") {
         if (!existing.voiceCallResult) voiceCallResult = "answered"
       } else if (!alreadyAnswered) {
-        voiceCallResult = mapped.result
-        notesToAppend.push(`${mapped.label} – ${now.toLocaleDateString("he-IL", { timeZone: "Asia/Jerusalem" })}`)
+        // "תא קולי" (זיהוי משיבון) מדויק יותר מ"אין מענה" שמגיע אחריו מה-status callback - לא דורסים אותו
+        const keepVoicemail = existing.voiceCallResult === "voicemail" && mapped.result !== "voicemail"
+        if (!keepVoicemail) {
+          voiceCallResult = mapped.result
+          notesToAppend.push(`${mapped.label} – ${now.toLocaleDateString("he-IL", { timeZone: "Asia/Jerusalem" })}`)
+        }
       }
     }
     // דיווח עניין מהבוט = הייתה שיחה אמיתית

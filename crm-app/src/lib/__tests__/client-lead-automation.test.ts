@@ -197,7 +197,7 @@ describe("תצוגות לידים", () => {
     expect(leadViewWhere("no_answer", now)).toEqual({
       voiceCallAt: null,
       OR: [
-        { voiceCallResult: { in: ["no_answer", "busy", "failed"] } },
+        { voiceCallResult: { in: ["no_answer", "busy", "failed", "voicemail"] } },
         { voiceCallResult: null, voiceCallAttemptedAt: { not: null, lt: new Date("2026-06-16T06:55:00Z") } },
       ],
     })

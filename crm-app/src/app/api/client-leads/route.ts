@@ -4,8 +4,7 @@ import { prisma } from "@/lib/prisma"
 import { z } from "zod"
 import { isValidEmail } from "@/lib/client-outreach"
 import { requireAdminSession } from "@/lib/require-admin"
-import { israelWallTimeToDate } from "@/lib/client-email-outreach-queue"
-import { isLeadView, leadViewWhere } from "@/lib/client-lead-views"
+import { buildLeadFilterConditions } from "@/lib/client-lead-filters"
 
 export const runtime = "nodejs"
 
@@ -41,38 +40,16 @@ export async function GET(request: NextRequest) {
   if (status) and.push({ status })
   if (voiceInterested === "true") and.push({ voiceCallInterested: true })
 
-  const view = params.get("view")
-  if (isLeadView(view)) and.push(leadViewWhere(view))
-
-  const q = params.get("q")?.trim().slice(0, 100)
-  if (q) {
-    and.push({
-      OR: [
-        { name: { contains: q, mode: "insensitive" } },
-        { email: { contains: q, mode: "insensitive" } },
-        { phone: { contains: q } },
-        { notes: { contains: q, mode: "insensitive" } },
-      ],
+  and.push(
+    ...buildLeadFilterConditions({
+      view: params.get("view"),
+      q: params.get("q"),
+      jobType: params.get("jobType"),
+      year: parseInt(params.get("year") || "", 10) || null,
+      month: parseInt(params.get("month") || "", 10) || null,
+      day: parseInt(params.get("day") || "", 10) || null,
     })
-  }
-
-  const jobType = params.get("jobType")?.trim().slice(0, 100)
-  if (jobType) and.push({ jobType })
-
-  const year = parseInt(params.get("year") || "", 10)
-  const month = parseInt(params.get("month") || "", 10)
-  const day = parseInt(params.get("day") || "", 10)
-  if (year >= 2000 && year <= 2100) {
-    const hasMonth = month >= 1 && month <= 12
-    const hasDay = hasMonth && day >= 1 && day <= 31
-    const from = israelWallTimeToDate(year, hasMonth ? month : 1, hasDay ? day : 1, 0)
-    const to = hasDay
-      ? israelWallTimeToDate(year, month, day + 1, 0)
-      : hasMonth
-        ? israelWallTimeToDate(year, month + 1, 1, 0)
-        : israelWallTimeToDate(year + 1, 1, 1, 0)
-    and.push({ createdAt: { gte: from, lt: to } })
-  }
+  )
 
   const where: Prisma.ClientLeadWhereInput = and.length > 0 ? { AND: and } : {}
 

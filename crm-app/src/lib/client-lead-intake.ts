@@ -74,7 +74,8 @@ export async function intakeClientLeads(rows: ParsedLeadRow[], options: IntakeOp
       const lead = await prisma.clientLead.update({
         where: { id: existing.id },
         data: {
-          name: existing.name || name,
+          // שם בלי אותיות (מספר סידורי שנקלט בטעות כשם) מוחלף בשם האמיתי מהקובץ
+          name: existing.name && /[A-Za-z\u0590-\u05FF]/.test(existing.name) ? existing.name : name || existing.name,
           phone: existing.phone || phone,
           // מייל נוסף רק אם לליד הקיים אין מייל (email ייחודי - לא דורסים)
           ...(email && !existing.email ? { email } : {}),

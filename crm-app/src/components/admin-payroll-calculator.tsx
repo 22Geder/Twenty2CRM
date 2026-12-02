@@ -25,6 +25,7 @@ import {
   sumShiftBreakdowns,
   type PayrollHoursInput,
   type PayrollSettingsInput,
+  type SplitDayNightMode,
   type WorkWeekDays,
 } from '@/lib/israeli-payroll'
 import {
@@ -85,6 +86,9 @@ export function AdminPayrollCalculator({ users }: { users: PayrollSystemUser[] }
   // הגדרות שכר וחוקי עבודה משותפות
   const [settings, setSettings] = useState<PayrollSettingsInput>(DEFAULT_PAYROLL_SETTINGS)
   const [workWeekDays, setWorkWeekDays] = useState<WorkWeekDays>(5)
+  const [splitMode, setSplitMode] = useState<SplitDayNightMode>('split_22_06')
+  const [nightRulePreset, setNightRulePreset] = useState<'port_nis' | 'percent' | 'law_only'>('port_nis')
+  const [uploadingFile, setUploadingFile] = useState(false)
 
   // מצב מחשבון בודד
   const [employeeName, setEmployeeName] = useState('עובד לדוגמה')
@@ -155,6 +159,60 @@ export function AdminPayrollCalculator({ users }: { users: PayrollSystemUser[] }
     val: PayrollSettingsInput[K],
   ) => {
     setSettings((prev) => ({ ...prev, [key]: val }))
+  }
+
+  const applyNightRulePreset = (preset: 'port_nis' | 'percent' | 'law_only') => {
+    setNightRulePreset(preset)
+    if (preset === 'port_nis') {
+      setSettings((prev) => ({
+        ...prev,
+        nightBonusMode: 'amount',
+        nightBonusFixedAmount: prev.nightBonusFixedAmount && prev.nightBonusFixedAmount > 0 ? prev.nightBonusFixedAmount : 2,
+        applyNightBonusToOvertime: true,
+      }))
+    } else if (preset === 'percent') {
+      setSettings((prev) => ({
+        ...prev,
+        nightBonusMode: 'percent',
+        nightBonusPercent: prev.nightBonusPercent > 0 ? prev.nightBonusPercent : 20,
+      }))
+    } else {
+      setSettings((prev) => ({
+        ...prev,
+        nightBonusMode: 'percent',
+        nightBonusPercent: 0,
+        nightBonusFixedAmount: 0,
+        applyNightBonusToOvertime: false,
+      }))
+    }
+  }
+
+  const reclassifyUploadedShifts = (nextWeekDays: WorkWeekDays, nextSplitMode: SplitDayNightMode) => {
+    setParsedEmployees((prev) =>
+      prev.map((emp) => {
+        if (emp.shifts.length === 0) return emp
+        const reclassified = emp.shifts.map((s) =>
+          classifyShiftHours(
+            {
+              date: s.date,
+              startTime: s.startTime,
+              endTime: s.endTime,
+              breakMinutes: s.breakMinutes,
+              isShabbatOrHoliday: s.isShabbatOrHoliday,
+              employeeName: s.employeeName,
+              note: s.note,
+            },
+            nextWeekDays,
+            nextSplitMode,
+          ),
+        )
+        return {
+          ...emp,
+          shifts: reclassified,
+          hours: sumShiftBreakdowns(reclassified),
+        }
+      }),
+    )
   }
 
   const handleApplyTargetAmount = (rawVal: string, nextType: 'gross' | 'net' | 'invoiceWithVat' = targetType) => {
@@ -231,15 +289,38 @@ export function AdminPayrollCalculator({ users }: { users: PayrollSystemUser[] }
   const handleFileUpload = async (file: File | null | undefined) => {
     if (!file) return
     setUploadedFileName(file.name)
+    setUploadingFile(true)
     try {
-      const buf = await file.arrayBuffer()
-      const parsed = parseTimesheetBuffer(buf, workWeekDays)
-      setParsedEmployees(parsed.employees)
-      setParseWarnings(parsed.warnings)
-      setParseMode(parsed.detectedMode)
+      const isPdf =
+        file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')
+      if (isPdf) {
+        const fd = new FormData()
+        fd.append('file', file)
+        fd.append('workWeekDays', String(workWeekDays))
+        fd.append('splitMode', splitMode)
+        const res = await fetch('/api/admin/payroll/parse-pdf', {
+          method: 'POST',
+          body: fd,
+        })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) {
+          throw new Error(data.error || 'שגיאה בפענוח קובץ ה-PDF')
+        }
+        setParsedEmployees(data.employees || [])
+        setParseWarnings(data.warnings || [])
+        setParseMode(data.detectedMode || 'shifts')
+      } else {
+        const buf = await file.arrayBuffer()
+        const parsed = parseTimesheetBuffer(buf, workWeekDays, splitMode)
+        setParsedEmployees(parsed.employees)
+        setParseWarnings(parsed.warnings)
+        setParseMode(parsed.detectedMode)
+      }
     } catch (err: any) {
       setParsedEmployees([])
-      setParseWarnings([err?.message || 'שגיאה בקריאת הקובץ. ודאו שזהו קובץ Excel או CSV תקין.'])
+      setParseWarnings([err?.message || 'שגיאה בקריאת הקובץ. ודאו שזהו קובץ PDF / Excel / CSV תקין.'])
+    } finally {
+      setUploadingFile(false)
     }
   }
 
@@ -1273,10 +1354,10 @@ export function AdminPayrollCalculator({ users }: { users: PayrollSystemUser[] }
             <div className="flex items-start justify-between gap-4 flex-wrap">
               <div>
                 <h2 className="text-lg font-semibold text-slate-900">
-                  העלאת דוח שעות (Excel / CSV) והכנה לרואה חשבון
+                  העלאת דוח שעות (PDF / Excel / CSV) והכנה לרואה חשבון
                 </h2>
                 <p className="text-sm text-slate-600 mt-1">
-                  העלו קובץ עם שעות כניסה/יציאה או סיכום שעות. המערכת תסווג אוטומטית משמרות יום ולילה (תקן 7 שעות), תחשב 125%/150%, מס הכנסה, ביטוח לאומי ופנסיה — ותכין קובץ מוכן לרואה החשבון.
+                  העלו דוח נוכחות ב-PDF (כמו דוח נמל אשדוד) או קובץ Excel/CSV. המערכת מפצלת משמרות חצי-יום חצי-לילה, מחשבת 125%/150%, מס הכנסה, ביטוח לאומי ופנסיה — ומכינה קובץ לרואה החשבון.
                 </p>
               </div>
               <button
@@ -1289,14 +1370,160 @@ export function AdminPayrollCalculator({ users }: { users: PayrollSystemUser[] }
               </button>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
+            {/* שאלה מקדימה: איך לחשב שעות לילה ומשמרות מעורבות */}
+            <div className="bg-teal-50/60 border border-teal-200 rounded-2xl p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2">
+                  <Moon className="h-4 w-4 text-teal-800" aria-hidden="true" />
+                  <span className="text-sm font-semibold text-slate-900">
+                    לפני החישוב — איך לחשב שעות לילה ומשמרות חצי-יום חצי-לילה?
+                  </span>
+                </div>
+                <span className="text-xs text-teal-800 font-semibold">
+                  שינוי הבחירה מעדכן מיד את כל העובדים בדוח
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => applyNightRulePreset('port_nis')}
+                  className={`text-right p-3 rounded-xl border text-xs transition-colors ${
+                    nightRulePreset === 'port_nis'
+                      ? 'bg-white border-teal-700 ring-2 ring-teal-700/20 text-slate-900'
+                      : 'bg-white/70 border-slate-200 text-slate-700 hover:bg-white'
+                  }`}
+                >
+                  <div className="font-bold">פרופיל נמל — תוספת בש״ח לשעת לילה</div>
+                  <div className="text-slate-500 mt-0.5">
+                    תוספת קבועה (ברירת מחדל +2 ₪/ש׳) גם על 125% ו-150% לילה
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyNightRulePreset('percent')}
+                  className={`text-right p-3 rounded-xl border text-xs transition-colors ${
+                    nightRulePreset === 'percent'
+                      ? 'bg-white border-teal-700 ring-2 ring-teal-700/20 text-slate-900'
+                      : 'bg-white/70 border-slate-200 text-slate-700 hover:bg-white'
+                  }`}
+                >
+                  <div className="font-bold">תוספת לילה באחוזים (%)</div>
+                  <div className="text-slate-500 mt-0.5">
+                    למשל +20% / +30% על שעות הלילה (ניתן לבחור גם אחוז מותאם)
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyNightRulePreset('law_only')}
+                  className={`text-right p-3 rounded-xl border text-xs transition-colors ${
+                    nightRulePreset === 'law_only'
+                      ? 'bg-white border-teal-700 ring-2 ring-teal-700/20 text-slate-900'
+                      : 'bg-white/70 border-slate-200 text-slate-700 hover:bg-white'
+                  }`}
+                >
+                  <div className="font-bold">חוק עבודה רגיל (ללא תוספת)</div>
+                  <div className="text-slate-500 mt-0.5">
+                    תקן 7 שעות למשמרת לילה, 125% ו-150% על התעריף הרגיל
+                  </div>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    פיצול משמרת מעורבת (חצי יום / חצי לילה):
+                  </label>
+                  <select
+                    value={splitMode}
+                    onChange={(e) => {
+                      const next = e.target.value as SplitDayNightMode
+                      setSplitMode(next)
+                      reclassifyUploadedShifts(workWeekDays, next)
+                    }}
+                    className="w-full h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-800"
+                  >
+                    <option value="split_22_06">
+                      פיצול מדויק לפי שעות (לפני 22:00 = יום, 22:00–06:00 = לילה)
+                    </option>
+                    <option value="whole_shift_law">
+                      כל המשמרת לילה אם יש ≥ 2 שעות בין 22:00–06:00 (חוק העבודה)
+                    </option>
+                  </select>
+                </div>
+
+                {nightRulePreset === 'port_nis' && (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      תוספת לילה בשקלים (₪ לשעה):
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min={0}
+                        step="0.5"
+                        value={settings.nightBonusFixedAmount ?? 2}
+                        onChange={(e) =>
+                          updateSetting('nightBonusFixedAmount', Math.max(0, Number(e.target.value) || 0))
+                        }
+                        className="w-24 h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs tabular-nums font-semibold"
+                      />
+                      <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={settings.applyNightBonusToOvertime}
+                          onChange={(e) => updateSetting('applyNightBonusToOvertime', e.target.checked)}
+                          className="rounded border-slate-300 text-teal-700"
+                        />
+                        <span>חל גם על 125%/150% לילה (כמו בנמל)</span>
+                      </label>
+                    </div>
+                  </div>
+                )}
+
+                {nightRulePreset === 'percent' && (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      אחוז תוספת לילה (%):
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min={0}
+                        max={200}
+                        value={settings.nightBonusPercent}
+                        onChange={(e) =>
+                          updateSetting('nightBonusPercent', Math.max(0, Number(e.target.value) || 0))
+                        }
+                        className="w-24 h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs tabular-nums font-semibold"
+                      />
+                      <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={settings.applyNightBonusToOvertime}
+                          onChange={(e) => updateSetting('applyNightBonusToOvertime', e.target.checked)}
+                          className="rounded border-slate-300 text-teal-700"
+                        />
+                        <span>חל גם על 125%/150% לילה</span>
+                      </label>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                   שבוע עבודה (לקביעת תקן יום)
                 </label>
                 <select
                   value={workWeekDays}
-                  onChange={(e) => setWorkWeekDays(Number(e.target.value) as WorkWeekDays)}
+                  onChange={(e) => {
+                    const next = Number(e.target.value) as WorkWeekDays
+                    setWorkWeekDays(next)
+                    reclassifyUploadedShifts(next, splitMode)
+                  }}
                   className="w-full h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm"
                 >
                   <option value={5}>5 ימים בשבוע (תקן יום 8.6 ש׳)</option>
@@ -1318,19 +1545,6 @@ export function AdminPayrollCalculator({ users }: { users: PayrollSystemUser[] }
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  תוספת לילה (%)
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  max={200}
-                  value={settings.nightBonusPercent}
-                  onChange={(e) => updateSetting('nightBonusPercent', Math.max(0, Number(e.target.value) || 0))}
-                  className="w-full h-10 rounded-lg border border-slate-200 px-3 text-sm tabular-nums"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                   כותרת חודש בדוח לרו״ח
                 </label>
                 <input
@@ -1346,7 +1560,7 @@ export function AdminPayrollCalculator({ users }: { users: PayrollSystemUser[] }
             <input
               ref={fileInputRef}
               type="file"
-              accept=".xlsx,.xls,.csv"
+              accept=".pdf,.xlsx,.xls,.csv"
               className="hidden"
               onChange={(e) => handleFileUpload(e.target.files?.[0])}
             />
@@ -1364,14 +1578,20 @@ export function AdminPayrollCalculator({ users }: { users: PayrollSystemUser[] }
               }}
               className="border-2 border-dashed border-slate-300 hover:border-teal-600 rounded-2xl p-8 text-center cursor-pointer transition-colors bg-slate-50/70 hover:bg-teal-50/30"
             >
-              <Upload className="h-8 w-8 text-teal-700 mx-auto mb-2" aria-hidden="true" />
+              {uploadingFile ? (
+                <RefreshCw className="h-8 w-8 text-teal-700 mx-auto mb-2 animate-spin" aria-hidden="true" />
+              ) : (
+                <Upload className="h-8 w-8 text-teal-700 mx-auto mb-2" aria-hidden="true" />
+              )}
               <div className="text-sm font-semibold text-slate-900">
-                {uploadedFileName
-                  ? `קובץ נטען: ${uploadedFileName} (לחצו להחלפת קובץ)`
-                  : 'לחצו לבחירת קובץ Excel / CSV או גררו לכאן'}
+                {uploadingFile
+                  ? 'מפענח את דוח הנוכחות...'
+                  : uploadedFileName
+                    ? `קובץ נטען: ${uploadedFileName} (לחצו להחלפת קובץ)`
+                    : 'לחצו לבחירת קובץ PDF / Excel / CSV או גררו לכאן'}
               </div>
               <div className="text-xs text-slate-500 mt-1">
-                תומך ב-xlsx, xls, csv • עמודות לדוגמה: שם עובד, תאריך, כניסה, יציאה, הפסקה — או עמודות שעות מסוכמות
+                תומך ב-PDF (דוחות נוכחות של נמל אשדוד ומערכות שעות), xlsx, xls ו-csv
               </div>
             </div>
 

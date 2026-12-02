@@ -9,6 +9,7 @@ import { startOfIsraelDay } from './client-email-outreach-queue'
 
 export const LEAD_VIEWS = [
   'all',
+  'has_email',
   'followup_today',
   'needs_handling',
   'interested',
@@ -39,6 +40,8 @@ export function leadViewWhere(view: LeadView, now: Date = new Date()): Prisma.Cl
   }
 
   switch (view) {
+    case 'has_email':
+      return { email: { not: null } }
     case 'followup_today':
       return { followUpAt: { lt: endOfIsraelDay(now) }, handled: false }
     case 'needs_handling':

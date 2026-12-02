@@ -44,7 +44,7 @@ describe("decideAutoCall", () => {
     })
   })
 
-  it("עוצר בתקרה היומית של 100", () => {
+  it("עוצר בתקרה היומית של 200", () => {
     expect(decideAutoCall({ ...base, callsToday: CALL_DAILY_LIMIT - 1 })).toEqual({ allowed: true })
     expect(decideAutoCall({ ...base, callsToday: CALL_DAILY_LIMIT })).toEqual({
       allowed: false,
@@ -52,13 +52,13 @@ describe("decideAutoCall", () => {
     })
   })
 
-  it("שומר מרווח של 4 דקות בין שיחות", () => {
+  it("שומר מרווח של 2 דקות בין שיחות", () => {
     const now = new Date("2026-06-16T08:00:00Z")
-    expect(decideAutoCall({ ...base, now, lastAttemptAt: new Date("2026-06-16T07:57:00Z") })).toEqual({
+    expect(decideAutoCall({ ...base, now, lastAttemptAt: new Date("2026-06-16T07:59:00Z") })).toEqual({
       allowed: false,
       reason: "waiting for interval",
     })
-    expect(decideAutoCall({ ...base, now, lastAttemptAt: new Date("2026-06-16T07:56:00Z") })).toEqual({
+    expect(decideAutoCall({ ...base, now, lastAttemptAt: new Date("2026-06-16T07:58:00Z") })).toEqual({
       allowed: true,
     })
   })
@@ -67,7 +67,7 @@ describe("decideAutoCall", () => {
     expect(decideAutoCall({ ...base, paused: true })).toEqual({ allowed: false, reason: "paused" })
   })
 
-  it("המרווח והשעות מאפשרים להגיע ל-100 שיחות ביום", () => {
+  it("המרווח והשעות מאפשרים להגיע ל-200 שיחות ביום", () => {
     let calls = 0
     let last: Date | null = null
     for (let t = new Date("2026-06-16T00:00:00Z").getTime(); t < new Date("2026-06-17T00:00:00Z").getTime(); t += 60000) {
@@ -77,7 +77,7 @@ describe("decideAutoCall", () => {
         last = now
       }
     }
-    expect(calls).toBe(100)
+    expect(calls).toBe(200)
   })
 })
 
@@ -183,6 +183,11 @@ describe("תצוגות לידים", () => {
     expect(leadViewWhere("answered", now)).toEqual({
       OR: [{ voiceCallResult: "answered" }, { voiceCallAt: { not: null } }],
     })
+  })
+
+  it("'עם מייל' מסנן רק לידים עם כתובת מייל", () => {
+    expect(isLeadView("has_email")).toBe(true)
+    expect(leadViewWhere("has_email")).toEqual({ email: { not: null } })
   })
 })
 

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { z } from "zod"
+import { prisma } from "@/lib/prisma"
 import { requireAdminSession } from "@/lib/require-admin"
 import {
   DEFAULT_DAILY_START_HOUR,
@@ -87,13 +88,45 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "אף מייל ברשימה לא תקין" }, { status: 400 })
     }
 
+    // מסננים מיילים שכבר בתור, שכבר נשלח אליהם מייל או שסומנו כלא רלוונטיים
+    const emails = normalized.map((t) => t.email)
+    const [existingQueue, existingLeads] = await Promise.all([
+      prisma.clientEmailOutreachQueueItem.findMany({
+        where: { targetEmail: { in: emails }, status: { in: ["QUEUED", "PROCESSING", "SENT"] } },
+        select: { targetEmail: true },
+      }),
+      prisma.clientLead.findMany({
+        where: {
+          email: { in: emails },
+          OR: [{ emailSentAt: { not: null } }, { status: "not_relevant" }],
+        },
+        select: { email: true },
+      }),
+    ])
+    const blocked = new Set<string>([
+      ...existingQueue.map((q) => q.targetEmail.toLowerCase()),
+      ...existingLeads.map((l) => l.email?.toLowerCase()).filter((e): e is string => Boolean(e)),
+    ])
+    const filtered = normalized.filter((t) => !blocked.has(t.email))
+    const skippedCount = normalized.length - filtered.length
+
+    if (filtered.length === 0) {
+      return NextResponse.json({
+        queued: 0,
+        skippedCount,
+        invalidCount,
+        firstScheduledAt: null,
+        lastScheduledAt: null,
+      })
+    }
+
     const result = await enqueueClientEmailOutreachTargets(
-      normalized,
+      filtered,
       parsed.data.subject,
       parsed.data.message
     )
 
-    return NextResponse.json({ ...result, invalidCount })
+    return NextResponse.json({ ...result, invalidCount, skippedCount })
   } catch (error) {
     console.error("[send-client-email/queue] enqueue error", error)
     return NextResponse.json({ error: "הוספה לתור נכשלה" }, { status: 500 })

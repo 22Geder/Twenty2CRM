@@ -138,14 +138,16 @@ export type PublishResult = { success: boolean; blocked?: boolean; error?: strin
 
 // וריאציות הטקסט שפייסבוק מציג על "פותח תיבת הפוסט" בקבוצה - משתנה לפי שפה, גרסת UI ומגדר המשתמש.
 const COMPOSER_TRIGGER_PATTERN =
-  /מה בא לך לכתוב|כתוב משהו|כתבי משהו|כתבו משהו|על מה את.? חושב|על מה אתה חושב|מה שלומך|צור פוסט|יצירת פוסט|כתיבת פוסט|write something|what'?s on your mind|create a public post|create post|write a public post|start a discussion|הצטרפ.? לשיחה|התחל.? דיון/i
+  /מה בא לך לכתוב|כתוב.{0,6}משהו|כתבי משהו|כתבו משהו|על מה את.? חושב|על מה אתה חושב|מה שלומך|צור פוסט|יצירת פוסט|כתיבת פוסט|פוסט ציבורי|פרסם משהו|שתף.{0,3} משהו|write something|what'?s on your mind|public post|create post|start a discussion|share something|הצטרפ.? לשיחה|התחל.? דיון/i
+
+// טריגר קומפוזר גנרי: כפתור קצר שמסתיים ב-"..." או "?" (placeholder) - משמש רק כניסיון אחרון, מחוץ לפוסטים בפיד.
+const COMPOSER_PLACEHOLDER_HINT = /(\.\.\.|…|\?)\s*$/
 
 const NOT_MEMBER_PATTERN = /^(הצטרפות לקבוצה|הצטרף לקבוצה|הצטרפי לקבוצה|join group|join this group|ביטול בקשה|cancel request)$/i
 
 // כפתורי סגירה של חלונות קופצים שפייסבוק מציג בכניסה לקבוצה (התראות, "שמור פרטי התחברות", כללי קבוצה וכו').
 const DISMISS_BUTTON_PATTERN = /^(סגור|סגירה|close|לא עכשיו|not now|אולי מאוחר יותר|maybe later|הבנתי|got it|אישור|ok|okay|המשך|continue|דלג|skip)$/i
 const POST_BUTTON_PATTERN = /^(פרסם|פרסום|פרסמי|post)$/i
-const DIALOG_EDITOR_SELECTOR = '[role="dialog"] [role="textbox"], [role="dialog"] [contenteditable="true"]'
 
 // אבחון קצר למקרה כישלון - ללא PII: רק URL (בלי query), כותרת הדף, מוני אלמנטים ותווית הדיאלוג הפתוח.
 async function describePageState(page: import("playwright").Page): Promise<string> {
@@ -182,15 +184,23 @@ async function dismissOverlays(page: import("playwright").Page): Promise<void> {
   }
 }
 
-// במצב קומפוזר inline אין דיאלוג שנסגר - הצלחה נמדדת בכך שהעורך התרוקן (פייסבוק מנקה אותו אחרי פרסום).
-async function waitForEditorEmpty(editor: import("playwright").Locator, timeoutMs: number): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    const text = await editor.textContent({ timeout: 1_000 }).catch(() => null)
-    if (text === null || text.trim().length === 0) return true
-    await editor.page().waitForTimeout(500)
+// במצב COMPOSER_NOT_FOUND: טקסטים קצרים של כפתורי placeholder באזור הראשי (לא בתוך פוסטים) - כדי ללמוד
+// איך פייסבוק מכנה את טריגר הקומפוזר בפועל. שם המשתמש אחרי פסיק מוסתר (ללא PII).
+async function describeComposerHints(page: import("playwright").Page): Promise<string> {
+  try {
+    const texts = await page
+      .locator('[role="main"] [role="button"]:not([role="article"] [role="button"])')
+      .evaluateAll((els) =>
+        els
+          .map((el) => (el.textContent ?? "").replace(/\s+/g, " ").trim())
+          .filter((t) => t.length >= 4 && t.length <= 60 && /(\.\.\.|…|\?)\s*$/.test(t))
+          .slice(0, 5)
+          .map((t) => t.replace(/,.*$/, ",***").slice(0, 40))
+      )
+    return texts.length ? `hints=[${texts.map((t) => `"${t}"`).join(", ")}]` : "hints=[]"
+  } catch {
+    return "hints=unavailable"
   }
-  return false
 }
 
 // מפרסם פוסט טקסטואלי (+ מדיה אופציונלית) לקבוצה בודדת.
@@ -217,55 +227,47 @@ export async function publishPostToGroup(
     }
 
     // ניסיון 1: טקסט ה-placeholder; ניסיון 2: כפתור בשם תואם; ניסיון 3: כל role=button שהטקסט שלו תואם;
-    // ניסיון 4: תיבת טקסט שאינה חיפוש (בחלק מהפריסות הטריגר/הקומפוזר הוא textbox ישירות בדף).
+    // ניסיון 4: כפתור placeholder (מסתיים ב-"..."/"?") באזור הראשי שאינו בתוך פוסט בפיד (role=article -
+    // שם יושבות תיבות התגובה, ואסור לגעת בהן). הצלחה תמיד = נפתח דיאלוג עם עורך טקסט.
+    const mainButtons = page.locator('[role="main"] [role="button"]:not([role="article"] [role="button"])')
     const candidates = [
       page.getByText(COMPOSER_TRIGGER_PATTERN).first(),
       page.getByRole("button", { name: COMPOSER_TRIGGER_PATTERN }).first(),
       page.locator('[role="button"]').filter({ hasText: COMPOSER_TRIGGER_PATTERN }).first(),
-      page.locator('[role="main"] [role="textbox"]:not(input), [role="main"] [contenteditable="true"]').first(),
+      mainButtons.filter({ hasText: COMPOSER_PLACEHOLDER_HINT }).first(),
     ]
-    // העורך: בתוך דיאלוג (ברירת המחדל) או inline בדף (fallback) - כפתור "פרסם" נבחר באותו היקף.
-    let editor: import("playwright").Locator | null = null
-    let scope: import("playwright").Locator | import("playwright").Page = page
+    const dialogWithEditor = page.locator('[role="dialog"]').filter({ has: page.locator('[role="textbox"], [contenteditable="true"]') }).last()
+    let opened = false
     for (const candidate of candidates) {
       if (!(await candidate.isVisible().catch(() => false))) continue
       await candidate.scrollIntoViewIfNeeded().catch(() => {})
       await candidate.click({ timeout: 8_000 }).catch(() => {})
-      const dialogEditor = page.locator(DIALOG_EDITOR_SELECTOR).first()
-      if (await dialogEditor.isVisible({ timeout: 6_000 }).catch(() => false)) {
-        editor = dialogEditor
-        scope = page.locator('[role="dialog"]')
-        break
-      }
-      const isEditable = await candidate.evaluate((el) => (el as HTMLElement).isContentEditable).catch(() => false)
-      if (isEditable) {
-        editor = candidate
+      if (await dialogWithEditor.isVisible({ timeout: 6_000 }).catch(() => false)) {
+        opened = true
         break
       }
     }
-    if (!editor) {
-      return { success: false, error: `COMPOSER_NOT_FOUND: לא נמצאה תיבת כתיבת פוסט. ${await describePageState(page)}` }
+    if (!opened) {
+      return { success: false, error: `COMPOSER_NOT_FOUND: לא נמצאה תיבת כתיבת פוסט. ${await describePageState(page)} ${await describeComposerHints(page)}` }
     }
 
+    const editor = dialogWithEditor.locator('[role="textbox"], [contenteditable="true"]').first()
     await editor.click()
     // העורך של פייסבוק (Lexical) לא תמיד מגיב ל-fill() - insertText מדמה הקלדה אמיתית ועובד יציב יותר.
     await page.keyboard.insertText(content)
     await page.waitForTimeout(800)
 
     if (mediaFilePaths.length > 0) {
-      const fileInput = page.locator('input[type="file"]').first()
+      const fileInput = dialogWithEditor.locator('input[type="file"]').first()
       await fileInput.setInputFiles(mediaFilePaths)
       await page.waitForTimeout(2_000)
     }
 
-    const inDialog = scope !== page
-    const postButton = scope.getByRole("button", { name: POST_BUTTON_PATTERN }).last()
+    const postButton = dialogWithEditor.getByRole("button", { name: POST_BUTTON_PATTERN }).last()
     await postButton.waitFor({ state: "visible", timeout: 10_000 })
     await postButton.click({ timeout: 15_000 })
-    // הצלחה = הדיאלוג נסגר (או, במצב inline, העורך התרוקן); אם לא תוך 15 שנ' - כנראה שגיאת פייסבוק (אישור מנהל/חסימה/שדה חובה).
-    const closed = inDialog
-      ? await page.locator('[role="dialog"]').first().waitFor({ state: "hidden", timeout: 15_000 }).then(() => true).catch(() => false)
-      : await waitForEditorEmpty(editor, 15_000)
+    // הצלחה = דיאלוג הקומפוזר נסגר; אם נשאר פתוח אחרי 15 שנ' - כנראה שגיאת פייסבוק (אישור מנהל/חסימה/שדה חובה).
+    const closed = await dialogWithEditor.waitFor({ state: "hidden", timeout: 15_000 }).then(() => true).catch(() => false)
     await page.waitForTimeout(2_000)
 
     if (isBlockedIndicatorUrl(page.url())) return { success: false, blocked: true, error: "BLOCKED_INDICATOR" }

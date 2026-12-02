@@ -67,6 +67,7 @@ function makeMockPage(overrides: Partial<Record<string, unknown>> = {}) {
       getAttribute: vi.fn(async () => null),
       textContent: vi.fn(async () => ""),
       evaluate: vi.fn(async () => false),
+      evaluateAll: vi.fn(async () => []),
       scrollIntoViewIfNeeded: vi.fn().mockResolvedValue(undefined),
       setInputFiles: vi.fn().mockResolvedValue(undefined),
       waitFor: vi.fn(async (opts?: { state?: string }) => {

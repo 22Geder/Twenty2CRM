@@ -14,6 +14,7 @@ import {
   enqueueClientEmailOutreachTargets,
   getClientEmailOutreachQueueSummary,
   normalizeEmailQueueTargets,
+  rescheduleQueuedClientEmails,
 } from "@/lib/client-email-outreach-queue"
 
 export const runtime = "nodejs"
@@ -137,9 +138,11 @@ export async function POST(request: NextRequest) {
 const PATCH_SCHEMA = z.object({
   subject: z.string().trim().min(1).max(200).optional(),
   message: z.string().trim().min(1).max(5000).optional(),
+  reschedule: z.boolean().optional(),
 })
 
-// PATCH - מעדכן את הנושא והתוכן של כל המיילים שעדיין ממתינים בתור (QUEUED)
+// PATCH - מעדכן את הנושא והתוכן של כל המיילים שעדיין ממתינים בתור (QUEUED),
+// ואם reschedule=true מתזמן מחדש את התור לפי הקצב והתקרה העדכניים.
 export async function PATCH(request: NextRequest) {
   try {
     const { session, error, status } = await requireAdminSession()
@@ -168,7 +171,11 @@ export async function PATCH(request: NextRequest) {
       data: { subject, message },
     })
 
-    return NextResponse.json({ updated: updated.count, subject })
+    const scheduleInfo = parsed.data.reschedule
+      ? await rescheduleQueuedClientEmails()
+      : null
+
+    return NextResponse.json({ updated: updated.count, subject, schedule: scheduleInfo })
   } catch (error) {
     console.error("[send-client-email/queue] update queued error", error)
     return NextResponse.json({ error: "עדכון התור נכשל" }, { status: 500 })

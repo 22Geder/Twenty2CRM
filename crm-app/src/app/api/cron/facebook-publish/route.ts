@@ -6,6 +6,7 @@ import { decryptFacebookSession } from "@/lib/facebook-session-crypto"
 import { launchFacebookBrowser, createFacebookContext, publishPostToGroup, randomDelayMs, sleep } from "@/lib/facebook-playwright"
 import { ensureRecruiterPhoneInPost } from "@/lib/facebook-job-post"
 import { clampDailyLimit, clampGroupsPerRun } from "@/lib/facebook-limits"
+import { runAutopilot } from "@/lib/facebook-publish-board"
 
 // Force Node.js runtime (not Edge) - נדרש ל-Playwright ול-Prisma.
 export const runtime = "nodejs"
@@ -83,13 +84,27 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ skipped: true, reason: "DAILY_LIMIT_REACHED" }, { headers })
   }
 
-  const schedule = await prisma.facebookSchedule.findFirst({
+  const dueScheduleQuery = {
     where: { active: true, status: { in: ["PENDING", "RUNNING"] }, nextRunAt: { lte: new Date() } },
-    orderBy: [{ nextRunAt: "asc" }, { createdAt: "asc" }],
+    orderBy: [{ nextRunAt: "asc" as const }, { createdAt: "asc" as const }],
     include: { post: true },
-  })
+  }
+  let schedule = await prisma.facebookSchedule.findFirst(dueScheduleQuery)
+  let autopilot: Awaited<ReturnType<typeof runAutopilot>> | null = null
   if (!schedule) {
-    return NextResponse.json({ skipped: true, reason: "NO_SCHEDULE_DUE" }, { headers })
+    // אין עבודה ידנית שממתינה - הטייס האוטומטי בוחר את המשרה הבאה מהלוח (חדשות קודם) ומתזמן אותה "עכשיו"
+    try {
+      autopilot = await runAutopilot()
+      if (autopilot.enqueued) {
+        console.log(`📘 Facebook autopilot: queued "${autopilot.title}" to ${autopilot.groupCount} groups`)
+        schedule = await prisma.facebookSchedule.findFirst(dueScheduleQuery)
+      }
+    } catch (error) {
+      console.error("[cron/facebook-publish] Autopilot failed:", error instanceof Error ? error.message : "unknown")
+    }
+  }
+  if (!schedule) {
+    return NextResponse.json({ skipped: true, reason: "NO_SCHEDULE_DUE", autopilot }, { headers })
   }
 
   await prisma.facebookAccount.update({ where: { id: account.id }, data: { isPublishing: true, publishingLockedAt: new Date() } })

@@ -15,6 +15,8 @@ const updateSchema = z.object({
   delayMaxSeconds: z.number().int().min(5).max(1200).optional(),
   maxGroupsPerRun: z.number().int().min(1).max(MAX_GROUPS_PER_POST).optional(),
   maxRunDurationMinutes: z.number().int().min(1).max(60).optional(),
+  autopilotEnabled: z.boolean().optional(),
+  autopilotRepublishAfterDays: z.number().int().min(1).max(30).optional(),
 })
 
 async function getOrCreateSettings() {

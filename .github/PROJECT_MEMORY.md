@@ -361,6 +361,25 @@
 
 ---
 
+## ✅ [2026-12-02] מודול פייסבוק — טייס אוטומטי: משרות חדשות קודם, אח"כ השאר, עד 120/יום — commit `7eedecb`
+
+**הבקשה:** שהמערכת תפרסם לבד בלי שהמשתמש יבחר: משרה חדשה שעולה → למעלה ומתפרסמת ראשונה; כשנגמרו החדשות ממשיכים לשאר עד 120 פרסומים ביום, בקבוצות רלוונטיות בלבד; הוספה ידנית נשארת אפשרית; אזהרה קבועה שפרסום אוטומטי פעיל ושומר על כללי פייסבוק. המשתמש אישר schema (3 שדות), cooldown 3 ימים, הפעלה מיידית.
+
+**Schema (הוספה בלבד, migration `20261202120000_add_facebook_autopilot`):** `FacebookModuleSettings` + `autopilotEnabled Boolean @default(true)`, `autopilotRepublishAfterDays Int @default(3)`, `autopilotLastRunAt DateTime?`.
+
+**איך זה עובד:**
+- `runAutopilot()` ב-`facebook-publish-board.ts`, נקרא מה-cron (`/api/cron/facebook-publish`, כל 10 דק') **רק כשאין תזמון שממתין לריצה**. סדר הבדיקות: מודול+טייס פעילים → חשבון CONNECTED → בעלים (`connectedById`, fallback ADMIN ראשון) → `QUEUE_BUSY` אם יש תזמון חי שמגיע תוך שעה (ידני תמיד קודם) → `remainingQuotaToday() > 0` → `pickAutopilotCandidates(board, {republishAfterDays, maxPositions:1})` → `publishPositions(mode:"NOW")`. אם נוצר תזמון — הקרון ממשיך ומעבד אותו **באותו תקתוק**.
+- `pickAutopilotCandidates` (ליבה טהורה, `facebook-publish-board-core.ts`): (1) NEVER עם קבוצות ובלי תזמון חי — **החדשה ביותר קודם**; (2) PUBLISHED שפורסמה לפני ≥N ימים — הישנה ביותר קודם. מדלג על NO_GROUPS/IN_PROGRESS. משרה אחת לכל תקתוק (≤15 קבוצות לריצה; פוסט עם 41 קבוצות מתפצל ל-3 אצוות ב-40 דק' מרווח ע"י `planMultiPostBatches`).
+- מיון הלוח שונה: בתוך מעסיק NEVER ממוין **חדש→ישן** (היה ישן→חדש); מעסיקים לפי "המשרה הכי חדשה שטרם פורסמה" ואז כמות.
+- הגדרות: מתג + cooldown ב-`/dashboard/facebook-groups/settings` (API `PATCH /api/facebook/settings` מקבל `autopilotEnabled`, `autopilotRepublishAfterDays` 1–30). `AutopilotBanner` (`components/facebook/autopilot-banner.tsx`) ב-layout של כל דפי הפייסבוק — באנר ענבר "פרסום אוטומטי פעיל … לא לחרוג מהמגבלות".
+- תשובת הקרון כוללת `autopilot: {enqueued, reason|title, groupCount}`; לוג `📘 Facebook autopilot: queued "..." to N groups`.
+
+**אימות בפרוד (12:25):** migration רצה, `autopilotEnabled=true`; `runAutopilot()` החזיר `QUEUE_BUSY` (המשתמש תזמן ידנית הבוקר ~30 תזמונים, 39 פורסמו היום) — הטייס ייכנס לפעולה כשהתור הידני יתרוקן. `nextUp` מאומת: לאשינג חיפה (27.11, 41 קבוצות) → ביתילי (25.11). 87/87 טסטים, eslint/tsc נקיים, `next build` עבר.
+
+**הערות:** `next build` ב-worktree נכשל פעמיים ב-`EPERM unlink .next/...` (נעילת OneDrive) — `Remove-Item -Recurse .next` פתר. אחרי deploy שוחררה נעילה יתומה אחת (`isPublishing`).
+
+---
+
 ## ✅ [2026-12-02] מודול פייסבוק — "לוח פרסום": פוסט מוכן לכל משרה + קבוצות העיר אוטומטית + יומן פרסום כטבלה — commit `0482782`
 
 **הבקשה:** המשתמש רצה שלא יצטרך לבחור כלום: כל משרה של כל מעסיק מוכנה מראש עם פוסט וקבוצות הדרושים של העיר שלה (משרה בלוד → כל קבוצות לוד), מה שפורסם יורד למטה, "בחר הכל", ותזמון ידני ישירות מהרשימה בלי להיכנס למשרה. בנוסף טבלת יומן עם חיפוש.

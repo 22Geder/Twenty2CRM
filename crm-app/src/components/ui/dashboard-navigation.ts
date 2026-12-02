@@ -45,6 +45,7 @@ const segmentLabels: Record<string, string> = {
   "bulk-upload": "העלאה המונית",
   admin: "ניהול אדמין",
   "hours-report": "דוח שעות",
+  payroll: "מחשבון שכר",
   new: "חדש",
   edit: "עריכה",
   reports: "דוחות",

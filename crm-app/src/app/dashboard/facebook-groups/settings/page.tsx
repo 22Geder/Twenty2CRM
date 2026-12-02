@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { Loader2, Save, ShieldCheck, Gauge, Timer, Layers } from "lucide-react"
+import { Loader2, Save, ShieldCheck, Gauge, Timer, Layers, Bot, AlertTriangle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -17,6 +17,9 @@ type Settings = {
   delayMaxSeconds: number
   maxGroupsPerRun: number
   maxRunDurationMinutes: number
+  autopilotEnabled: boolean
+  autopilotRepublishAfterDays: number
+  autopilotLastRunAt: string | null
 }
 
 export default function FacebookSettingsPage() {
@@ -69,6 +72,39 @@ export default function FacebookSettingsPage() {
         <StatTile icon={Gauge} accent="bg-violet-100 text-violet-700" label="פוסטים ביום" value={MAX_POSTS_PER_DAY} sub={`בפועל: ${settings.dailyPublishLimit} (ניתן להחמיר למטה)`} />
         <StatTile icon={Timer} accent="bg-amber-100 text-amber-700" label="מרווח בין פוסטים" value={`${BATCH_STAGGER_MINUTES} דק'`} sub="פיזור אוטומטי בין פוסטים של אותו פרסום" />
       </div>
+
+      <Card className="rounded-2xl border-amber-200 bg-amber-50/40">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base"><Bot className="h-5 w-5 text-amber-700" /> טייס אוטומטי</CardTitle>
+          <CardDescription>
+            כשאין פרסום ידני שממתין - המערכת לוקחת לבד את המשרה הבאה מלוח הפרסום (משרות חדשות קודם, אחר כך מי שפורסמה הכי מזמן)
+            ומפרסמת אותה לקבוצות הרלוונטיות בלבד. התקרות 15 קבוצות לפוסט / {MAX_POSTS_PER_DAY} פרסומים ביום נשמרות תמיד.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-5">
+          <div className="flex items-center justify-between rounded-xl border border-amber-200 bg-white p-4">
+            <div>
+              <p className="font-semibold text-[var(--text-strong)]">פרסום אוטומטי פעיל</p>
+              <p className="text-sm text-[var(--text-muted)]">
+                {settings.autopilotLastRunAt ? `בדיקה אחרונה: ${new Date(settings.autopilotLastRunAt).toLocaleString("he-IL", { dateStyle: "short", timeStyle: "short" })}` : "עדיין לא רץ"}
+              </p>
+            </div>
+            <Switch checked={settings.autopilotEnabled} onCheckedChange={(checked) => update({ autopilotEnabled: checked })} />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label>לפרסם שוב אותה משרה רק אחרי (ימים)</Label>
+              <Input type="number" min={1} max={30} value={settings.autopilotRepublishAfterDays} onChange={(e) => update({ autopilotRepublishAfterDays: Number(e.target.value) })} />
+              <p className="text-xs text-[var(--text-muted)]">מומלץ 3–7 ימים כדי שלא להיראות כספאם בקבוצות</p>
+            </div>
+          </div>
+          <p className="flex items-start gap-2 rounded-xl bg-amber-100/70 px-4 py-2.5 text-xs text-amber-900">
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            אזהרה: פרסום אוטומטי פועל ברקע 24/7. המערכת אוכפת את כללי הפייסבוק (מכסה יומית, מרווחים אנושיים, עצירה בזיהוי חסימה) -
+            אין להגדיל מגבלות ידנית ואין להריץ פרסום ידני מקביל מאותו חשבון מחוץ ל-CRM.
+          </p>
+        </CardContent>
+      </Card>
 
       <Card className="rounded-2xl">
         <CardHeader>

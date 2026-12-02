@@ -3,7 +3,7 @@
 import { useEffect, useState, useRef, useCallback } from "react"
 import { useRouter } from "next/navigation"
 import {
-  Search, X, ArrowLeft, Shield, Printer
+  Search, X, ArrowLeft, Shield, Printer, Calculator
 } from "lucide-react"
 import { dashboardCommandExtras, dashboardNavItems } from "@/components/ui/dashboard-nav-items"
 
@@ -24,6 +24,7 @@ const commands = [
   })),
   { group: "אדמין", label: "ניהול אדמין", href: "/dashboard/admin", icon: Shield, shortcut: undefined },
   { group: "אדמין", label: "דוח שעות להדפסה", href: "/dashboard/admin/hours-report", icon: Printer, shortcut: undefined },
+  { group: "אדמין", label: "מחשבון שכר ודוח רו״ח", href: "/dashboard/admin/payroll", icon: Calculator, shortcut: undefined },
 ]
 
 interface CommandPaletteProps {

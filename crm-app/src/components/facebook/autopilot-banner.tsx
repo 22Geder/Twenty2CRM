@@ -6,7 +6,7 @@
 import { useEffect, useState } from "react"
 import Link from "next/link"
 import { Bot, AlertTriangle } from "lucide-react"
-import { MAX_GROUPS_PER_POST, MAX_POSTS_PER_DAY } from "@/lib/facebook-limits"
+import { MAX_GROUPS_PER_POST, MAX_POSTS_PER_DAY, DEFAULT_DELAY_MIN_SECONDS, DEFAULT_DELAY_MAX_SECONDS, CONTINUOUS_PUBLISH_MINUTES, REST_BREAK_MINUTES } from "@/lib/facebook-limits"
 
 type AutopilotState = { enabled: boolean; moduleActive: boolean; republishAfterDays: number } | null
 
@@ -37,7 +37,7 @@ export function AutopilotBanner() {
           <p className="font-semibold">פרסום אוטומטי פעיל</p>
           <p className="text-xs text-amber-800">
             המערכת מפרסמת לבד משרות חדשות ואז את השאר (כל {state.republishAfterDays} ימים), בקבוצות רלוונטיות בלבד —
-            עד {MAX_GROUPS_PER_POST} קבוצות לפוסט ו-{MAX_POSTS_PER_DAY} פרסומים ביום לפי כללי פייסבוק. אפשר להוסיף פרסום ידני בכל רגע — הוא תמיד קודם.
+            עד {MAX_GROUPS_PER_POST} קבוצות לפוסט ו-{MAX_POSTS_PER_DAY} פרסומים ביום לפי כללי פייסבוק (כל קבוצה = פרסום אחד). קצב אנושי: {DEFAULT_DELAY_MIN_SECONDS}–{DEFAULT_DELAY_MAX_SECONDS} שניות בין קבוצות, ואחרי {CONTINUOUS_PUBLISH_MINUTES} דקות הפסקה של {REST_BREAK_MINUTES} דקות. אפשר להוסיף פרסום ידני בכל רגע — הוא תמיד קודם.
           </p>
         </div>
       </div>

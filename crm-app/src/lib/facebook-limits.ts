@@ -1,10 +1,15 @@
 // מגבלות קשיחות של מודול הפרסום בקבוצות פייסבוק - תקרות מוחלטות שאי אפשר לחרוג מהן גם דרך מסך ההגדרות.
 // הוגדרו ע"י הלקוח: כל פוסט יוצא לעד 15 קבוצות בבת אחת, ועד 120 פרסומים ביום בלבד.
-// מרווחי הבאצ'ים נגזרים מההשהיה האנושית בין קבוצות (45-180 ש' → ~2 דק' ממוצע × 15 קבוצות ≈ 30 דק').
+// קצב "אנושי" (הוגדר ע"י הלקוח 02.12.2026): 25-35 ש' אקראי בין קבוצה לקבוצה, ואחרי 15 דק' פרסום רצוף - הפסקה של 5 דק'.
+// 15 קבוצות × (~30 ש' השהיה + ~30 ש' פרסום) ≈ 15 דק' → באצ' + הפסקה ≈ 20 דק' = BATCH_STAGGER_MINUTES.
 
 export const MAX_GROUPS_PER_POST = 15
 export const MAX_POSTS_PER_DAY = 120
-export const BATCH_STAGGER_MINUTES = 40
+export const BATCH_STAGGER_MINUTES = 20
+export const DEFAULT_DELAY_MIN_SECONDS = 25
+export const DEFAULT_DELAY_MAX_SECONDS = 35
+export const CONTINUOUS_PUBLISH_MINUTES = 15 // כמה דקות פרסום רצוף לפני הפסקה
+export const REST_BREAK_MINUTES = 5 // אורך ההפסקה (גם בתוך ריצה וגם מינימום מנוחה בין ריצות)
 export const DEFAULT_PUBLISH_WINDOW_START_HOUR = 8 // שעת תחילת חלון פרסום יומי (שעון ישראל) לבאצ'ים שנדחים ליום הבא
 export const BATCHES_PER_DAY = Math.floor(MAX_POSTS_PER_DAY / MAX_GROUPS_PER_POST) // 8
 

@@ -1,8 +1,22 @@
 import { describe, it, expect } from "vitest"
-import { planBatchSchedules, planMultiPostBatches, MAX_GROUPS_PER_POST, MAX_POSTS_PER_DAY, BATCHES_PER_DAY, BATCH_STAGGER_MINUTES, clampDailyLimit, clampGroupsPerRun, describeBatchPlan } from "../facebook-limits"
+import { planBatchSchedules, planMultiPostBatches, MAX_GROUPS_PER_POST, MAX_POSTS_PER_DAY, BATCHES_PER_DAY, BATCH_STAGGER_MINUTES, DEFAULT_DELAY_MIN_SECONDS, DEFAULT_DELAY_MAX_SECONDS, CONTINUOUS_PUBLISH_MINUTES, REST_BREAK_MINUTES, clampDailyLimit, clampGroupsPerRun, describeBatchPlan } from "../facebook-limits"
 import { detectGroupCategory } from "../facebook-group-category"
 
 const ids = (n: number) => Array.from({ length: n }, (_, i) => `g${i}`)
+
+describe("קצב אנושי (הגדרת הלקוח 02.12.2026)", () => {
+  it("25-35 שניות בין קבוצות, 15 דקות רצוף ואז 5 דקות הפסקה", () => {
+    expect(DEFAULT_DELAY_MIN_SECONDS).toBe(25)
+    expect(DEFAULT_DELAY_MAX_SECONDS).toBe(35)
+    expect(CONTINUOUS_PUBLISH_MINUTES).toBe(15)
+    expect(REST_BREAK_MINUTES).toBe(5)
+  })
+
+  it("מרווח הבאצ'ים מכסה סבב פרסום מלא + הפסקה", () => {
+    expect(BATCH_STAGGER_MINUTES).toBeGreaterThanOrEqual(CONTINUOUS_PUBLISH_MINUTES + REST_BREAK_MINUTES)
+    expect(BATCHES_PER_DAY * MAX_GROUPS_PER_POST).toBeLessThanOrEqual(MAX_POSTS_PER_DAY)
+  })
+})
 
 describe("planBatchSchedules", () => {
   it("לא מפצל כשיש עד 15 קבוצות", () => {

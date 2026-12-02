@@ -8,7 +8,7 @@
  * אחידות" ללא הפסקות; כאן יש דרישה מפורשת לחלונות עבודה/הפסקה וטווח שעות יומי.
  */
 import { prisma } from './prisma'
-import { isValidEmail, maskEmail } from './client-outreach'
+import { buildClientOutreachEmailHtml, isValidEmail, maskEmail } from './client-outreach'
 import { sendViaGmailApi } from './gmail-send'
 import { getOutreachAutomationSettings } from './client-outreach-settings'
 
@@ -294,11 +294,7 @@ async function sendOneQueuedEmail(item: {
     return { status: 'skipped', reason: 'הליד כבר קיבל מייל פנייה' }
   }
 
-  const html = `
-    <div dir="rtl" style="font-family: Arial, sans-serif; font-size: 16px; line-height: 1.6;">
-      ${item.message.replace(/\n/g, '<br>')}
-    </div>
-  `
+  const html = buildClientOutreachEmailHtml(item.message)
 
   try {
     await sendViaGmailApi({ to: item.targetEmail, subject: item.subject, html, text: item.message, fromName: '22JOBS' })

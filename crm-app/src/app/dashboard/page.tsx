@@ -3,7 +3,8 @@ import { getServerSession } from "next-auth"
 import { authOptions } from "@/app/api/auth/[...nextauth]/route"
 import { prisma } from "@/lib/prisma"
 import Link from "next/link"
-import { Info, ChevronLeft, Bell, Send, AlertTriangle, Clock, UserCheck, CheckCircle, Users, LayoutGrid, TrendingUp, Target, Upload, Loader2 } from "lucide-react"
+import { Info, ChevronLeft, Bell, Send, AlertTriangle, Clock, UserCheck, CheckCircle, Users, LayoutGrid, TrendingUp, Target, Upload, Loader2, Mail, PhoneCall, Handshake } from "lucide-react"
+import { getClientOutreachStats } from "@/lib/client-outreach-stats"
 import { DashboardRefresher } from "@/components/dashboard-refresher"
 import { UrgentCandidatesAlert } from "@/components/urgent-candidates-alert"
 import { DashboardTabs } from "@/components/dashboard-tabs"
@@ -327,6 +328,7 @@ export default async function CiviDashboardPage() {
   if (!session) { redirect("/login") }
 
   const currentUserId = (session.user as any)?.id as string
+  const isAdmin = (session.user as any)?.role === 'ADMIN'
   const seeAllRecruiters = canSeeAllRecruiters({
     role: (session.user as any)?.role,
     email: session.user?.email,
@@ -335,11 +337,12 @@ export default async function CiviDashboardPage() {
   const [
     stats, recentPositions, upcomingTasks, candidateSources,
     inProcessCandidates, rejectedCandidates, hiredCandidates, untreatedInProcess,
-    recruiterStats,
+    recruiterStats, outreachStats,
   ] = await Promise.all([
     getDashboardStats(), getRecentPositions(), getUpcomingTasks(), getCandidateSources(),
     getCandidatesInProcess(), getRejectedCandidates(), getHiredCandidates(), getUntreatedInProcessCandidates(),
     getRecruiterStats(currentUserId, seeAllRecruiters),
+    isAdmin ? getClientOutreachStats().catch(() => null) : Promise.resolve(null),
   ])
 
   const stageKeys = ['NEW', 'SCREENING', 'INTERVIEW', 'OFFER'] as const
@@ -459,6 +462,102 @@ export default async function CiviDashboardPage() {
                   )
                 })}
               </section>
+
+              {isAdmin && outreachStats && (
+                <section className="rounded-3xl border border-slate-200 bg-white p-5 md:p-6" aria-label="גיוס לקוחות ושיווק">
+                  <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h2 className="text-base font-semibold text-slate-950">שיווק וגיוס לקוחות</h2>
+                        <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${outreachStats.email.paused || !outreachStats.email.senderConnected ? 'bg-amber-100 text-amber-800' : 'bg-emerald-50 text-emerald-700'}`}>
+                          מייל: {outreachStats.email.paused ? 'מושהה' : outreachStats.email.senderConnected ? 'פעיל' : 'לא מחובר'}
+                        </span>
+                        <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${outreachStats.calls.paused || !outreachStats.calls.configured ? 'bg-amber-100 text-amber-800' : 'bg-emerald-50 text-emerald-700'}`}>
+                          שיחות: {outreachStats.calls.paused ? 'מושהה' : outreachStats.calls.configured ? 'פעיל' : 'לא מוגדר'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500 mt-1">
+                        מסונכרן בזמן אמת עם לוח גיוס הלקוחות · {outreachStats.email.senderAddress}
+                      </p>
+                    </div>
+                    <Link href="/dashboard/client-outreach" className="inline-flex items-center gap-1 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition-colors">
+                      ללוח גיוס לקוחות
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                    </Link>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+                    <Link href="/dashboard/client-outreach/leads?view=all" className="rounded-2xl border border-slate-200 bg-slate-50/60 p-3.5 text-right transition hover:border-slate-300">
+                      <span className="flex items-center justify-between text-xs text-slate-500">
+                        <span>סה״כ לידים</span>
+                        <Users className="h-4 w-4 text-slate-500" />
+                      </span>
+                      <span className="mt-2 block text-2xl font-semibold tabular-nums text-slate-900">{outreachStats.views.all}</span>
+                      <span className="mt-0.5 block text-xs text-slate-500">{outreachStats.views.has_email} עם מייל</span>
+                    </Link>
+
+                    <Link href="/dashboard/client-outreach/email" className="rounded-2xl border border-slate-200 bg-slate-50/60 p-3.5 text-right transition hover:border-slate-300">
+                      <span className="flex items-center justify-between text-xs text-slate-500">
+                        <span>מיילים היום</span>
+                        <Mail className="h-4 w-4 text-sky-600" />
+                      </span>
+                      <span className="mt-2 block text-2xl font-semibold tabular-nums text-slate-900">
+                        {outreachStats.today.emailsSent} / {outreachStats.email.dailyLimit}
+                      </span>
+                      <span className="mt-0.5 block text-xs text-slate-500">{outreachStats.email.pending} ממתינים בתור</span>
+                    </Link>
+
+                    <Link href="/dashboard/client-outreach/calls?view=called" className="rounded-2xl border border-slate-200 bg-slate-50/60 p-3.5 text-right transition hover:border-slate-300">
+                      <span className="flex items-center justify-between text-xs text-slate-500">
+                        <span>שיחות היום</span>
+                        <PhoneCall className="h-4 w-4 text-emerald-600" />
+                      </span>
+                      <span className="mt-2 block text-2xl font-semibold tabular-nums text-slate-900">
+                        {outreachStats.today.calls} / {outreachStats.calls.dailyLimit}
+                      </span>
+                      <span className="mt-0.5 block text-xs text-slate-500">
+                        {outreachStats.today.answered} ענו · {outreachStats.calls.pending} בתור
+                      </span>
+                    </Link>
+
+                    <Link href="/dashboard/client-outreach/leads?view=interested" className="rounded-2xl border border-slate-200 bg-slate-50/60 p-3.5 text-right transition hover:border-slate-300">
+                      <span className="flex items-center justify-between text-xs text-slate-500">
+                        <span>מחפשים עובדים</span>
+                        <CheckCircle className="h-4 w-4 text-teal-600" />
+                      </span>
+                      <span className="mt-2 block text-2xl font-semibold tabular-nums text-teal-700">{outreachStats.views.interested}</span>
+                      <span className="mt-0.5 block text-xs text-slate-500">{outreachStats.views.needs_handling} מחכים לטיפול</span>
+                    </Link>
+
+                    <Link href="/dashboard/client-outreach/leads?view=recruited" className="rounded-2xl border border-slate-200 bg-slate-50/60 p-3.5 text-right transition hover:border-slate-300">
+                      <span className="flex items-center justify-between text-xs text-slate-500">
+                        <span>גויסו כלקוחות</span>
+                        <Handshake className="h-4 w-4 text-emerald-700" />
+                      </span>
+                      <span className="mt-2 block text-2xl font-semibold tabular-nums text-emerald-700">{outreachStats.views.recruited}</span>
+                      <span className="mt-0.5 block text-xs text-slate-500">מתוך {outreachStats.views.called} שחויגו</span>
+                    </Link>
+                  </div>
+
+                  <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-3 text-xs">
+                    <Link href="/dashboard/client-outreach/leads" className="rounded-lg border border-slate-200 px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50">
+                      טבלת לידים
+                    </Link>
+                    <Link href="/dashboard/client-outreach/email" className="rounded-lg border border-slate-200 px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50">
+                      קמפיין מייל
+                    </Link>
+                    <Link href="/dashboard/client-outreach/calls" className="rounded-lg border border-slate-200 px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50">
+                      שיחות בוט
+                    </Link>
+                    <Link href="/dashboard/client-outreach/whatsapp" className="rounded-lg border border-slate-200 px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50">
+                      וואטסאפ
+                    </Link>
+                    <Link href="/dashboard/facebook-groups" className="rounded-lg border border-slate-200 px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50">
+                      קבוצות פייסבוק
+                    </Link>
+                  </div>
+                </section>
+              )}
 
               <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-3 md:gap-4">
                 <div className="rounded-3xl border border-slate-200 bg-white p-5 md:p-6">

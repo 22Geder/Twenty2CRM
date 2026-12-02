@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { planBatchSchedules, MAX_GROUPS_PER_POST, MAX_POSTS_PER_DAY, BATCHES_PER_DAY, BATCH_STAGGER_MINUTES, clampDailyLimit, clampGroupsPerRun, describeBatchPlan } from "../facebook-limits"
+import { planBatchSchedules, planMultiPostBatches, MAX_GROUPS_PER_POST, MAX_POSTS_PER_DAY, BATCHES_PER_DAY, BATCH_STAGGER_MINUTES, clampDailyLimit, clampGroupsPerRun, describeBatchPlan } from "../facebook-limits"
 import { detectGroupCategory } from "../facebook-group-category"
 
 const ids = (n: number) => Array.from({ length: n }, (_, i) => `g${i}`)
@@ -79,5 +79,37 @@ describe("detectGroupCategory", () => {
     expect(detectGroupCategory("דרושים חיפה והסביבה")).toBe("GENERAL")
     expect(detectGroupCategory("")).toBe("GENERAL")
     expect(detectGroupCategory(null)).toBe("GENERAL")
+  })
+})
+
+describe("planMultiPostBatches", () => {
+  it("10 משרות × 12 קבוצות - 8 היום, 2 מחר (תקרה גלובלית של 120/יום)", () => {
+    const start = new Date("2026-01-05T08:00:00Z")
+    const posts = Array.from({ length: 10 }, (_, i) => ({ postId: `p${i}`, groupIds: ids(12) }))
+    const batches = planMultiPostBatches(posts, start)
+    expect(batches).toHaveLength(10)
+    expect(batches.filter((b) => b.dayIndex === 0)).toHaveLength(BATCHES_PER_DAY)
+    expect(batches.filter((b) => b.dayIndex === 1)).toHaveLength(2)
+    expect(batches[0].postId).toBe("p0")
+    expect(batches[9].postId).toBe("p9")
+    expect(batches[1].nextRunAt.getTime() - batches[0].nextRunAt.getTime()).toBe(BATCH_STAGGER_MINUTES * 60 * 1000)
+    expect(batches[8].nextRunAt.getTime()).toBe(start.getTime() + 24 * 60 * 60 * 1000)
+  })
+
+  it("פוסט עם 40 קבוצות מתפצל ל-3 באצ'ים באותו postId", () => {
+    const batches = planMultiPostBatches([{ postId: "a", groupIds: ids(40) }, { postId: "b", groupIds: ids(3) }], new Date("2026-01-05T08:00:00Z"))
+    expect(batches.map((b) => b.postId)).toEqual(["a", "a", "a", "b"])
+    expect(batches.map((b) => b.groupIds.length)).toEqual([15, 15, 10, 3])
+  })
+
+  it("מכבד remainingToday - כשנותרו 30 פרסומים היום רק 2 באצ'ים נכנסים היום", () => {
+    const posts = Array.from({ length: 4 }, (_, i) => ({ postId: `p${i}`, groupIds: ids(5) }))
+    const batches = planMultiPostBatches(posts, new Date("2026-01-05T08:00:00Z"), 30)
+    expect(batches.map((b) => b.dayIndex)).toEqual([0, 0, 1, 1])
+  })
+
+  it("רשימה ריקה / פוסטים בלי קבוצות", () => {
+    expect(planMultiPostBatches([], new Date())).toEqual([])
+    expect(planMultiPostBatches([{ postId: "x", groupIds: [] }], new Date())).toEqual([])
   })
 })

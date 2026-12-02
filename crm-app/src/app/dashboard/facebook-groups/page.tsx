@@ -18,6 +18,7 @@ import {
   Plus,
   CalendarClock,
   ScrollText,
+  LayoutGrid,
 } from "lucide-react"
 import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -241,7 +242,20 @@ export default function FacebookGroupsOverviewPage() {
 
       {syncMessage && <p className="text-sm text-[var(--text-muted)]">{syncMessage}</p>}
 
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Link href="/dashboard/facebook-groups/board" className="group">
+          <Card className="h-full rounded-2xl border-[var(--t22-teal)]/40 transition-colors duration-150 group-hover:border-[var(--t22-teal)]">
+            <CardContent className="flex items-center gap-3 p-5">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--t22-teal)] text-white">
+                <LayoutGrid className="h-5 w-5" />
+              </div>
+              <div>
+                <p className="font-semibold text-[var(--text-strong)]">לוח פרסום</p>
+                <p className="text-xs text-[var(--text-muted)]">כל המשרות מוכנות לפי מעסיק ועיר</p>
+              </div>
+            </CardContent>
+          </Card>
+        </Link>
         <Link href="/dashboard/facebook-groups/posts/new" className="group">
           <Card className="h-full rounded-2xl transition-colors duration-150 group-hover:border-[var(--t22-teal)]">
             <CardContent className="flex items-center gap-3 p-5">
@@ -249,8 +263,8 @@ export default function FacebookGroupsOverviewPage() {
                 <Plus className="h-5 w-5" />
               </div>
               <div>
-                <p className="font-semibold text-[var(--text-strong)]">פוסט חדש</p>
-                <p className="text-xs text-[var(--text-muted)]">יצירת פוסט ובחירת קבוצות</p>
+                <p className="font-semibold text-[var(--text-strong)]">פוסט חופשי</p>
+                <p className="text-xs text-[var(--text-muted)]">טקסט חופשי ובחירת קבוצות ידנית</p>
               </div>
             </CardContent>
           </Card>

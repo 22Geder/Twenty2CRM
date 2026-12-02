@@ -1,0 +1,223 @@
+// לוח פרסום לפי מעסיק/משרה - הליבה הטהורה (ללא Prisma), בטוחה לייבוא גם ברכיבי client ולבדיקות יחידה.
+// העיקרון: כל משרה פעילה "יודעת" לבד לאילו קבוצות היא שייכת (לפי העיר שזוהתה ב-location + תחום העיסוק),
+// מה פורסם ממנה ומתי - והמגייס רק מאשר. מה שטרם פורסם צף למעלה, מה שפורסם שוקע למטה.
+
+import { detectIsraeliCityInText, matchGroupsToCity } from "./facebook-city-match"
+import { detectGroupCategory, type GroupCategoryId } from "./facebook-group-category"
+
+export type BoardGroupInput = {
+  id: string
+  name: string
+  city: string | null
+  isJobRelated: boolean
+  category: string | null
+  active: boolean
+  imageUrl?: string | null
+  memberCount?: number | null
+}
+
+export type BoardPositionInput = {
+  id: string
+  title: string
+  description: string | null
+  location: string | null
+  createdAt: Date
+  employer: { id: string; name: string }
+  recruiter?: { id: string; name: string | null } | null
+}
+
+export type BoardPostInput = {
+  id: string
+  positionId: string | null
+  originalContent: string
+  enhancedContent: string | null
+  useEnhanced: boolean
+  status: string
+  suggestedGroupIds: string | null
+  schedules: { id: string; active: boolean; status: string; nextRunAt: Date; type: string }[]
+  publishLogs: { status: string; completedAt: Date | null; createdAt: Date; groupId: string }[]
+}
+
+export type PositionPublishState = "NEVER" | "IN_PROGRESS" | "PUBLISHED" | "NO_GROUPS"
+
+export type BoardGroupRef = { id: string; name: string; city: string | null; imageUrl: string | null; memberCount: number | null }
+
+export type BoardPosition = {
+  positionId: string
+  postId: string | null
+  title: string
+  location: string | null
+  city: string | null
+  category: GroupCategoryId
+  recruiterName: string | null
+  createdAt: string
+  content: string | null
+  groups: BoardGroupRef[]
+  groupsOverridden: boolean
+  state: PositionPublishState
+  successCount: number
+  failedCount: number
+  lastPublishedAt: string | null
+  nextRunAt: string | null
+  hasRecurring: boolean
+}
+
+export type BoardEmployer = {
+  employerId: string
+  employerName: string
+  unpublishedCount: number
+  positions: BoardPosition[]
+}
+
+export type BoardSummary = {
+  totalPositions: number
+  unpublished: number
+  inProgress: number
+  published: number
+  noGroups: number
+  publishedThisWeek: number
+}
+
+export type Board = { summary: BoardSummary; employers: BoardEmployer[] }
+
+export function parseGroupIds(json: string | null | undefined): string[] | null {
+  if (!json) return null
+  try {
+    const parsed = JSON.parse(json)
+    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === "string") : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * בחירת קבוצות יעד אוטומטית למשרה: כל קבוצות הדרושים הפעילות של העיר + קבוצות ארציות (ללא עיר) מאותו תחום עיסוק.
+ * משרה בלוד -> כל קבוצות "דרושים לוד". לא מנחשים עיר ולא בוחרים קבוצות לא-רלוונטיות.
+ */
+export function selectGroupsForPosition(groups: BoardGroupInput[], city: string | null, category: GroupCategoryId): BoardGroupInput[] {
+  const active = groups.filter((g) => g.active && g.isJobRelated)
+  const exactIds = new Set(matchGroupsToCity(active, city).exact)
+  const picked = active.filter((g) => exactIds.has(g.id))
+  if (category !== "GENERAL") {
+    for (const g of active) {
+      if (!g.city && g.category === category && !exactIds.has(g.id)) picked.push(g)
+    }
+  }
+  return picked
+}
+
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000
+
+function toRef(g: BoardGroupInput): BoardGroupRef {
+  return { id: g.id, name: g.name, city: g.city, imageUrl: g.imageUrl ?? null, memberCount: g.memberCount ?? null }
+}
+
+export function computeBoard(positions: BoardPositionInput[], groups: BoardGroupInput[], posts: BoardPostInput[], now: Date = new Date()): Board {
+  const groupById = new Map(groups.map((g) => [g.id, g]))
+  const postByPosition = new Map<string, BoardPostInput>()
+  for (const post of posts) {
+    if (!post.positionId) continue
+    const existing = postByPosition.get(post.positionId)
+    if (!existing) postByPosition.set(post.positionId, post)
+  }
+
+  const summary: BoardSummary = { totalPositions: 0, unpublished: 0, inProgress: 0, published: 0, noGroups: 0, publishedThisWeek: 0 }
+  const employerMap = new Map<string, BoardEmployer>()
+
+  for (const position of positions) {
+    const city = detectIsraeliCityInText(position.location)
+    // הכותרת קובעת את התחום; התיאור משמש רק כשהכותרת כללית (תיאור עשוי להזכיר תחומים אחרים)
+    const titleCategory = detectGroupCategory(position.title)
+    const category = titleCategory !== "GENERAL" ? titleCategory : detectGroupCategory(position.description ?? "")
+    const post = postByPosition.get(position.id) ?? null
+
+    const overrideIds = parseGroupIds(post?.suggestedGroupIds)
+    let groupsOverridden = false
+    let targetGroups: BoardGroupInput[]
+    if (overrideIds && overrideIds.length > 0) {
+      targetGroups = overrideIds.map((id) => groupById.get(id)).filter((g): g is BoardGroupInput => Boolean(g && g.active))
+      groupsOverridden = true
+    } else {
+      targetGroups = selectGroupsForPosition(groups, city, category)
+    }
+
+    const logs = post?.publishLogs ?? []
+    const successLogs = logs.filter((l) => l.status === "SUCCESS")
+    const failedCount = logs.filter((l) => l.status === "FAILED").length
+    const lastPublished = successLogs.reduce<Date | null>((max, l) => {
+      const t = l.completedAt ?? l.createdAt
+      return !max || t > max ? t : max
+    }, null)
+    const liveSchedules = (post?.schedules ?? []).filter((s) => s.active && (s.status === "PENDING" || s.status === "RUNNING"))
+    const nextRun = liveSchedules.reduce<Date | null>((min, s) => (!min || s.nextRunAt < min ? s.nextRunAt : min), null)
+    const hasRecurring = liveSchedules.some((s) => s.type === "RECURRING")
+
+    let state: PositionPublishState
+    if (targetGroups.length === 0) state = "NO_GROUPS"
+    else if (liveSchedules.length > 0 && successLogs.length === 0) state = "IN_PROGRESS"
+    else if (successLogs.length > 0) state = "PUBLISHED"
+    else state = "NEVER"
+
+    const content = post ? (post.useEnhanced && post.enhancedContent ? post.enhancedContent : post.originalContent) : null
+
+    const boardPosition: BoardPosition = {
+      positionId: position.id,
+      postId: post?.id ?? null,
+      title: position.title,
+      location: position.location,
+      city,
+      category,
+      recruiterName: position.recruiter?.name ?? null,
+      createdAt: position.createdAt.toISOString(),
+      content,
+      groups: targetGroups.map(toRef),
+      groupsOverridden,
+      state,
+      successCount: successLogs.length,
+      failedCount,
+      lastPublishedAt: lastPublished ? lastPublished.toISOString() : null,
+      nextRunAt: nextRun ? nextRun.toISOString() : null,
+      hasRecurring,
+    }
+
+    summary.totalPositions++
+    if (state === "NEVER") summary.unpublished++
+    else if (state === "IN_PROGRESS") summary.inProgress++
+    else if (state === "PUBLISHED") summary.published++
+    else summary.noGroups++
+    if (lastPublished && now.getTime() - lastPublished.getTime() <= WEEK_MS) summary.publishedThisWeek++
+
+    let employer = employerMap.get(position.employer.id)
+    if (!employer) {
+      employer = { employerId: position.employer.id, employerName: position.employer.name, unpublishedCount: 0, positions: [] }
+      employerMap.set(position.employer.id, employer)
+    }
+    if (state === "NEVER") employer.unpublishedCount++
+    employer.positions.push(boardPosition)
+  }
+
+  // סדר בתוך מעסיק: טרם פורסם (ישן קודם) -> פורסם (הכי ישן קודם - "מגיע לו" שוב) -> בתהליך -> בלי קבוצות
+  const stateRank: Record<PositionPublishState, number> = { NEVER: 0, PUBLISHED: 1, IN_PROGRESS: 2, NO_GROUPS: 3 }
+  const employers = [...employerMap.values()]
+  for (const employer of employers) {
+    employer.positions.sort((a, b) => {
+      const rank = stateRank[a.state] - stateRank[b.state]
+      if (rank !== 0) return rank
+      if (a.state === "PUBLISHED") return (a.lastPublishedAt ?? "").localeCompare(b.lastPublishedAt ?? "")
+      return a.createdAt.localeCompare(b.createdAt)
+    })
+  }
+  employers.sort((a, b) => {
+    if (b.unpublishedCount !== a.unpublishedCount) return b.unpublishedCount - a.unpublishedCount
+    return a.employerName.localeCompare(b.employerName, "he")
+  })
+
+  return { summary, employers }
+}
+
+export const BOARD_STATE_LABEL: Record<PositionPublishState, string> = {
+  NEVER: "טרם פורסם",
+  IN_PROGRESS: "בתהליך פרסום",
+  PUBLISHED: "פורסם",
+  NO_GROUPS: "אין קבוצות מתאימות",
+}

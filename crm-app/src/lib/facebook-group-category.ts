@@ -24,7 +24,7 @@ export type GroupCategory = { id: GroupCategoryId; label: string; patterns: RegE
 export const GROUP_CATEGORIES: GroupCategory[] = [
   { id: "SALES", label: "אנשי מכירות", patterns: [/מכירות/u, /מוכרנ/u, /טלמרקטינג/u, /נציגי? מכירה/u, /\bsales\b/iu, /продаж/iu] },
   { id: "DRIVERS", label: "נהגים והובלה", patterns: [/נהג/u, /הובל/u, /שליח/u, /משלוח/u, /רישיון/u, /\bdrivers?\b/iu, /\bdelivery\b/iu, /водител/iu] },
-  { id: "LOGISTICS", label: "לוגיסטיקה ומחסן", patterns: [/לוגיסט/u, /מחסן/u, /מחסנא/u, /מלגז/u, /תעשי/u, /ייצור/u, /מפעל/u, /\blogistics?\b/iu, /\bwarehouse\b/iu, /склад/iu] },
+  { id: "LOGISTICS", label: "לוגיסטיקה ומחסן", patterns: [/לוגיסט/u, /מחסן/u, /מחסנא/u, /מלגז/u, /מלקט/u, /ליקוט/u, /אריז/u, /תעשי/u, /ייצור/u, /מפעל/u, /\blogistics?\b/iu, /\bwarehouse\b/iu, /склад/iu] },
   { id: "CAREGIVING", label: "סיעוד ובריאות", patterns: [/סיעוד/u, /מטפל/u, /מטפלת/u, /בריאות/u, /רפוא/u, /אחיות/u, /אח\/ות/u, /\bcaregiv/iu, /\bnurs/iu, /сиделк/iu, /медиц/iu] },
   { id: "SECURITY", label: "אבטחה ושמירה", patterns: [/אבטח/u, /מאבטח/u, /שמיר/u, /שומר/u, /\bsecurity\b/iu, /\bguard/iu, /охран/iu] },
   { id: "HITECH", label: "הייטק ופיתוח", patterns: [/הייטק/u, /היי-טק/u, /פיתוח/u, /מתכנת/u, /תוכנה/u, /\bhi-?tech\b/iu, /\bdevelop/iu, /\bsoftware\b/iu, /\bqa\b/iu, /\bit\b/u] },

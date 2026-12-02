@@ -1,0 +1,106 @@
+import { describe, it, expect } from "vitest"
+import { computeBoard, selectGroupsForPosition, parseGroupIds, type BoardGroupInput, type BoardPositionInput, type BoardPostInput } from "../facebook-publish-board-core"
+
+const group = (id: string, city: string | null, extra: Partial<BoardGroupInput> = {}): BoardGroupInput => ({
+  id, name: `דרושים ${city ?? "ארצי"} ${id}`, city, isJobRelated: true, category: "GENERAL", active: true, ...extra,
+})
+
+const position = (id: string, title: string, location: string | null, employer = { id: "e1", name: "סלע" }, createdAt = "2026-01-01"): BoardPositionInput => ({
+  id, title, description: null, location, createdAt: new Date(createdAt), employer,
+})
+
+const post = (positionId: string, extra: Partial<BoardPostInput> = {}): BoardPostInput => ({
+  id: `post-${positionId}`, positionId, originalContent: "x", enhancedContent: null, useEnhanced: false, status: "DRAFT",
+  suggestedGroupIds: null, schedules: [], publishLogs: [], ...extra,
+})
+
+const groups = [
+  group("lod1", "לוד"), group("lod2", "לוד"), group("lod-general", "לוד", { isJobRelated: false }),
+  group("haifa1", "חיפה"), group("inactive-lod", "לוד", { active: false }),
+  group("nat-drivers", null, { category: "DRIVERS" }), group("nat-sales", null, { category: "SALES" }),
+]
+
+describe("selectGroupsForPosition", () => {
+  it("משרה בלוד מקבלת את כל קבוצות הדרושים הפעילות של לוד בלבד", () => {
+    const ids = selectGroupsForPosition(groups, "לוד", "GENERAL").map((g) => g.id)
+    expect(ids.sort()).toEqual(["lod1", "lod2"])
+  })
+
+  it("מוסיף קבוצות ארציות מאותו תחום עיסוק", () => {
+    const ids = selectGroupsForPosition(groups, "לוד", "DRIVERS").map((g) => g.id)
+    expect(ids.sort()).toEqual(["lod1", "lod2", "nat-drivers"])
+  })
+
+  it("בלי עיר - רק ארציות לפי תחום, ובלי תחום כלום", () => {
+    expect(selectGroupsForPosition(groups, null, "SALES").map((g) => g.id)).toEqual(["nat-sales"])
+    expect(selectGroupsForPosition(groups, null, "GENERAL")).toEqual([])
+  })
+})
+
+describe("computeBoard", () => {
+  const now = new Date("2026-02-01T10:00:00Z")
+
+  it("מזהה עיר מה-location ומצרף קבוצות; מצב NEVER בלי פוסט", () => {
+    const board = computeBoard([position("p1", "מלגזן", "לוד - אזור תעשייה")], groups, [], now)
+    const entry = board.employers[0].positions[0]
+    expect(entry.city).toBe("לוד")
+    expect(entry.category).toBe("LOGISTICS")
+    expect(entry.groups.map((g) => g.id).sort()).toEqual(["lod1", "lod2"])
+    expect(entry.state).toBe("NEVER")
+    expect(board.summary).toMatchObject({ totalPositions: 1, unpublished: 1, noGroups: 0 })
+  })
+
+  it("משרה בלי עיר מזוהה ובלי קבוצות ארציות -> NO_GROUPS", () => {
+    const board = computeBoard([position("p1", "עובד כללי", "מרכז")], groups, [], now)
+    expect(board.employers[0].positions[0].state).toBe("NO_GROUPS")
+    expect(board.summary.noGroups).toBe(1)
+  })
+
+  it("מיון: טרם פורסם למעלה, פורסם למטה (הישן קודם), בתהליך אחריהם; מעסיקים לפי כמות לא-פורסם", () => {
+    const positions = [
+      position("pub-new", "א", "לוד", { id: "e1", name: "סלע" }, "2026-01-01"),
+      position("pub-old", "ב", "לוד", { id: "e1", name: "סלע" }, "2026-01-02"),
+      position("never", "ג", "לוד", { id: "e1", name: "סלע" }, "2026-01-03"),
+      position("running", "ד", "לוד", { id: "e1", name: "סלע" }, "2026-01-04"),
+      position("other-never", "ה", "חיפה", { id: "e2", name: "אלפא" }, "2026-01-05"),
+      position("other-never2", "ו", "חיפה", { id: "e2", name: "אלפא" }, "2026-01-06"),
+    ]
+    const posts = [
+      post("pub-new", { publishLogs: [{ status: "SUCCESS", completedAt: new Date("2026-01-20"), createdAt: new Date("2026-01-20"), groupId: "lod1" }] }),
+      post("pub-old", { publishLogs: [{ status: "SUCCESS", completedAt: new Date("2026-01-10"), createdAt: new Date("2026-01-10"), groupId: "lod1" }] }),
+      post("running", { schedules: [{ id: "s", active: true, status: "PENDING", nextRunAt: new Date("2026-02-01T11:00:00Z"), type: "ONCE" }] }),
+    ]
+    const board = computeBoard(positions, groups, posts, now)
+    expect(board.employers.map((e) => e.employerName)).toEqual(["אלפא", "סלע"])
+    const sela = board.employers[1]
+    expect(sela.positions.map((p) => p.positionId)).toEqual(["never", "pub-old", "pub-new", "running"])
+    expect(sela.positions[3].nextRunAt).toBe("2026-02-01T11:00:00.000Z")
+    expect(board.summary).toMatchObject({ unpublished: 3, published: 2, inProgress: 1, publishedThisWeek: 0 })
+  })
+
+  it("פוסט עם קבוצות ידניות (suggestedGroupIds) גובר על הבחירה האוטומטית", () => {
+    const board = computeBoard([position("p1", "נהג", "לוד")], groups, [post("p1", { suggestedGroupIds: JSON.stringify(["haifa1"]) })], now)
+    const entry = board.employers[0].positions[0]
+    expect(entry.groups.map((g) => g.id)).toEqual(["haifa1"])
+    expect(entry.groupsOverridden).toBe(true)
+  })
+
+  it("מצב PUBLISHED גם כשיש תזמון מחזורי פעיל אחרי הצלחה", () => {
+    const posts = [post("p1", {
+      publishLogs: [{ status: "SUCCESS", completedAt: new Date("2026-01-31"), createdAt: new Date("2026-01-31"), groupId: "lod1" }],
+      schedules: [{ id: "s", active: true, status: "PENDING", nextRunAt: new Date("2026-02-02"), type: "RECURRING" }],
+    })]
+    const entry = computeBoard([position("p1", "נהג", "לוד")], groups, posts, now).employers[0].positions[0]
+    expect(entry.state).toBe("PUBLISHED")
+    expect(entry.hasRecurring).toBe(true)
+  })
+})
+
+describe("parseGroupIds", () => {
+  it("מתמודד עם JSON שבור/לא מערך", () => {
+    expect(parseGroupIds(null)).toBeNull()
+    expect(parseGroupIds("{")).toBeNull()
+    expect(parseGroupIds('{"a":1}')).toBeNull()
+    expect(parseGroupIds('["a",1,"b"]')).toEqual(["a", "b"])
+  })
+})

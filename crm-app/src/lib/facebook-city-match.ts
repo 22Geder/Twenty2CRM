@@ -2,7 +2,7 @@
 // נשען על מאגר שמות היישובים הקיים (israel-locations-complete.ts) כדי לא לשכפל מאגר ערים - אך עם לוגיקת התאמה
 // עצמאית (ראה הערה למטה).
 
-import { ALL_ISRAEL_LOCALITIES } from "./israel-locations-complete"
+import { ALL_ISRAEL_LOCALITIES, ISRAELI_CITIES } from "./israel-locations-complete"
 
 // יישובים בני פחות מ-3 תווים (לדוגמה שכונות באר-שבע המקוננות כאותיות בודדות: "ט", "י", "יא") אינם שמות עיר
 // שמישים לזיהוי - כמעט כל טקסט עברי "מכיל" את האות "י" או "ט", מה שגרם בפועל ל-40% מהקבוצות להיתייג לעיר שגויה.
@@ -22,13 +22,27 @@ const PREFIX_PATTERN = `(?:[${HEBREW_PREFIX_PARTICLES}]{0,3})`
 // לכל יישוב - ביטוי רגולרי עם גבולות מילה (lookaround על \p{L}/\p{N}) כדי שהעיר תזוהה רק כמילה/ביטוי שלמים
 // בטקסט (למשל "דן" יזוהה רק כמילה עצמאית, לא כחלק מתוך מילה ארוכה יותר), אך עם הקלה למילות יחס נדבקות -
 // נבנה פעם אחת בטעינת המודול.
-const CANDIDATE_PATTERNS: Array<{ name: string; pattern: RegExp }> = ALL_ISRAEL_LOCALITIES
-  .filter((name) => name.length >= MIN_LOCALITY_LENGTH)
-  .sort((a, b) => b.length - a.length)
-  .map((name) => ({
-    name,
-    pattern: new RegExp(`(?<![\\p{L}\\p{N}])${PREFIX_PATTERN}${escapeRegExp(name)}(?![\\p{L}\\p{N}])`, "u"),
-  }))
+// שמות עיר שהם גם מילה עברית רגילה - נדרש הקשר שולל כדי לא לזהות אותם בטעות ("אזור" היא עיר ליד חולון,
+// אבל "אזור תעשייה"/"אזור המרכז" אינם העיר).
+const AMBIGUOUS_CITY_LOOKAHEAD: Record<string, string> = {
+  "אזור": "(?!\\s*(?:ה?תעשי|ה?מרכז|ה?צפון|ה?דרום|ה?שרון|ה?שפלה|ה?גליל|ה?נגב|ירושלים|חיפה|תל))",
+}
+
+function buildPatterns(names: string[]): Array<{ name: string; pattern: RegExp }> {
+  return [...new Set(names)]
+    .filter((name) => name.length >= MIN_LOCALITY_LENGTH)
+    .sort((a, b) => b.length - a.length)
+    .map((name) => ({
+      name,
+      pattern: new RegExp(`(?<![\\p{L}\\p{N}])${PREFIX_PATTERN}${escapeRegExp(name)}(?![\\p{L}\\p{N}])${AMBIGUOUS_CITY_LOOKAHEAD[name] ?? ""}`, "u"),
+    }))
+}
+
+// שתי שכבות: קודם ערים אמיתיות, ורק אם לא נמצאה עיר - כל היישובים (כולל שכונות ואזורי תעשייה).
+// הסיבה: המאגר כולל שמות שכונה גנריים ("אזור תעשייה", "מרינה"), וב"לוד - אזור תעשייה" הביטוי הארוך היה
+// מנצח את העיר. למשרות ולקבוצות העיר היא מה שחשוב - השכונה רק כשאין משהו טוב יותר.
+const CITY_PATTERNS = buildPatterns([...ISRAELI_CITIES.major, ...ISRAELI_CITIES.medium, ...ISRAELI_CITIES.development, ...ISRAELI_CITIES.additional])
+const CANDIDATE_PATTERNS = buildPatterns(ALL_ISRAEL_LOCALITIES)
 
 /**
  * מזהה יישוב ישראלי מוכר בתוך טקסט חופשי (שם קבוצת פייסבוק / שדה location של משרה), כביטוי עצמאי בגבולות מילה.
@@ -36,6 +50,9 @@ const CANDIDATE_PATTERNS: Array<{ name: string; pattern: RegExp }> = ALL_ISRAEL_
  */
 export function detectIsraeliCityInText(text: string | null | undefined): string | null {
   if (!text || !text.trim()) return null
+  for (const { name, pattern } of CITY_PATTERNS) {
+    if (pattern.test(text)) return name
+  }
   for (const { name, pattern } of CANDIDATE_PATTERNS) {
     if (pattern.test(text)) return name
   }

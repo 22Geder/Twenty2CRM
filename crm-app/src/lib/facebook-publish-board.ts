@@ -8,7 +8,7 @@ import { planMultiPostBatches, BATCH_STAGGER_MINUTES, type PlannedMultiBatch } f
 import { remainingQuotaToday, shiftTime } from "@/lib/facebook-schedule-create"
 import { generateJobPostContent } from "@/lib/facebook-job-post"
 import { detectIsraeliCityInText } from "@/lib/facebook-city-match"
-import { computeBoard, type Board, type BoardGroupInput, type BoardPostInput, type BoardPositionInput } from "@/lib/facebook-publish-board-core"
+import { computeBoard, pickAutopilotCandidates, type Board, type BoardGroupInput, type BoardPostInput, type BoardPositionInput } from "@/lib/facebook-publish-board-core"
 
 const positionSelect = {
   id: true, title: true, description: true, location: true, createdAt: true,
@@ -186,4 +186,45 @@ export async function publishPositions(userId: string, input: PublishPositionsIn
     estimatedDays: new Set(batches.map((b) => b.dayIndex)).size,
     firstRunAt: firstRun ? firstRun.toISOString() : null,
   }
+}
+
+export type AutopilotRunResult =
+  | { enqueued: true; positionId: string; title: string; groupCount: number; scheduleCount: number }
+  | { enqueued: false; reason: "DISABLED" | "NOT_CONNECTED" | "NO_OWNER" | "QUEUE_BUSY" | "NO_QUOTA" | "NOTHING_TO_PUBLISH" }
+
+/**
+ * טייס אוטומטי - נקרא מהקרון כשאין תזמון שממתין לריצה.
+ * לוקח משרה אחת מהלוח (חדשה שטרם פורסמה קודם, אחרת זו שפורסמה הכי מזמן ועברו לפחות X ימים) ויוצר לה תזמון "עכשיו"
+ * לקבוצות הרלוונטיות בלבד. כל התקרות (15 קבוצות/פוסט, 120/יום, מרווחים) נאכפות ע"י planMultiPostBatches והקרון עצמו.
+ * עבודה ידנית תמיד קודמת: אם יש תזמון חי שממתין - הטייס לא נוגע.
+ */
+export async function runAutopilot(now: Date = new Date()): Promise<AutopilotRunResult> {
+  const settings = await prisma.facebookModuleSettings.findFirst()
+  if (!settings || !settings.active || !settings.autopilotEnabled) return { enqueued: false, reason: "DISABLED" }
+
+  const account = await prisma.facebookAccount.findFirst({ select: { status: true, connectedById: true } })
+  if (!account || account.status !== "CONNECTED") return { enqueued: false, reason: "NOT_CONNECTED" }
+
+  const ownerId =
+    account.connectedById ??
+    (await prisma.user.findFirst({ where: { role: "ADMIN", active: true }, select: { id: true }, orderBy: { createdAt: "asc" } }))?.id ?? null
+  if (!ownerId) return { enqueued: false, reason: "NO_OWNER" }
+
+  // תור ידני/קיים שעדיין לא הסתיים - לא מוסיפים עליו
+  const busy = await prisma.facebookSchedule.count({
+    where: { active: true, status: { in: ["PENDING", "RUNNING"] }, nextRunAt: { lte: new Date(now.getTime() + 60 * 60 * 1000) } },
+  })
+  if (busy > 0) return { enqueued: false, reason: "QUEUE_BUSY" }
+
+  const remaining = await remainingQuotaToday()
+  if (remaining <= 0) return { enqueued: false, reason: "NO_QUOTA" }
+
+  const board = await buildBoard(ownerId)
+  const [candidate] = pickAutopilotCandidates(board, { now, republishAfterDays: settings.autopilotRepublishAfterDays, maxPositions: 1 })
+  await prisma.facebookModuleSettings.update({ where: { id: settings.id }, data: { autopilotLastRunAt: now } })
+  if (!candidate) return { enqueued: false, reason: "NOTHING_TO_PUBLISH" }
+
+  const result = await publishPositions(ownerId, { positionIds: [candidate.positionId], mode: "NOW" })
+  if ("error" in result) return { enqueued: false, reason: "NOTHING_TO_PUBLISH" }
+  return { enqueued: true, positionId: candidate.positionId, title: candidate.title, groupCount: result.groupCount, scheduleCount: result.scheduleCount }
 }

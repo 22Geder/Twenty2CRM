@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { computeBoard, selectGroupsForPosition, parseGroupIds, type BoardGroupInput, type BoardPositionInput, type BoardPostInput } from "../facebook-publish-board-core"
+import { computeBoard, selectGroupsForPosition, parseGroupIds, pickAutopilotCandidates, type BoardGroupInput, type BoardPositionInput, type BoardPostInput } from "../facebook-publish-board-core"
 
 const group = (id: string, city: string | null, extra: Partial<BoardGroupInput> = {}): BoardGroupInput => ({
   id, name: `דרושים ${city ?? "ארצי"} ${id}`, city, isJobRelated: true, category: "GENERAL", active: true, ...extra,
@@ -102,5 +102,39 @@ describe("parseGroupIds", () => {
     expect(parseGroupIds("{")).toBeNull()
     expect(parseGroupIds('{"a":1}')).toBeNull()
     expect(parseGroupIds('["a",1,"b"]')).toEqual(["a", "b"])
+  })
+})
+
+describe("pickAutopilotCandidates", () => {
+  const now = new Date("2026-02-01T10:00:00Z")
+  const positions = [
+    position("old-never", "א", "לוד", { id: "e1", name: "סלע" }, "2026-01-01"),
+    position("new-never", "ב", "לוד", { id: "e2", name: "אלפא" }, "2026-01-30"),
+    position("pub-recent", "ג", "לוד", { id: "e1", name: "סלע" }, "2026-01-02"),
+    position("pub-stale", "ד", "לוד", { id: "e1", name: "סלע" }, "2026-01-03"),
+    position("pub-oldest", "ה", "לוד", { id: "e1", name: "סלע" }, "2026-01-04"),
+    position("queued", "ו", "לוד", { id: "e1", name: "סלע" }, "2026-01-31"),
+    position("no-groups", "ז", null, { id: "e1", name: "סלע" }, "2026-02-01"),
+  ]
+  const posts = [
+    post("pub-recent", { publishLogs: [{ status: "SUCCESS", completedAt: new Date("2026-01-31"), createdAt: new Date("2026-01-31"), groupId: "lod1" }] }),
+    post("pub-stale", { publishLogs: [{ status: "SUCCESS", completedAt: new Date("2026-01-25"), createdAt: new Date("2026-01-25"), groupId: "lod1" }] }),
+    post("pub-oldest", { publishLogs: [{ status: "SUCCESS", completedAt: new Date("2026-01-15"), createdAt: new Date("2026-01-15"), groupId: "lod1" }] }),
+    post("queued", { schedules: [{ id: "s", active: true, status: "PENDING", nextRunAt: new Date("2026-02-01T11:00:00Z"), type: "ONCE" }] }),
+  ]
+  const board = computeBoard(positions, groups, posts, now)
+
+  it("משרה חדשה שטרם פורסמה תמיד ראשונה; אחריה משרות שפורסמו הכי מזמן; מדלג על תור חי, טרי וללא קבוצות", () => {
+    const picked = pickAutopilotCandidates(board, { now, republishAfterDays: 3, maxPositions: 10 })
+    expect(picked.map((p) => p.positionId)).toEqual(["new-never", "old-never", "pub-oldest", "pub-stale"])
+  })
+
+  it("ברירת מחדל: משרה אחת לכל תקתוק", () => {
+    expect(pickAutopilotCandidates(board, { now }).map((p) => p.positionId)).toEqual(["new-never"])
+  })
+
+  it("מחזיר ריק כשהכל טרי / בתור / בלי קבוצות", () => {
+    const quiet = computeBoard([positions[2], positions[5], positions[6]], groups, posts, now)
+    expect(pickAutopilotCandidates(quiet, { now, republishAfterDays: 3 })).toEqual([])
   })
 })

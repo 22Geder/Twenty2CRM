@@ -196,7 +196,8 @@ export function computeBoard(positions: BoardPositionInput[], groups: BoardGroup
     employer.positions.push(boardPosition)
   }
 
-  // סדר בתוך מעסיק: טרם פורסם (ישן קודם) -> פורסם (הכי ישן קודם - "מגיע לו" שוב) -> בתהליך -> בלי קבוצות
+  // סדר בתוך מעסיק: טרם פורסם (**החדשה ביותר קודם** - משרה חדשה תמיד צפה למעלה) -> פורסם (הכי ישן קודם - "מגיע לו" שוב)
+  // -> בתהליך -> בלי קבוצות
   const stateRank: Record<PositionPublishState, number> = { NEVER: 0, PUBLISHED: 1, IN_PROGRESS: 2, NO_GROUPS: 3 }
   const employers = [...employerMap.values()]
   for (const employer of employers) {
@@ -204,15 +205,49 @@ export function computeBoard(positions: BoardPositionInput[], groups: BoardGroup
       const rank = stateRank[a.state] - stateRank[b.state]
       if (rank !== 0) return rank
       if (a.state === "PUBLISHED") return (a.lastPublishedAt ?? "").localeCompare(b.lastPublishedAt ?? "")
-      return a.createdAt.localeCompare(b.createdAt)
+      return b.createdAt.localeCompare(a.createdAt)
     })
   }
+  // מעסיקים: מי שיש לו משרה חדשה שטרם פורסמה - ראשון; אח"כ לפי כמות טרם-פורסם; אח"כ שם
+  const newestUnpublished = (e: BoardEmployer) => e.positions.reduce((max, p) => (p.state === "NEVER" && p.createdAt > max ? p.createdAt : max), "")
   employers.sort((a, b) => {
+    const newest = newestUnpublished(b).localeCompare(newestUnpublished(a))
+    if (newest !== 0) return newest
     if (b.unpublishedCount !== a.unpublishedCount) return b.unpublishedCount - a.unpublishedCount
     return a.employerName.localeCompare(b.employerName, "he")
   })
 
   return { summary, employers }
+}
+
+export type AutopilotOptions = {
+  now?: Date
+  /** אחרי כמה ימים מותר לפרסם שוב משרה שכבר פורסמה (ברירת מחדל 3) */
+  republishAfterDays?: number
+  /** כמה משרות להחזיר לכל היותר (ברירת מחדל 1 - משרה אחת לכל תקתוק של הקרון) */
+  maxPositions?: number
+}
+
+/**
+ * בחירת המשרות הבאות לטייס האוטומטי, מתוך הלוח:
+ * 1. משרות שטרם פורסמו - החדשה ביותר קודם (משרה חדשה שעולה למערכת מתפרסמת ראשונה).
+ * 2. אחר כך משרות שפורסמו - מי שפורסם הכי מזמן קודם, ורק אם עברו לפחות republishAfterDays ימים.
+ * משרות בלי קבוצות רלוונטיות או עם תזמון חי (ידני/אוטומטי) מדולגות - לא מכפילים פרסום.
+ */
+export function pickAutopilotCandidates(board: Board, options: AutopilotOptions = {}): BoardPosition[] {
+  const now = options.now ?? new Date()
+  const republishAfterMs = (options.republishAfterDays ?? 3) * 24 * 60 * 60 * 1000
+  const maxPositions = options.maxPositions ?? 1
+
+  const all = board.employers.flatMap((e) => e.positions)
+  const fresh = all
+    .filter((p) => p.state === "NEVER" && p.groups.length > 0 && !p.nextRunAt)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  const due = all
+    .filter((p) => p.state === "PUBLISHED" && p.groups.length > 0 && !p.nextRunAt && p.lastPublishedAt !== null && now.getTime() - new Date(p.lastPublishedAt).getTime() >= republishAfterMs)
+    .sort((a, b) => (a.lastPublishedAt ?? "").localeCompare(b.lastPublishedAt ?? ""))
+
+  return [...fresh, ...due].slice(0, maxPositions)
 }
 
 export const BOARD_STATE_LABEL: Record<PositionPublishState, string> = {

@@ -172,7 +172,7 @@ export default function FacebookPublishBoardPage() {
     <div className="space-y-6 pb-28">
       <PageIntro
         title="לוח פרסום לפי מעסיק ומשרה"
-        description={`כל משרה פעילה מוכנה לפרסום עם כל קבוצות הדרושים של העיר שלה. עד ${MAX_GROUPS_PER_POST} קבוצות לפוסט ועד ${MAX_POSTS_PER_DAY} פרסומים ביום - המערכת מפזרת אוטומטית.`}
+        description={`כל משרה פעילה מוכנה לפרסום עם כל קבוצות הדרושים של העיר שלה. משרות חדשות תמיד למעלה - הטייס האוטומטי מפרסם אותן ראשונות ואז את השאר. עד ${MAX_GROUPS_PER_POST} קבוצות לפוסט ועד ${MAX_POSTS_PER_DAY} פרסומים ביום - המערכת מפזרת אוטומטית.`}
         actions={<Button variant="outline" size="sm" onClick={load}><RotateCcw className="h-3.5 w-3.5" /> רענון</Button>}
       />
 

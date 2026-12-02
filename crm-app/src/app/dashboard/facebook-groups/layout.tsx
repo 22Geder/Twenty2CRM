@@ -4,6 +4,7 @@ import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { Facebook } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { AutopilotBanner } from "@/components/facebook/autopilot-banner"
 
 const TABS = [
   { href: "/dashboard/facebook-groups", label: "סקירה", exact: true },
@@ -51,6 +52,8 @@ export default function FacebookGroupsLayout({ children }: { children: React.Rea
           )
         })}
       </nav>
+
+      <AutopilotBanner />
 
       {children}
     </div>

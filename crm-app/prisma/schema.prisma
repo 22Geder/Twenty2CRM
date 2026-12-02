@@ -815,5 +815,10 @@ model FacebookModuleSettings {
   delayMaxSeconds       Int      @default(180)
   maxGroupsPerRun       Int      @default(15)
   maxRunDurationMinutes Int      @default(20)
+  // טייס אוטומטי (facebook-autopilot.ts): כשאין תור ממתין ונותרה מכסה, הקרון מפרסם לבד את המשרה הבאה מהלוח -
+  // משרות חדשות קודם, אח"כ משרות שפורסמו הכי מזמן. תקרות 15/120 נשמרות תמיד.
+  autopilotEnabled            Boolean   @default(true)
+  autopilotRepublishAfterDays Int       @default(3) // לא מפרסמים שוב אותה משרה לפני שעברו X ימים
+  autopilotLastRunAt          DateTime?
   updatedAt             DateTime @updatedAt
 }

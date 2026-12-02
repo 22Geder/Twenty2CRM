@@ -12,6 +12,8 @@ export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
 const headers = { "Cache-Control": "private, no-store" }
+// אחרי כמה כישלונות לאותה קבוצה באותו תזמון מוותרים עליה (מונע לולאת ניסיונות אינסופית מול פייסבוק).
+const MAX_ATTEMPTS_PER_GROUP = 2
 
 function isAuthorizedCron(request: NextRequest): boolean {
   const expected = process.env.CRON_SECRET
@@ -98,11 +100,15 @@ export async function GET(request: NextRequest) {
 
   // קבוצות שעוד לא עברו בהצלחה ב-runId הזה (מאפשר המשכיות אם ריצה קודמת נעצרה באמצע)
   const alreadyLogged = await prisma.facebookPublishLog.findMany({
-    where: { scheduleId: schedule.id, status: "SUCCESS" },
-    select: { groupId: true },
+    where: { scheduleId: schedule.id, status: { in: ["SUCCESS", "FAILED"] } },
+    select: { groupId: true, status: true },
   })
-  const alreadyPublishedGroupIds = new Set(alreadyLogged.map((l) => l.groupId))
-  const pendingGroupIds = allGroupIds.filter((id) => !alreadyPublishedGroupIds.has(id))
+  const alreadyPublishedGroupIds = new Set(alreadyLogged.filter((l) => l.status === "SUCCESS").map((l) => l.groupId))
+  // קבוצה שנכשלה MAX_ATTEMPTS_PER_GROUP פעמים נזנחת - אחרת התזמון ינסה אותה כל 10 דקות לנצח ויחסום את כל התור.
+  const failureCounts = new Map<string, number>()
+  for (const log of alreadyLogged) if (log.status === "FAILED") failureCounts.set(log.groupId, (failureCounts.get(log.groupId) ?? 0) + 1)
+  const givenUpGroupIds = new Set(allGroupIds.filter((id) => !alreadyPublishedGroupIds.has(id) && (failureCounts.get(id) ?? 0) >= MAX_ATTEMPTS_PER_GROUP))
+  const pendingGroupIds = allGroupIds.filter((id) => !alreadyPublishedGroupIds.has(id) && !givenUpGroupIds.has(id))
 
   const groupsThisRun = pendingGroupIds.slice(0, Math.min(maxGroupsPerRun, remainingToday))
   const groups = await prisma.facebookGroup.findMany({ where: { id: { in: groupsThisRun }, active: true } })
@@ -166,7 +172,14 @@ export async function GET(request: NextRequest) {
   }
 
   const totalPublishedSoFar = alreadyPublishedGroupIds.size + successCount
-  const allDone = totalPublishedSoFar >= allGroupIds.length
+  // קבוצות שנכשלו גם בריצה הזו ונגמרו להן הניסיונות
+  for (const group of groups) {
+    if (!alreadyPublishedGroupIds.has(group.id) && (failureCounts.get(group.id) ?? 0) + 1 >= MAX_ATTEMPTS_PER_GROUP) {
+      const succeededNow = await prisma.facebookPublishLog.count({ where: { scheduleId: schedule.id, groupId: group.id, runId, status: "SUCCESS" } })
+      if (succeededNow === 0) givenUpGroupIds.add(group.id)
+    }
+  }
+  const allDone = totalPublishedSoFar + givenUpGroupIds.size >= allGroupIds.length
 
   if (blockedDetected) {
     await prisma.facebookAccount.update({ where: { id: account.id }, data: { status: "SUSPECTED_BLOCKED", isPublishing: false, publishingLockedAt: null } })
@@ -183,7 +196,14 @@ export async function GET(request: NextRequest) {
   if (allDone) {
     if (schedule.type === "ONCE") {
       await prisma.facebookSchedule.update({ where: { id: schedule.id }, data: { status: "COMPLETED" } })
-      await prisma.facebookPost.update({ where: { id: schedule.postId }, data: { status: successCount < groups.length ? "PARTIALLY_COMPLETED" : "COMPLETED" } })
+      const postStatus = totalPublishedSoFar === 0 ? "FAILED" : totalPublishedSoFar < allGroupIds.length ? "PARTIALLY_COMPLETED" : "COMPLETED"
+      await prisma.facebookPost.update({ where: { id: schedule.postId }, data: { status: postStatus } })
+      if (givenUpGroupIds.size > 0) {
+        await notifyAdmins(
+          "פרסום בפייסבוק הסתיים עם כישלונות",
+          `"${schedule.post.label || "פוסט"}": ${totalPublishedSoFar} מתוך ${allGroupIds.length} קבוצות פורסמו. ${givenUpGroupIds.size} קבוצות נכשלו ${MAX_ATTEMPTS_PER_GROUP} פעמים - ראה יומן פרסום.`
+        )
+      }
     } else {
       // RECURRING: מחשבים ביחס ל-now בסיום הריצה (לא ביחס ל-nextRunAt הקודם) - מונע drift
       const { computeNextRunAt } = await import("@/lib/facebook-schedule")

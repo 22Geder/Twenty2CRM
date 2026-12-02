@@ -136,6 +136,29 @@ export async function scrapeJoinedGroups(context: BrowserContext): Promise<Scrap
 
 export type PublishResult = { success: boolean; blocked?: boolean; error?: string }
 
+// וריאציות הטקסט שפייסבוק מציג על "פותח תיבת הפוסט" בקבוצה - משתנה לפי שפה, גרסת UI ומגדר המשתמש.
+const COMPOSER_TRIGGER_PATTERN =
+  /מה בא לך לכתוב|כתוב משהו|כתבי משהו|כתבו משהו|על מה את.? חושב|על מה אתה חושב|מה שלומך|צור פוסט|יצירת פוסט|כתיבת פוסט|write something|what'?s on your mind|create a public post|create post|write a public post|start a discussion|הצטרפ.? לשיחה|התחל.? דיון/i
+
+const NOT_MEMBER_PATTERN = /^(הצטרפות לקבוצה|הצטרף לקבוצה|הצטרפי לקבוצה|join group|join this group|ביטול בקשה|cancel request)$/i
+
+// אבחון קצר למקרה כישלון - ללא PII: רק URL (בלי query), כותרת הדף ומוני אלמנטים.
+async function describePageState(page: import("playwright").Page): Promise<string> {
+  try {
+    const url = page.url().split("?")[0]
+    const title = (await page.title()).slice(0, 60)
+    const [buttons, textboxes, dialogs, joinButtons] = await Promise.all([
+      page.locator('[role="button"]').count(),
+      page.locator('[role="textbox"], [contenteditable="true"]').count(),
+      page.locator('[role="dialog"]').count(),
+      page.getByRole("button", { name: NOT_MEMBER_PATTERN }).count(),
+    ])
+    return `url=${url} title="${title}" buttons=${buttons} textboxes=${textboxes} dialogs=${dialogs} joinButtons=${joinButtons}`
+  } catch {
+    return "state=unavailable"
+  }
+}
+
 // מפרסם פוסט טקסטואלי (+ מדיה אופציונלית) לקבוצה בודדת.
 export async function publishPostToGroup(
   context: BrowserContext,
@@ -147,14 +170,41 @@ export async function publishPostToGroup(
   try {
     await page.goto(groupUrl, { waitUntil: "domcontentloaded" })
     if (isBlockedIndicatorUrl(page.url())) return { success: false, blocked: true, error: "BLOCKED_INDICATOR" }
+    // הפיד והקומפוזר נטענים באיחור (hydration) - ממתינים לרגיעה קצרה ומבצעים גלילה קטנה שמעוררת טעינה.
+    await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => {})
+    await page.mouse.wheel(0, 300)
+    await page.waitForTimeout(1_200)
+    await page.mouse.wheel(0, -300)
 
-    // "מה בא לך לכתוב?" / "Write something..." - פותח את חלון יצירת הפוסט
-    const composerTrigger = page.getByText(/מה בא לך לכתוב|write something/i).first()
-    await composerTrigger.click({ timeout: 15_000 })
+    if (await page.getByRole("button", { name: NOT_MEMBER_PATTERN }).first().isVisible().catch(() => false)) {
+      return { success: false, error: "NOT_MEMBER: החשבון אינו חבר בקבוצה (או שהבקשה ממתינה לאישור)" }
+    }
 
-    const editor = page.getByRole("textbox").first()
+    // ניסיון 1: טקסט ה-placeholder; ניסיון 2: כפתור בשם תואם; ניסיון 3: כל role=button שהטקסט שלו תואם.
+    const candidates = [
+      page.getByText(COMPOSER_TRIGGER_PATTERN).first(),
+      page.getByRole("button", { name: COMPOSER_TRIGGER_PATTERN }).first(),
+      page.locator('[role="button"]').filter({ hasText: COMPOSER_TRIGGER_PATTERN }).first(),
+    ]
+    let opened = false
+    for (const candidate of candidates) {
+      if (!(await candidate.isVisible().catch(() => false))) continue
+      await candidate.scrollIntoViewIfNeeded().catch(() => {})
+      await candidate.click({ timeout: 8_000 }).catch(() => {})
+      if (await page.locator('[role="dialog"] [role="textbox"], [role="dialog"] [contenteditable="true"]').first().isVisible({ timeout: 6_000 }).catch(() => false)) {
+        opened = true
+        break
+      }
+    }
+    if (!opened) {
+      return { success: false, error: `COMPOSER_NOT_FOUND: לא נמצאה תיבת כתיבת פוסט. ${await describePageState(page)}` }
+    }
+
+    const editor = page.locator('[role="dialog"] [role="textbox"], [role="dialog"] [contenteditable="true"]').first()
     await editor.click()
-    await editor.fill(content)
+    // העורך של פייסבוק (Lexical) לא תמיד מגיב ל-fill() - insertText מדמה הקלדה אמיתית ועובד יציב יותר.
+    await page.keyboard.insertText(content)
+    await page.waitForTimeout(800)
 
     if (mediaFilePaths.length > 0) {
       const fileInput = page.locator('input[type="file"]').first()
@@ -162,15 +212,20 @@ export async function publishPostToGroup(
       await page.waitForTimeout(2_000)
     }
 
-    const postButton = page.getByRole("button", { name: /^(פרסם|post)$/i }).last()
+    const postButton = page.locator('[role="dialog"]').getByRole("button", { name: /^(פרסם|פרסום|post)$/i }).last()
+    await postButton.waitFor({ state: "visible", timeout: 10_000 })
     await postButton.click({ timeout: 15_000 })
-    await page.waitForTimeout(3_000)
+    // הצלחה = הדיאלוג נסגר; אם נשאר פתוח אחרי 15 שנ' - כנראה שגיאת פייסבוק (אישור מנהל/חסימה/שדה חובה).
+    const closed = await page.locator('[role="dialog"]').first().waitFor({ state: "hidden", timeout: 15_000 }).then(() => true).catch(() => false)
+    await page.waitForTimeout(2_000)
 
     if (isBlockedIndicatorUrl(page.url())) return { success: false, blocked: true, error: "BLOCKED_INDICATOR" }
+    if (!closed) return { success: false, error: `DIALOG_STILL_OPEN: הדיאלוג לא נסגר אחרי לחיצה על פרסם. ${await describePageState(page)}` }
 
     return { success: true }
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : "UNKNOWN_ERROR" }
+    const reason = error instanceof Error ? error.message.split("\n")[0] : "UNKNOWN_ERROR"
+    return { success: false, error: `${reason} | ${await describePageState(page)}` }
   } finally {
     await page.close()
   }

@@ -52,6 +52,7 @@ export default function LoginPage() {
   const [isLocked, setIsLocked] = useState(false)
   const [remainingAttempts, setRemainingAttempts] = useState<number | null>(null)
   const [showCinematicIntro, setShowCinematicIntro] = useState(false)
+  const [isAuthenticated, setIsAuthenticated] = useState(false)
   const [introPhase, setIntroPhase] = useState<0 | 1 | 2>(0)
   const [quoteIndex, setQuoteIndex] = useState(0)
   const [bgIndex, setBgIndex] = useState(0)
@@ -72,31 +73,36 @@ export default function LoginPage() {
   }, [])
 
   const finishIntroAndEnter = () => {
+    if (!isAuthenticated) {
+      setShowCinematicIntro(false)
+      return
+    }
     router.push("/dashboard")
     router.refresh()
   }
 
-  const triggerCinematicEntry = () => {
+  const triggerAuthenticatedCinematicEntry = () => {
+    setIsAuthenticated(true)
     setShowCinematicIntro(true)
     setIntroPhase(0)
   }
 
   useEffect(() => {
-    if (!showCinematicIntro) return
+    if (!showCinematicIntro || !isAuthenticated) return
 
     const phase1Timer = window.setTimeout(() => setIntroPhase(1), 1100)
-    const phase2Timer = window.setTimeout(() => setIntroPhase(2), 2500)
+    const phase2Timer = window.setTimeout(() => setIntroPhase(2), 2600)
     const navTimer = window.setTimeout(() => {
       router.push("/dashboard")
       router.refresh()
-    }, 3500)
+    }, 3800)
 
     return () => {
       window.clearTimeout(phase1Timer)
       window.clearTimeout(phase2Timer)
       window.clearTimeout(navTimer)
     }
-  }, [showCinematicIntro, router])
+  }, [showCinematicIntro, isAuthenticated, router])
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -137,7 +143,7 @@ export default function LoginPage() {
           return
         }
         
-        triggerCinematicEntry()
+        triggerAuthenticatedCinematicEntry()
       } else {
         // Login existing user
         const result = await signIn("credentials", {
@@ -175,7 +181,7 @@ export default function LoginPage() {
           return
         }
         
-        triggerCinematicEntry()
+        triggerAuthenticatedCinematicEntry()
       }
     } catch (error: any) {
       setIsLoading(false)
@@ -214,8 +220,8 @@ export default function LoginPage() {
         aria-hidden="true"
       />
 
-      {/* פתיח קולנועי אחרי התחברות מוצלחת */}
-      {showCinematicIntro && (
+      {/* פתיח קולנועי אחרי התחברות מוצלחת בלבד */}
+      {showCinematicIntro && isAuthenticated && (
         <div
           className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-slate-950 text-white px-6 overflow-hidden cinematic-overlay"
           role="dialog"
@@ -224,7 +230,7 @@ export default function LoginPage() {
         >
           {/* תמונת משרדים קולנועית ברקע הפתיח */}
           <div
-            className="absolute inset-0 bg-cover bg-center opacity-25 cinematic-zoom"
+            className="absolute inset-0 bg-cover bg-center opacity-20 cinematic-zoom"
             style={{ backgroundImage: `url('${activeOfficeBg}')` }}
             aria-hidden="true"
           />
@@ -232,47 +238,81 @@ export default function LoginPage() {
             className="absolute inset-0"
             style={{
               background:
-                "radial-gradient(circle at center, rgba(8, 145, 178, 0.18) 0%, rgba(2, 6, 23, 0.94) 70%)",
+                "radial-gradient(circle at center, rgba(8, 145, 178, 0.25) 0%, rgba(2, 6, 23, 0.96) 68%)",
+            }}
+            aria-hidden="true"
+          />
+
+          {/* רשת הייטק עדינה ברקע */}
+          <div
+            className="absolute inset-0 opacity-20 pointer-events-none"
+            style={{
+              backgroundImage:
+                "linear-gradient(rgba(56, 189, 248, 0.12) 1px, transparent 1px), linear-gradient(90deg, rgba(56, 189, 248, 0.12) 1px, transparent 1px)",
+              backgroundSize: "48px 48px",
             }}
             aria-hidden="true"
           />
 
           {/* פסי קולנוע עליון ותחתון */}
-          <div className="absolute top-0 inset-x-0 h-12 bg-black/80 border-b border-white/10" aria-hidden="true" />
+          <div className="absolute top-0 inset-x-0 h-12 bg-black/80 border-b border-white/10 flex items-center justify-center z-20" aria-hidden="true">
+            <span className="text-[11px] tracking-[0.28em] text-sky-400/80 font-semibold uppercase">
+              AUTHENTICATED • SYSTEM LAUNCH SEQUENCE
+            </span>
+          </div>
           <div className="absolute bottom-0 inset-x-0 h-16 bg-black/80 border-t border-white/10 flex items-center justify-between px-6 md:px-12 z-20">
             <div className="flex items-center gap-3 text-xs text-slate-400">
-              <span className="inline-block h-2 w-2 rounded-full bg-[#0891B2]" />
+              <span className="inline-block h-2 w-2 rounded-full bg-[#38BDF8]" />
               <span>22JOBS • גיוס ומערכות כוח אדם</span>
             </div>
             <button
               type="button"
               onClick={finishIntroAndEnter}
-              className="inline-flex items-center gap-2 text-xs font-semibold text-slate-300 hover:text-white bg-white/10 hover:bg-white/20 border border-white/15 rounded-full px-4 py-2 transition-colors"
+              className="inline-flex items-center gap-2 text-xs font-semibold text-slate-200 hover:text-white bg-white/10 hover:bg-white/20 border border-white/15 rounded-full px-4 py-2 transition-colors"
             >
               <span>דלג וכנס מיד למערכת</span>
               <ArrowLeft size={14} />
             </button>
           </div>
 
-          {/* תוכן הפתיח הקולנועי */}
-          <div className="relative z-10 max-w-3xl w-full text-center space-y-6">
-            <div className="mx-auto w-24 h-24 rounded-full bg-white p-2.5 shadow-lg flex items-center justify-center cinematic-logo-reveal">
-              <Image
-                src="/logo-22jobs-clean.png"
-                alt="22JOBS Logo"
-                width={120}
-                height={120}
-                className="object-contain w-full h-full"
-                priority
+          {/* תוכן הפתיח הקולנועי עם לוגו 3D מסתובב */}
+          <div className="relative z-10 max-w-3xl w-full text-center space-y-7">
+            {/* מעטפת לוגו מסתובב בסגנון כניסה למשחק / מערכת עילית */}
+            <div className="relative mx-auto w-44 h-44 flex items-center justify-center game-portal-scene">
+              {/* הילה חיצונית */}
+              <div
+                className="absolute inset-0 rounded-full blur-2xl opacity-60"
+                style={{
+                  background: "radial-gradient(circle, rgba(56, 189, 248, 0.55) 0%, rgba(8, 145, 178, 0.15) 65%, transparent 100%)",
+                }}
+                aria-hidden="true"
               />
+              {/* טבעת חיצונית מסתובבת */}
+              <div className="absolute inset-0 rounded-full border-2 border-dashed border-sky-400/50 orbit-ring-cw" aria-hidden="true" />
+              {/* טבעת שנייה מסתובבת בכיוון הפוך */}
+              <div className="absolute inset-3 rounded-full border-2 border-t-sky-300 border-e-cyan-500/70 border-b-transparent border-s-transparent orbit-ring-ccw" aria-hidden="true" />
+              {/* טבעת שלישית פנימית */}
+              <div className="absolute inset-6 rounded-full border border-sky-400/35 orbit-ring-tilt" aria-hidden="true" />
+
+              {/* ליבת הלוגו המסתובבת בתלת-ממד */}
+              <div className="relative w-28 h-28 rounded-full bg-white p-3 shadow-2xl border-2 border-sky-300/80 flex items-center justify-center logo-3d-spin">
+                <Image
+                  src="/logo-22jobs-clean.png"
+                  alt="22JOBS Logo"
+                  width={130}
+                  height={130}
+                  className="object-contain w-full h-full"
+                  priority
+                />
+              </div>
             </div>
 
-            <div className="space-y-3">
+            <div className="space-y-2">
               <p className="text-xs md:text-sm font-semibold tracking-widest uppercase text-[#38BDF8] cinematic-step-1">
                 {activeQuote.eyebrow}
               </p>
 
-              <div className="text-sm md:text-base font-semibold text-slate-300 cinematic-step-1">
+              <div className="text-base md:text-lg font-bold text-slate-200 cinematic-step-1">
                 22JOBS — גיוס ומערכות כוח אדם
               </div>
             </div>
@@ -280,7 +320,7 @@ export default function LoginPage() {
             <div className="min-h-[120px] flex flex-col items-center justify-center px-2">
               {introPhase === 0 && (
                 <h2 className="text-2xl md:text-4xl font-bold leading-tight text-white cinematic-text-fade">
-                  ברוכים הבאים למרכז השליטה של 22JOBS
+                  אימות הושלם בהצלחה • פותח מרכז שליטה
                 </h2>
               )}
               {introPhase >= 1 && (
@@ -296,12 +336,14 @@ export default function LoginPage() {
             </div>
 
             {/* פס התקדמות קולנועי */}
-            <div className="max-w-md mx-auto pt-4 space-y-2">
-              <div className="h-1 w-full bg-white/15 rounded-full overflow-hidden">
-                <div className="h-full bg-[#0891B2] rounded-full cinematic-progress" />
+            <div className="max-w-md mx-auto pt-2 space-y-2">
+              <div className="h-1.5 w-full bg-white/15 rounded-full overflow-hidden p-0.5">
+                <div className="h-full bg-[#38BDF8] rounded-full cinematic-progress" />
               </div>
-              <p className="text-xs text-slate-400">
-                {introPhase < 2 ? "מכין סביבת גיוס חכמה..." : "נכנס למערכת..."}
+              <p className="text-xs text-slate-400 font-semibold tracking-wide">
+                {introPhase === 0 && "טוען פרופיל הרשאות ומנוע AI..."}
+                {introPhase === 1 && "מסנכרן משרות, מעסיקים ומועמדים..."}
+                {introPhase === 2 && "נכנס למערכת 22JOBS..."}
               </p>
             </div>
           </div>
@@ -346,18 +388,9 @@ export default function LoginPage() {
 
           {/* כרטיס ציטוט מתחלף גם בדף הכניסה */}
           <div className="hidden sm:block max-w-xl mx-auto lg:mx-0 rounded-2xl bg-slate-900/65 backdrop-blur-md border border-white/15 p-5 text-start">
-            <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[#38BDF8] mb-1.5">
-              <span className="flex items-center gap-2">
-                <Sparkles size={14} />
-                <span>השראה יומית לצוות הגיוס</span>
-              </span>
-              <button
-                type="button"
-                onClick={triggerCinematicEntry}
-                className="text-xs text-slate-300 hover:text-white underline underline-offset-4 transition-colors"
-              >
-                הצג תצוגה מקדימה של הפתיח
-              </button>
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#38BDF8] mb-1.5">
+              <Sparkles size={14} />
+              <span>השראה יומית לצוות הגיוס</span>
             </div>
             <p className="text-base font-semibold text-white">
               &ldquo;{activeQuote.headline}&rdquo;
@@ -579,6 +612,52 @@ export default function LoginPage() {
         .cinematic-logo-reveal {
           animation: cinematic-text-key 0.4s ease-out forwards;
         }
+        .game-portal-scene {
+          perspective: 900px;
+        }
+        @keyframes orbit-cw {
+          0% { transform: rotate(0deg) scale(0.96); }
+          50% { transform: rotate(180deg) scale(1.03); }
+          100% { transform: rotate(360deg) scale(0.96); }
+        }
+        @keyframes orbit-ccw {
+          0% { transform: rotate(360deg); }
+          100% { transform: rotate(0deg); }
+        }
+        @keyframes orbit-tilt {
+          0% { transform: rotateX(55deg) rotateZ(0deg); }
+          100% { transform: rotateX(55deg) rotateZ(360deg); }
+        }
+        @keyframes logo-3d-key {
+          0% {
+            opacity: 0;
+            transform: scale(0.55) rotateY(-180deg);
+          }
+          35% {
+            opacity: 1;
+            transform: scale(1.06) rotateY(0deg);
+          }
+          70% {
+            transform: scale(1) rotateY(360deg);
+          }
+          100% {
+            opacity: 1;
+            transform: scale(1.02) rotateY(360deg);
+          }
+        }
+        .orbit-ring-cw {
+          animation: orbit-cw 4s linear infinite;
+        }
+        .orbit-ring-ccw {
+          animation: orbit-ccw 2.4s linear infinite;
+        }
+        .orbit-ring-tilt {
+          animation: orbit-tilt 3s linear infinite;
+        }
+        .logo-3d-spin {
+          transform-style: preserve-3d;
+          animation: logo-3d-key 2.6s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
         .cinematic-step-1 {
           animation: cinematic-text-key 0.5s ease-out forwards;
         }
@@ -587,13 +666,17 @@ export default function LoginPage() {
           100% { width: 100%; }
         }
         .cinematic-progress {
-          animation: cinematic-progress-key 3.4s linear forwards;
+          animation: cinematic-progress-key 3.6s linear forwards;
         }
         @media (prefers-reduced-motion: reduce) {
           .office-pan-bg,
           .cinematic-zoom,
           .cinematic-text-fade,
           .cinematic-logo-reveal,
+          .orbit-ring-cw,
+          .orbit-ring-ccw,
+          .orbit-ring-tilt,
+          .logo-3d-spin,
           .cinematic-step-1 {
             animation: none !important;
           }

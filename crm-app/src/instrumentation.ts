@@ -143,11 +143,34 @@ export async function register() {
       }
     });
 
+    // 📘 פרסום אוטומטי בקבוצות פייסבוק - כל 10 דקות, ריצה אחת מטפלת ב-schedule אחד שהגיע זמנו
+    // (עד 15 קבוצות לריצה, עד 120 פוסטים ביום, השהיה אנושית בין קבוצות - ראה api/cron/facebook-publish)
+    cron.schedule('*/10 * * * *', async () => {
+      try {
+        const response = await fetch(`${baseUrl}/api/cron/facebook-publish`, {
+          method: 'GET',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(process.env.CRON_SECRET ? { 'X-Cron-Secret': process.env.CRON_SECRET } : {}),
+          },
+        });
+        const result = await response.json();
+        if (result.scheduleId) {
+          console.log(`📘 Facebook publish: ${result.successCount} published, ${result.remainingGroups ?? 0} remaining${result.blocked ? ' (BLOCKED - paused)' : ''}`);
+        } else if (result.error) {
+          console.error(`❌ Facebook publish cron rejected: ${result.error}`);
+        }
+      } catch (error) {
+        console.error('❌ Failed to run Facebook publish cron:', error);
+      }
+    });
+
     console.log('✅ Cron jobs scheduled:');
     console.log('   📅 Interview reminders: Every day at 7:00 AM (Israel time)');
     console.log('   🔄 In-process updates: Every 4 hours (8:00, 12:00, 16:00, 20:00)');
     console.log('   ⏰ Weekly process check: Every Monday at 9:00 AM (Israel time)');
     console.log('   📣 WhatsApp outreach queue: Every 5 minutes');
     console.log('   📧 Email outreach queue: Every minute (8:00-19:00 work/break schedule)');
+    console.log('   📘 Facebook group publish: Every 10 minutes (one due schedule per run, 15 groups / 120 posts-per-day caps)');
   }
 }

@@ -250,9 +250,20 @@ export async function POST(request: NextRequest) {
     })
   } catch (err) {
     console.error("[client-leads/discover] error:", err)
-    const msg = err instanceof Error && err.message.includes("חסר SERPER_API_KEY")
-      ? err.message
-      : "שגיאה בהרצת הגילוי האוטומטי"
-    return NextResponse.json({ error: msg }, { status: 500 })
+    const rawMsg = err instanceof Error ? err.message : ""
+    if (rawMsg.includes("חסר SERPER_API_KEY")) {
+      return NextResponse.json({ error: rawMsg, code: "NO_API_KEY" }, { status: 400 })
+    }
+    if (rawMsg.startsWith("GEMINI_SEARCH_FAILED:")) {
+      return NextResponse.json(
+        {
+          error: "שגיאה בחיפוש דרך Gemini AI (ייתכן מגבלת מכסה או מודל — מומלץ להגדיר גם SERPER_API_KEY)",
+          code: "GEMINI_SEARCH_FAILED",
+          detail: rawMsg.slice(0, 220),
+        },
+        { status: 502 }
+      )
+    }
+    return NextResponse.json({ error: "שגיאה בהרצת הגילוי האוטומטי", code: "DISCOVER_ERROR" }, { status: 500 })
   }
 }

@@ -294,78 +294,123 @@ ${JSON.stringify(compactHits)}`
 
 /**
  * Fallback אוטונומי מלא כשאין SERPER_API_KEY:
- * משתמש ב-Gemini עם Google Search Grounding (חיפוש חי בגוגל מתוך Gemini API שכבר מחובר במערכת).
+ * משתמש ב-Gemini עם Google Search Grounding (חיפוש חי בגוגל מתוך Gemini API שכבר מחובר במערכת),
+ * ובמידת הצורך משלים מיילים/טלפונים בסריקה בטוחה של אתרי החברות שנמצאו.
  */
 async function discoverViaGeminiSearchGrounding(
   req: DiscoveryRequest,
   queries: string[],
   geminiApiKey: string
 ): Promise<DiscoveredLead[]> {
-  const modelName = process.env.GEMINI_MODEL || "gemini-2.5-flash"
+  const candidateModels = Array.from(
+    new Set([
+      "gemini-2.5-flash",
+      "gemini-2.0-flash",
+      (process.env.GEMINI_MODEL || "").trim(),
+    ].filter(Boolean))
+  )
+
   const limit = Math.min(Math.max(req.limit || 15, 5), 25)
   const modeDesc =
     req.mode === "facebook_hiring"
-      ? "חפש בפייסבוק (facebook.com) פוסטים ציבוריים של חברות ומגייסים בישראל שמפרסמים דרושים"
+      ? "חפש בפייסבוק (facebook.com) ובגוגל פוסטים ומודעות ציבוריות של חברות פרטיות בישראל שמפרסמות דרושים"
       : req.mode === "company_lookup"
         ? `חפש מידע על החברה "${req.query || ""}" בישראל — אתר רשמי, פוסטי דרושים בפייסבוק, מייל HR וטלפון`
         : "חפש אתרי חברות פרטיות מגייסות בישראל (co.il) עם משרות פתוחות"
 
   const prompt = `${modeDesc}.
-שאילתות מנחות: ${queries.join(" | ")}
-תחום/חברה: ${req.query || "כללי (לוגיסטיקה, תעשייה, רכב, מכירות)"}
+תחום/חברה: ${req.query || "לוגיסטיקה, מחסנים, תעשייה, רכב, מכירות"}
 עיר/אזור: ${req.city || "ישראל"}
 
 חובה:
-- החזר רק חברות פרטיות אמיתיות שמצאת בחיפוש (ללא חברות כוח אדם/השמה כמו מנפאואר/דנאל/תיגבור, ללא לוחות דרושים, ללא עיריות/ממשלה/סיעוד).
+- החזר רק חברות פרטיות אמיתיות שמצאת בחיפוש (ללא חברות כוח אדם/השמה כמו מנפאואר/דנאל/תיגבור, ללא לוחות דרושים כמו alljobs/drushim, ללא עיריות/ממשלה/סיעוד).
+- אם מצאת אתר רשמי של החברה — ציין אותו ב-website גם אם לא הופיע מייל ישירות בתוצאה.
 - החזר אך ורק כתובות מייל וטלפונים שבאמת מופיעים בתוצאות החיפוש — לעולם אל תמציא מייל או טלפון!
 - החזר JSON array של עד ${limit} חברות בלבד (ללא טקסט מסביב), במבנה:
-[{"companyName":"...","email":null,"phone":null,"website":null,"sourceUrl":"...","sectorHint":"...","hiringSignal":true,"originChannel":"facebook"|"website"}]`
+[{"companyName":"...","email":null,"phone":null,"website":"https://...","sourceUrl":"https://...","sectorHint":"...","hiringSignal":true,"originChannel":"facebook"|"website"}]`
 
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`
-  const res = await fetch(endpoint, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-goog-api-key": geminiApiKey,
-    },
-    body: JSON.stringify({
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
-      tools: [{ google_search: {} }],
-      generationConfig: { temperature: 0.1 },
-    }),
-    signal: AbortSignal.timeout(30000),
-  })
+  let payload: Record<string, unknown> | null = null
+  let lastErrorSummary = ""
 
-  if (!res.ok) {
-    throw new Error(`Gemini Search Grounding HTTP ${res.status}`)
+  for (const modelName of candidateModels) {
+    try {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": geminiApiKey,
+        },
+        body: JSON.stringify({
+          contents: [{ role: "user", parts: [{ text: prompt }] }],
+          tools: [{ google_search: {} }],
+          generationConfig: { temperature: 0.1 },
+        }),
+        signal: AbortSignal.timeout(45000),
+      })
+
+      if (!res.ok) {
+        const errBody = await res.text().catch(() => "")
+        const cleanMsg = errBody.slice(0, 180).replace(/\s+/g, " ")
+        lastErrorSummary = `${modelName} HTTP ${res.status}: ${cleanMsg}`
+        console.warn(`[client-lead-discovery] ${lastErrorSummary}`)
+        continue
+      }
+
+      payload = (await res.json()) as Record<string, unknown>
+      break
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      lastErrorSummary = `${modelName} error: ${msg.slice(0, 120)}`
+      console.warn(`[client-lead-discovery] ${lastErrorSummary}`)
+    }
   }
 
-  const payload = await res.json()
+  if (!payload) {
+    throw new Error(`GEMINI_SEARCH_FAILED: ${lastErrorSummary || "no response"}`)
+  }
+
+  const candidatesArr = Array.isArray(payload.candidates) ? payload.candidates : []
+  const firstCandidate = candidatesArr[0] as {
+    content?: { parts?: Array<{ text?: string }> }
+  } | undefined
+
   const text: string =
-    payload?.candidates?.[0]?.content?.parts
-      ?.map((p: { text?: string }) => p.text || "")
+    firstCandidate?.content?.parts
+      ?.map((p) => p.text || "")
       .join("\n") || ""
 
   const items = extractJsonArrayFromText(text)
   const leads: DiscoveredLead[] = []
+  const sitesToEnrich: Array<{
+    companyName: string
+    website: string
+    domain: string
+    sourceUrl: string
+    sectorHint: string
+    hiringSignal: boolean
+    originChannel: "facebook" | "website"
+  }> = []
 
   for (const raw of items) {
     const companyName = (raw.companyName || "").trim()
-    const email = raw.email && isValidEmail(raw.email) ? raw.email.trim().toLowerCase() : null
+    if (!companyName) continue
+
+    let email = raw.email && isValidEmail(raw.email) ? raw.email.trim().toLowerCase() : null
     const phoneParsed = raw.phone ? normalizeIsraeliPhone(raw.phone) : null
-    const phone = phoneParsed
+    let phone = phoneParsed
       ? (phoneParsed.isMobile ? (normalizeMobileForWhatsApp(phoneParsed.localDigits) || phoneParsed.formatted) : phoneParsed.formatted)
       : null
 
-    if (!companyName || (!email && !phone)) continue
-
-    const website = typeof raw.website === "string" && isSafePublicHttpUrl(raw.website) ? raw.website : null
+    const rawWebsite = typeof raw.website === "string" ? raw.website.trim() : ""
+    const website = rawWebsite && isSafePublicHttpUrl(rawWebsite) ? rawWebsite : null
     const domain = website ? normalizeDomain(website) : null
-    const sourceUrl =
-      typeof (raw as { sourceUrl?: string }).sourceUrl === "string" &&
-      isSafePublicHttpUrl((raw as { sourceUrl?: string }).sourceUrl || "")
-        ? (raw as { sourceUrl: string }).sourceUrl
-        : (website || "https://www.google.com")
+    const rawSource = typeof (raw as { sourceUrl?: string }).sourceUrl === "string"
+      ? (raw as { sourceUrl: string }).sourceUrl.trim()
+      : ""
+    const sourceUrl = rawSource && isSafePublicHttpUrl(rawSource)
+      ? rawSource
+      : (website || "https://www.google.com")
 
     const exclusion = evaluateLeadExclusion({
       name: companyName,
@@ -375,6 +420,29 @@ async function discoverViaGeminiSearchGrounding(
     })
     if (exclusion.excluded) continue
 
+    const originChannel: "facebook" | "website" =
+      (raw as { originChannel?: string }).originChannel === "facebook" ||
+      sourceUrl.toLowerCase().includes("facebook.com")
+        ? "facebook"
+        : "website"
+    const sectorHint = (raw.sectorHint || req.query || "").trim().slice(0, 80)
+    const hiringSignal = raw.hiringSignal !== false
+
+    if (!email && !phone) {
+      if (website && domain && !isExcludedDomain(domain)) {
+        sitesToEnrich.push({
+          companyName,
+          website,
+          domain,
+          sourceUrl,
+          sectorHint,
+          hiringSignal,
+          originChannel,
+        })
+      }
+      continue
+    }
+
     leads.push({
       companyName,
       email,
@@ -383,14 +451,44 @@ async function discoverViaGeminiSearchGrounding(
       domain,
       website,
       sourceUrl,
-      hiringSignal: raw.hiringSignal !== false,
-      sectorHint: (raw.sectorHint || req.query || "").trim().slice(0, 80),
-      originChannel:
-        (raw as { originChannel?: string }).originChannel === "facebook" ||
-        sourceUrl.toLowerCase().includes("facebook.com")
-          ? "facebook"
-          : "website",
+      hiringSignal,
+      sectorHint,
+      originChannel,
     })
+  }
+
+  // השלמת מיילים/טלפונים מאתרי החברות שנמצאו ללא פרטי קשר ישירים
+  const enrichBatch = sitesToEnrich.slice(0, Math.max(0, limit - leads.length))
+  if (enrichBatch.length > 0) {
+    const enriched = await Promise.all(
+      enrichBatch.map(async (entry) => {
+        const siteData = await enrichWebsiteLight(entry.website, entry.domain)
+        if (siteData.excludedByText) return null
+        if (!siteData.email && !siteData.phone) return null
+        const exclusion = evaluateLeadExclusion({
+          name: entry.companyName,
+          email: siteData.email,
+          domain: entry.domain,
+          website: entry.website,
+        })
+        if (exclusion.excluded) return null
+        return {
+          companyName: entry.companyName,
+          email: siteData.email,
+          phone: siteData.phone,
+          secondaryPhone: siteData.secondaryPhone,
+          domain: entry.domain,
+          website: entry.website,
+          sourceUrl: entry.sourceUrl,
+          hiringSignal: entry.hiringSignal || siteData.hiringSignal,
+          sectorHint: entry.sectorHint,
+          originChannel: entry.originChannel,
+        } satisfies DiscoveredLead
+      })
+    )
+    for (const item of enriched) {
+      if (item && leads.length < limit) leads.push(item)
+    }
   }
 
   return leads

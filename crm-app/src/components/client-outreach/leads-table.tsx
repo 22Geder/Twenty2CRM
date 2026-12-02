@@ -43,6 +43,7 @@ interface Lead {
 }
 
 type LeadPatch = Partial<{
+  name: string | null
   status: LeadStatus
   notes: string | null
   jobType: string | null
@@ -689,6 +690,7 @@ function LeadRows({
 }) {
   const [notes, setNotes] = useState(lead.notes || "")
   const [jobTypeDraft, setJobTypeDraft] = useState(lead.jobType || "")
+  const [nameDraft, setNameDraft] = useState(lead.name || "")
   const canCall = Boolean(lead.phone) && !lead.voiceCallAttemptedAt && !lead.voiceCallAt
 
   return (
@@ -817,6 +819,20 @@ function LeadRows({
                 </Button>
               </div>
               <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-500 mb-1">שם (חברה / איש קשר)</label>
+                  <div className="flex gap-2">
+                    <Input
+                      aria-label="שם הליד"
+                      value={nameDraft}
+                      maxLength={200}
+                      onChange={(e) => setNameDraft(e.target.value)}
+                    />
+                    <Button size="sm" variant="outline" onClick={() => onPatch({ name: nameDraft.trim() || null })}>
+                      שמור
+                    </Button>
+                  </div>
+                </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-500 mb-1">תחום</label>
                   <div className="flex gap-2">

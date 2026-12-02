@@ -338,3 +338,35 @@
 **⚠️ פער פתוח שנשאר ללא טיפול (לא בסקופ, לא נפתר):** `imageUrl` עדיין 0/726 בפועל — הסלקטור `img` בתוך לינק הקבוצה לא תואם את מבנה ה-DOM האמיתי של פייסבוק. דורש בדיקת DOM אמיתית (session אינטראקטיבי מחובר) כדי לתקן כראוי; מחוץ ליכולת הסוכן הנוכחית.
 
 **קבצים ששונו:** `src/lib/facebook-playwright.ts`, `src/lib/facebook-city-match.ts`, `src/lib/__tests__/facebook-city-match.test.ts` — כל השינויים נבדקו (vitest + eslint + `next build`) לפני כל deploy, דרך ה-worktree המבודד `TWENTY2CRM-wt-facebook-buildfix` (ה-worktree הראשי היה על branch אחר).
+
+---
+
+## 🔧 [2026-12-02] מודול פייסבוק — ה-cron לא היה רשום, חיזוק סלקטורים, תקרת ניסיונות — commits `65d166f`, `142466b`
+
+**הממצא המרכזי:** המשתמש שאל אם הפוסטים מאתמול באמת פורסמו. בדיקה read-only ב-prod הראתה 3 תזמונים ב-`PENDING`, `FacebookPublishLog` **ריק**, publishesToday 0 — **שום דבר לא פורסם מעולם**. הסיבה: `src/instrumentation.ts` רשם jobs לתזכורות/מייל/שיחות אבל **אף פעם לא ל-`/api/cron/facebook-publish`**.
+
+**תיקונים:**
+1. `65d166f` — נוסף cron `*/10 * * * *` שקורא ל-`${NEXTAUTH_URL}/api/cron/facebook-publish` עם `X-Cron-Secret` (לוג: `📘 Facebook publish: N published, M remaining`). ✅ נרשם בלוג ההפעלה של Railway.
+2. ריצה ראשונה נכשלה ב-2 קבוצות: `getByText(/מה בא לך לכתוב|write something/i)` לא נמצא תוך 15s — הסלקטור לא תואם ל-DOM החי. בנוסף נמצא **באג retry אינסופי**: קבוצות שנכשלו לא הוחרגו, אז התזמון המוקדם ביותר חזר על אותן קבוצות כל 10 דקות וחסם את כל השאר.
+3. `142466b` — `publishPostToGroup` נכתב מחדש: המתנה ל-networkidle + גלילה קטנה; זיהוי `NOT_MEMBER` (כפתור הצטרפות); `COMPOSER_TRIGGER_PATTERN` עם וריאנטים רבים HE/EN ו-3 אסטרטגיות locator; הקלדה דרך `keyboard.insertText` (בטוח ל-Lexical); כפתור פרסום בתוך `[role=dialog]`; הצלחה = הדיאלוג נסגר (אחרת `DIALOG_STILL_OPEN`); כל שגיאה מצרפת `describePageState()` (url ללא query, title, ספירות buttons/textboxes/dialogs/joinButtons — בלי PII). ב-cron: `MAX_ATTEMPTS_PER_GROUP = 2` — קבוצה שנכשלה פעמיים נזנחת, התזמון מסתיים כ-`COMPLETED` / `PARTIALLY_COMPLETED` / `FAILED`, ומנהלים מקבלים התראה.
+
+**איך לאמת פרסום:** דף "יומן" (`/dashboard/facebook-groups/logs`) מציג SUCCESS/FAILED לכל קבוצה עם `errorMessage` הכולל את מצב הדף. `railway logs | Select-String "Facebook publish"` לריצות ה-cron.
+
+**הערות:** `instrumentation.ts` ב-repo הראשי שייך ל-branch של סוכן אחר — נערך רק עותק ה-worktree. הטסט `instrumentation-background-jobs-safety.test.ts` שבור מראש (56 כשלונות ללא השינוי). תזמון ישן `59d4aeb6…` עם 16 קבוצות (לפני התקרה) — ה-cron חותך ל-maxGroupsPerRun, עובד בשתי ריצות. `imageUrl` עדיין 0/726 (לא נפתר).
+
+---
+
+## ✅ [2026-12-01] מודול פייסבוק — טלפון מגייס קבוע, סיווג אוטומטי לפי עיר/תחום, תזמון אוטומטי 15/120, עיצוב מחדש — commit `c0e9e80`
+
+**דרישות המשתמש:** (1) טלפון המגייס **0507358667** בכל פוסט; (2) קבוצות מסודרות אוטומטית לפי ערים / אנשי מכירות / סוג עבודה עם תבניות מוכנות כך שלא צריך לבחור ידנית; (3) "בחר הכל"; (4) תזמון אוטומטי עם תקרות קשיחות **15 קבוצות לפוסט** ו-**120 פוסטים ביום**; (5) כל דפי המודול מעוצבים.
+
+**מה נבנה:**
+- `src/lib/facebook-job-post.ts` — `RECRUITER_PHONE` + `ensureRecruiterPhoneInPost()`; מופעל ב-cron הפרסום וב-enhance-ai, כך שהטלפון תמיד נוכח גם אם המשתמש/AI מחק אותו.
+- `src/lib/facebook-group-category.ts` — מסווג 13 תחומי עיסוק (מכירות, נהגים, לוגיסטיקה, סיעוד, אבטחה, הייטק, שירות לקוחות, אירוח, בנייה, ניקיון, חינוך, משרד, סטודנטים) + GENERAL. שדה חדש `FacebookGroup.category` (migration `20261201190000_add_facebook_group_category_and_limits`, אדיטיבי).
+- `src/lib/facebook-auto-templates.ts` — `refreshAutoGroupTemplates(userId)`: תבניות "דרושים - {עיר}", "תחום - {תחום}", "{תחום} - {עיר}" (≥3 קבוצות), "כל קבוצות הדרושים". רץ אוטומטית אחרי כל סנכרון + ידנית מכפתור "רענן תבניות מוכנות".
+- `src/lib/facebook-limits.ts` — `MAX_GROUPS_PER_POST=15`, `MAX_POSTS_PER_DAY=120`, `BATCH_STAGGER_MINUTES=40`; `planBatchSchedules()` טהור. `src/lib/facebook-schedule-create.ts` — יצירה מרוכזת של תזמונים מפוצלים, משותף ל-`/api/facebook/schedules` ו-`/api/facebook/publish-now`. תקרות נאכפות גם ב-cron (clamp), ב-settings (zod), וב-status. ברירת מחדל `dailyPublishLimit` 45→120.
+- UI: ערכת רכיבים משותפת `src/components/facebook/facebook-ui.tsx` (StatTile/Segmented/GroupAvatar/CategoryBadge/EmptyState/PageIntro). דפים שעוצבו מחדש: קבוצות (לפי עיר / לפי תחום / רשימה), פוסט חדש (בחירה חכמה בצ'יפים לפי עיר/תחום, בחר הכל, תצוגה מקדימה של פיצול ל-N פוסטים, בחירה אוטומטית ממשרה לפי עיר + תחום), תבניות (אריחים לפי סוג), תזמונים (ציר זמן לפי יום עם מונה X/120), הגדרות (תקרות קבועות מוצגות).
+
+**בדיקות:** 68/68 vitest, eslint נקי, `next build` עבר ב-worktree. נדחף ל-`main` (`c0e9e80`), Railway מחיל את ה-migration ב-deploy.
+
+**פערים פתוחים:** `imageUrl` עדיין 0/726 (ללא שינוי); פרסום אמיתי ראשון מומלץ לבצע ידנית לקבוצה אחת לפני "בחר הכל"; לוודא `CRON_SECRET` מוגדר ב-Railway.

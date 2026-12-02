@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { MatchingEvidenceDetails, MatchingStatusLabel, type MatchingEvidenceView } from '@/components/matching-evidence-details'
+import { BrandLoader } from '@/components/brand-loader'
 import { 
   Briefcase,
   Building2,
@@ -579,11 +580,12 @@ export function MatchingPositionsList({ candidateId, candidateName, candidatePho
     return (
       <Card>
         <CardContent className="pt-6">
-          <div className="flex flex-col items-center justify-center py-8">
-            <Loader2 className="h-8 w-8 animate-spin motion-reduce:animate-none text-teal-700 mb-3" />
-            <p className="text-sm text-muted-foreground font-semibold">קורא את המידע המקצועי ודרישות המשרות...</p>
-            <p className="text-xs text-muted-foreground mt-1">סריקה מלאה, כולל משרות ארציות ודרישות לאימות</p>
-          </div>
+          <BrandLoader
+            size="md"
+            title="קורא את המידע המקצועי ודרישות המשרות..."
+            subtitle="סריקה מלאה של 22JOBS, כולל משרות ארציות ודרישות לאימות"
+            rotateTips={false}
+          />
         </CardContent>
       </Card>
     )

@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Badge } from "@/components/ui/badge"
 import { Download, Globe, Loader2, Search, Sparkles, Users } from "lucide-react"
+import { BrandLoader } from "@/components/brand-loader"
 
 export interface DiscoveredLeadSummary {
   id: string | null
@@ -216,6 +217,16 @@ export function ClientLeadDiscoveryCard({ onLeadsDiscovered }: ClientLeadDiscove
             חברות כוח אדם, לוחות דרושים, רשויות וכפילויות קיימות ב-CRM מסוננים אוטומטית.
           </span>
         </div>
+
+        {running && (
+          <BrandLoader
+            size="sm"
+            title="מחפש ומחלץ לידים חדשים..."
+            subtitle="סורק משרות ודרושים, מחלץ פרטי קשר ומסנן כפילויות בזמן אמת"
+            rotateTips={false}
+            className="py-3"
+          />
+        )}
 
         {summary && <p className="text-sm text-emerald-700 font-medium">{summary}</p>}
         {error && <p className="text-sm text-rose-700 font-medium">{error}</p>}

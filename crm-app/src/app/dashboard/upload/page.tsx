@@ -12,6 +12,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
+import { BrandLoader } from '@/components/brand-loader';
 
 interface DataQuality {
   hasName: boolean;
@@ -536,6 +537,18 @@ export default function BulkUploadPage() {
                     )}
                   </Button>
                 )}
+              </div>
+            )}
+
+            {isProcessing && (
+              <div className="mt-6">
+                <BrandLoader
+                  size="sm"
+                  title="מעבד קורות חיים עם מנוע ה-AI של 22JOBS..."
+                  subtitle="מחלץ פרטים אישיים, ניסיון תעסוקתי ומצליב מול משרות פתוחות"
+                  rotateTips={false}
+                  className="py-2"
+                />
               </div>
             )}
           </div>

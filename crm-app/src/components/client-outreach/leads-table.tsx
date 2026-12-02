@@ -21,6 +21,7 @@ import { Card, CardContent } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { GmailLogo } from "@/components/client-outreach/brand-logos"
+import { BrandLoader } from "@/components/brand-loader"
 
 type LeadStatus = "new" | "contacted" | "responded" | "not_relevant"
 
@@ -375,7 +376,7 @@ export function ClientLeadsTable({ mode }: { mode: "leads" | "calls" }) {
   if (sessionStatus === "loading") {
     return (
       <div className="p-6 flex items-center justify-center" dir="rtl">
-        <Loader2 className="h-6 w-6 animate-spin text-slate-400" />
+        <BrandLoader size="md" title="טוען מערכת לידים..." rotateTips={false} />
       </div>
     )
   }
@@ -685,7 +686,13 @@ export function ClientLeadsTable({ mode }: { mode: "leads" | "calls" }) {
               {loading && (
                 <tr>
                   <td colSpan={columnCount} className="p-8 text-center text-slate-400">
-                    <Loader2 className="h-5 w-5 animate-spin inline-block" />
+                    <BrandLoader
+                      size="sm"
+                      title="טוען לידים ממאגר 22JOBS..."
+                      subtitle="מסנכרן סטטוס שיחות, מיילים ומעקבים"
+                      rotateTips={false}
+                      className="py-4"
+                    />
                   </td>
                 </tr>
               )}

@@ -13,6 +13,7 @@ import {
   X, Save, Tag, ChevronLeft, Pencil, Loader2, ImageIcon, ImageOff, ArrowDownAZ
 } from "lucide-react"
 import { EmployerLogo, EmployerLogoUploader } from "@/components/employer-logo"
+import { BrandLoader } from "@/components/brand-loader"
 
 const hebrewCollator = new Intl.Collator("he", { sensitivity: "base", numeric: true })
 type LogoFilter = "all" | "with-logo" | "without-logo"
@@ -170,10 +171,12 @@ export default function EmployersModernPage() {
   if (loading) {
     return (
       <div className="p-8 flex items-center justify-center min-h-screen">
-        <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-teal-600 mx-auto mb-4"></div>
-          <p className="text-muted-foreground">טוען לקוחות...</p>
-        </div>
+        <BrandLoader
+          size="md"
+          title="טוען לקוחות ומעסיקים..."
+          subtitle="מסנכרן משרות פתוחות ונתוני מעסיקים של 22JOBS"
+          rotateTips={false}
+        />
       </div>
     )
   }

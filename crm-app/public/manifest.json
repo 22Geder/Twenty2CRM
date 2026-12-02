@@ -2,7 +2,7 @@
   "name": "22JOBS - פתרון תעסוקה",
   "short_name": "22JOBS",
   "description": "מערכת ניהול משרות ומועמדים - 22JOBS פתרון תעסוקה",
-  "start_url": "/app",
+  "start_url": "/dashboard",
   "scope": "/",
   "display": "standalone",
   "background_color": "#ffffff",

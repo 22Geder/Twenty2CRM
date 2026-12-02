@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
+import { FOLD_UNFOLDED_MIN_SHORT_SIDE } from '@/lib/fold-desktop-viewport'
 
 type Page = 'dashboard' | 'candidates' | 'positions' | 'employers' | 'upload'
 
@@ -13,16 +14,40 @@ const pages: Record<Page, { url: string; label: string; icon: string }> = {
 }
 
 export default function MobileShell() {
-  const [currentPage, setCurrentPage] = useState<Page>('dashboard')
+  const [currentPage, setCurrentPage] = useState<Page>(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search)
+      if (params.get('shared') === 'true' || params.get('success') === 'true') {
+        return 'upload'
+      }
+    }
+    return 'dashboard'
+  })
   const [isLoading, setIsLoading] = useState(true)
 
-  // Handle shared files from WhatsApp
+  // Redirect unfolded foldables/desktops to full desktop CRM
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
-    if (params.get('shared') === 'true' || params.get('success') === 'true') {
-      setCurrentPage('upload')
+    const isSharedFlow = params.get('shared') === 'true' || params.get('success') === 'true'
+
+    const checkDesktopOrUnfolded = () => {
+      const sw = window.screen?.width || window.innerWidth
+      const sh = window.screen?.height || window.innerHeight
+      const shortSide = Math.min(sw, sh)
+      if (shortSide >= FOLD_UNFOLDED_MIN_SHORT_SIDE || window.innerWidth >= 1024) {
+        const targetUrl = isSharedFlow ? `/upload-cv${window.location.search}` : pages[currentPage].url
+        window.location.replace(targetUrl)
+      }
     }
-  }, [])
+
+    checkDesktopOrUnfolded()
+    window.addEventListener('resize', checkDesktopOrUnfolded)
+    window.addEventListener('orientationchange', checkDesktopOrUnfolded)
+    return () => {
+      window.removeEventListener('resize', checkDesktopOrUnfolded)
+      window.removeEventListener('orientationchange', checkDesktopOrUnfolded)
+    }
+  }, [currentPage])
 
   const handlePageChange = (page: Page) => {
     setIsLoading(true)

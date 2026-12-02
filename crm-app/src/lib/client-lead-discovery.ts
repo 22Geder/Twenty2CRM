@@ -21,7 +21,7 @@ import {
   rankEmails,
 } from "./client-lead-filter"
 
-export type DiscoveryMode = "facebook_hiring" | "company_lookup" | "web_hiring"
+export type DiscoveryMode = "facebook_hiring" | "linkedin_hiring" | "company_lookup" | "web_hiring"
 
 export interface DiscoveryRequest {
   mode: DiscoveryMode
@@ -40,7 +40,7 @@ export interface DiscoveredLead {
   sourceUrl: string
   hiringSignal: boolean
   sectorHint: string
-  originChannel: "facebook" | "website"
+  originChannel: "facebook" | "linkedin" | "website"
   snippet?: string
 }
 
@@ -98,31 +98,38 @@ export function isSafePublicHttpUrl(rawUrl: string): boolean {
 export function buildDiscoveryQueries(req: DiscoveryRequest): string[] {
   const cleanQuery = (req.query || "").trim()
   const cleanCity = (req.city || "").trim()
-  const cityPart = cleanCity ? ` "${cleanCity}"` : ""
+  const cityPart = cleanCity ? ` ${cleanCity}` : ""
 
   if (req.mode === "facebook_hiring") {
-    const topicPart = cleanQuery ? ` "${cleanQuery}"` : ' ("לוגיסטיקה" OR "מחסנאי" OR "נהג" OR "מכירות" OR "מפעל" OR "טכנאי")'
+    const topicPart = cleanQuery ? ` ${cleanQuery}` : " לוגיסטיקה OR מחסנאי OR נהג OR מכירות"
     return [
-      `site:facebook.com "דרושים"${topicPart}${cityPart} ("קורות חיים" OR "קו\\"ח" OR "05") -alljobs -drushim -jobmaster -manpower -danel`,
-      `site:facebook.com ("מחפשים עובדים" OR "מגייסים")${topicPart}${cityPart} ("@" OR "05" OR "וואטסאפ") -manpower -danel -tigbur`,
+      `site:facebook.com "דרושים"${topicPart}${cityPart} -manpower -danel -alljobs`,
+      `site:facebook.com ("קורות חיים" OR "לשליחת קו\\"ח" OR "05")${topicPart}${cityPart} -manpower -danel`,
+    ]
+  }
+
+  if (req.mode === "linkedin_hiring") {
+    const topicPart = cleanQuery ? ` ${cleanQuery}` : " logistics OR warehouse OR operations OR sales"
+    const loc = cleanCity || "Israel"
+    return [
+      `site:il.linkedin.com/jobs${topicPart} ${loc} -manpower -danel -gotfriends`,
+      `site:linkedin.com/jobs${topicPart} ${loc} Israel -manpower -danel`,
     ]
   }
 
   if (req.mode === "company_lookup") {
     const target = cleanQuery || "לוגיסטיקה"
     return [
-      `"${target}"${cityPart} ("דרושים" OR "קריירה" OR "צור קשר" OR "קורות חיים") -alljobs -drushim -jobmaster`,
-      `site:facebook.com "${target}"${cityPart} ("דרושים" OR "מגייסים" OR "קורות חיים" OR "משרה")`,
+      `"${target}"${cityPart} (דרושים OR קריירה OR "צור קשר") -alljobs -drushim -jobmaster`,
+      `site:facebook.com "${target}"${cityPart} (דרושים OR מגייסים OR "קורות חיים")`,
     ]
   }
 
   // web_hiring
-  const topicPart = cleanQuery
-    ? ` "${cleanQuery}"`
-    : ' ("מחסנאי" OR "מלגזן" OR "נהג" OR "מפעל" OR "מכונאי" OR "מכירות")'
+  const topicPart = cleanQuery ? ` ${cleanQuery}` : " לוגיסטיקה OR מפעל OR מחסנאי OR מוסך"
   return [
-    `site:co.il "דרושים"${topicPart}${cityPart} "קורות חיים" -alljobs -drushim -jobmaster -manpower -danel -tigbur`,
-    `site:co.il "משרות פתוחות"${topicPart}${cityPart} ("טלפון" OR "מייל" OR "קורות חיים") -alljobs -drushim -jobmaster`,
+    `site:co.il "דרושים"${topicPart}${cityPart} -alljobs -drushim -jobmaster -manpower -danel -tigbur`,
+    `site:co.il "קריירה" OR "משרות פתוחות"${topicPart}${cityPart} -alljobs -drushim -jobmaster -manpower -danel`,
   ]
 }
 
@@ -677,8 +684,9 @@ export async function runAutonomousLeadDiscovery(
   const existingDomains = options?.existingDomains || new Set<string>()
   const existingEmails = options?.existingEmails || new Set<string>()
 
-  // הפרדה בין תוצאות פייסבוק (חילוץ ישיר מה-snippet + Gemini) לאתרי חברות (העשרה מקבילית)
-  const webCandidates: Array<{ hit: RawSearchHit; idx: number; domain: string; ai?: GeminiExtractedItem }> = []
+  // הפרדה בין תוצאות פייסבוק/לינקדאין לאתרי חברות (העשרה מקבילית)
+  const webCandidates: Array<{ hit: RawSearchHit; idx: number; domain: string; ai?: GeminiExtractedItem; originChannel?: "linkedin" | "website" }> = []
+  const linkedinCompanyNames: Array<{ companyName: string; sourceUrl: string; sectorHint: string }> = []
 
   for (let idx = 0; idx < rawHits.length; idx += 1) {
     if (leads.length >= limit) break
@@ -688,6 +696,37 @@ export async function runAutonomousLeadDiscovery(
 
     const domain = normalizeDomain(hit.link)
     const isFacebookHit = domain === "facebook.com" || domain.endsWith(".facebook.com")
+    const isLinkedInHit = domain === "linkedin.com" || domain.endsWith(".linkedin.com")
+
+    if (isLinkedInHit && req.mode === "linkedin_hiring") {
+      // בלינקדאין (ללא התחברות) מחלצים את שם החברה מהמודעה ומאתרים את האתר הרשמי שלה ב-Serper
+      const hiringMatch = hit.title.match(/^(.+?)\s+hiring\s+/i)
+      const companyName =
+        (ai?.companyName || "").trim() ||
+        (hiringMatch ? hiringMatch[1].trim() : cleanCompanyNameFromTitle(hit.title, ""))
+      if (!companyName || isExcludedText(companyName)) continue
+      if (ai?.website && isSafePublicHttpUrl(ai.website)) {
+        const siteDomain = normalizeDomain(ai.website)
+        if (siteDomain && !isExcludedDomain(siteDomain) && !existingDomains.has(siteDomain)) {
+          webCandidates.push({
+            hit: { ...hit, link: ai.website },
+            idx,
+            domain: siteDomain,
+            ai,
+            originChannel: "linkedin",
+          })
+          continue
+        }
+      }
+      if (!linkedinCompanyNames.some((c) => c.companyName.toLowerCase() === companyName.toLowerCase())) {
+        linkedinCompanyNames.push({
+          companyName,
+          sourceUrl: hit.link,
+          sectorHint: (ai?.sectorHint || req.query || "לינקדאין").trim().slice(0, 80),
+        })
+      }
+      continue
+    }
 
     if (isFacebookHit) {
       // במצב פייסבוק או חיפוש חברה — פייסבוק הוא מקור הגילוי (לא דומיין מוחרג)
@@ -747,6 +786,31 @@ export async function runAutonomousLeadDiscovery(
     webCandidates.push({ hit, idx, domain, ai })
   }
 
+  // עבור חברות שנמצאו בלינקדאין ללא אתר — מאתרים את האתר הרשמי שלהן דרך Serper ומוסיפים להעשרה
+  if (req.mode === "linkedin_hiring" && serperApiKey && linkedinCompanyNames.length > 0) {
+    const lookupTargets = linkedinCompanyNames.slice(0, Math.min(limit, 8))
+    const resolved = await Promise.all(
+      lookupTargets.map(async (item) => {
+        const siteHits = await searchViaSerper([`"${item.companyName}" (site:co.il OR Israel) contact OR careers`], serperApiKey, 5)
+        for (const sh of siteHits) {
+          const d = normalizeDomain(sh.link)
+          if (!d || isExcludedDomain(d) || existingDomains.has(d)) continue
+          return {
+            hit: { title: item.companyName, link: sh.link, snippet: sh.snippet },
+            idx: -1,
+            domain: d,
+            ai: { companyName: item.companyName, sectorHint: item.sectorHint, hiringSignal: true },
+            originChannel: "linkedin" as const,
+          }
+        }
+        return null
+      })
+    )
+    for (const r of resolved) {
+      if (r) webCandidates.push(r)
+    }
+  }
+
   // העשרה מקבילית מוגבלת (5 במקביל) לאתרי חברות עד הגעה ל-limit
   const remainingSlots = Math.max(0, limit - leads.length)
   const toEnrich = webCandidates.slice(0, Math.min(remainingSlots * 2, 20))
@@ -755,7 +819,7 @@ export async function runAutonomousLeadDiscovery(
   for (let i = 0; i < toEnrich.length && leads.length < limit; i += batchSize) {
     const batch = toEnrich.slice(i, i + batchSize)
     const enrichedResults = await Promise.all(
-      batch.map(async ({ hit, domain, ai }) => {
+      batch.map(async ({ hit, domain, ai, originChannel }) => {
         const snippetContacts = extractContactsFromText(`${hit.title} ${hit.snippet}`, domain)
         const siteData = await enrichWebsiteLight(hit.link, domain)
         if (siteData.excludedByText) return null
@@ -785,7 +849,7 @@ export async function runAutonomousLeadDiscovery(
           sourceUrl: hit.link,
           hiringSignal: siteData.hiringSignal || ai?.hiringSignal === true,
           sectorHint: (ai?.sectorHint || req.query || "").trim().slice(0, 80),
-          originChannel: "website" as const,
+          originChannel: originChannel || ("website" as const),
         }
       })
     )

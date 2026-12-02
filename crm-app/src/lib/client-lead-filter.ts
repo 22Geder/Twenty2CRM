@@ -13,6 +13,7 @@ export const EXCLUDED_DOMAINS = new Set<string>([
   "taasiya.co.il", "careerjet.co.il", "indeed.com", "il.indeed.com",
   "linkedin.com", "facebook.com", "instagram.com", "youtube.com",
   "wikipedia.org", "walla.co.il", "ynet.co.il", "mako.co.il",
+  "google.com", "google.co.il", "bing.com", "tiktok.com", "twitter.com", "x.com",
   "globes.co.il", "calcalist.co.il", "themarker.com", "duns100.co.il",
   "b144.co.il", "d.co.il", "easy.co.il", "zap.co.il", "glassdoor.com",
   // חברות כוח אדם, השמה וגיוס (כולל דומיינים של 22JOBS)
@@ -64,7 +65,7 @@ export const FREE_EMAIL_DOMAINS = new Set<string>([
 export const JUNK_EMAIL_SUBSTRINGS = [
   "example.com", "wixpress.com", "sentry.io", "domain.com", "email.com",
   "noreply@", "no-reply@", "donotreply@", "webmaster@", "wordpress@",
-  "privacy@", "dpo@", "accessibility@", "negishut@", ".png", ".jpg",
+  "privacy@", "dpo@", "accessibility@", "negishut@", "press@", "@google.com", ".png", ".jpg",
   ".jpeg", ".webp", ".svg", ".gif", "mysite.com", "yoursite.com",
 ] as const
 
@@ -200,15 +201,19 @@ export function normalizeIsraeliPhone(raw: string | null | undefined): Normalize
     digits = "0" + digits.slice(3)
   }
   if (digits.length === 10 && (digits.startsWith("05") || digits.startsWith("07"))) {
+    const subscriber = digits.slice(3)
+    if (/^(\d)\1{6}$/.test(subscriber)) return null
     return {
-      formatted: `${digits.slice(0, 3)}-${digits.slice(3)}`,
+      formatted: `${digits.slice(0, 3)}-${subscriber}`,
       localDigits: digits,
       isMobile: digits.startsWith("05"),
     }
   }
   if (digits.length === 9 && /^0[23489]/.test(digits)) {
+    const subscriber = digits.slice(2)
+    if (/^(\d)\1{6}$/.test(subscriber)) return null
     return {
-      formatted: `${digits.slice(0, 2)}-${digits.slice(2)}`,
+      formatted: `${digits.slice(0, 2)}-${subscriber}`,
       localDigits: digits,
       isMobile: false,
     }

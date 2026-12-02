@@ -748,6 +748,12 @@ model FacebookPost {
   status            String    @default("DRAFT") // DRAFT, SCHEDULED, PUBLISHING, COMPLETED, FAILED, PARTIALLY_COMPLETED
   sourceTemplateId  String?
   sourceTemplate    FacebookPostTemplate? @relation(fields: [sourceTemplateId], references: [id], onDelete: SetNull)
+  // לוח פרסום לפי מעסיק/משרה (facebook-publish-board.ts): פוסט שנוצר אוטומטית ממשרה פעילה.
+  // ללא relation ל-Position בכוונה - מחיקת משרה לא מוחקת היסטוריית פרסום.
+  source            String    @default("MANUAL") // MANUAL | AUTO_POSITION
+  positionId        String?
+  targetCity        String?   // העיר שזוהתה מהמשרה - לפיה נבחרו קבוצות היעד
+  suggestedGroupIds String?   // JSON array של מזהי קבוצות היעד (ניתן לעריכה לפני פרסום)
   createdById       String
   createdBy         User      @relation(fields: [createdById], references: [id], onDelete: Cascade)
   schedules         FacebookSchedule[]
@@ -756,6 +762,7 @@ model FacebookPost {
   updatedAt         DateTime  @updatedAt
 
   @@index([status])
+  @@index([positionId])
 }
 
 model FacebookSchedule {

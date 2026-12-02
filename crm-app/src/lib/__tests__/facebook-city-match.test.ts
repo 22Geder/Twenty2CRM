@@ -78,3 +78,12 @@ describe("matchGroupsToCity", () => {
     expect(matchGroupsToCity(legacyGroups, "תל אביב").exact).toEqual(["9"])
   })
 })
+
+describe("detectIsraeliCityInText - עיר לפני שכונה", () => {
+  it("'לוד - אזור תעשייה' מזוהה כלוד ולא כשכונה גנרית", () => {
+    expect(detectIsraeliCityInText("לוד - אזור תעשייה")).toBe("לוד")
+  })
+  it("'מפעל באזור התעשייה של אשדוד' -> אשדוד", () => {
+    expect(detectIsraeliCityInText("מפעל באזור התעשייה של אשדוד")).toBe("אשדוד")
+  })
+})

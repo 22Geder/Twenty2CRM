@@ -57,6 +57,41 @@ export function planBatchSchedules(groupIds: string[], startAt: Date, remainingT
   return batches
 }
 
+export type MultiPostInput = { postId: string; groupIds: string[] }
+export type PlannedMultiBatch = PlannedBatch & { postId: string }
+
+/**
+ * תכנון גלובלי לכמה פוסטים יחד (לוח הפרסום): כל הבאצ'ים של כל הפוסטים נכנסים לרצף אחד,
+ * כך שהתקרה של BATCHES_PER_DAY ביום נשמרת על פני כל הפוסטים ולא לכל פוסט בנפרד.
+ * סדר הפוסטים נשמר - הפוסט הראשון ברשימה יוצא ראשון.
+ */
+export function planMultiPostBatches(posts: MultiPostInput[], startAt: Date, remainingToday: number = MAX_POSTS_PER_DAY): PlannedMultiBatch[] {
+  const chunks: { postId: string; groupIds: string[] }[] = []
+  for (const post of posts) {
+    const unique = [...new Set(post.groupIds)]
+    for (let offset = 0; offset < unique.length; offset += MAX_GROUPS_PER_POST) {
+      chunks.push({ postId: post.postId, groupIds: unique.slice(offset, offset + MAX_GROUPS_PER_POST) })
+    }
+  }
+  if (chunks.length === 0) return []
+
+  const batchesAllowedToday = Math.max(0, Math.floor(Math.min(remainingToday, MAX_POSTS_PER_DAY) / MAX_GROUPS_PER_POST))
+  return chunks.map((chunk, index) => {
+    let dayIndex: number
+    let slotInDay: number
+    if (index < batchesAllowedToday) {
+      dayIndex = 0
+      slotInDay = index
+    } else {
+      const overflow = index - batchesAllowedToday
+      dayIndex = 1 + Math.floor(overflow / BATCHES_PER_DAY)
+      slotInDay = overflow % BATCHES_PER_DAY
+    }
+    const nextRunAt = new Date(startAt.getTime() + dayIndex * 24 * 60 * 60 * 1000 + slotInDay * BATCH_STAGGER_MINUTES * 60 * 1000)
+    return { postId: chunk.postId, groupIds: chunk.groupIds, nextRunAt, batchIndex: index, dayIndex }
+  })
+}
+
 /** תיאור קריא בעברית של תוכנית הפיזור - להצגה למשתמש אחרי יצירת התזמון. */
 export function describeBatchPlan(batches: PlannedBatch[]): string {
   if (batches.length === 0) return "אין קבוצות לפרסום"

@@ -31,7 +31,7 @@ export async function resolveTargetGroupIds(userId: string, selection: TargetSel
   return { groupIds }
 }
 
-async function remainingQuotaToday(): Promise<number> {
+export async function remainingQuotaToday(): Promise<number> {
   const [account, settings] = await Promise.all([
     prisma.facebookAccount.findFirst({ select: { publishesToday: true, publishCounterDate: true } }),
     prisma.facebookModuleSettings.findFirst({ select: { dailyPublishLimit: true } }),
@@ -44,7 +44,7 @@ async function remainingQuotaToday(): Promise<number> {
 }
 
 // מזיז "HH:mm" קדימה ב-offsetMinutes (מתגלגל בתוך היממה) - לפיזור באצ'ים של תזמון מחזורי.
-function shiftTime(time: string, offsetMinutes: number): string {
+export function shiftTime(time: string, offsetMinutes: number): string {
   const [h, m] = time.split(":").map(Number)
   const total = (h * 60 + m + offsetMinutes) % (24 * 60)
   return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`

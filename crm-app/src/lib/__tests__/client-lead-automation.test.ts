@@ -20,13 +20,14 @@ describe("decideAutoCall", () => {
     expect(decideAutoCall(base)).toEqual({ allowed: true })
   })
 
-  it("לא מחייג לפני 10:00 ולא מ-19:00 והלאה (שעון ישראל)", () => {
-    expect(decideAutoCall({ ...base, now: new Date("2026-06-16T06:59:00Z") })).toEqual({
+  it("לא מחייג לפני 09:00 ולא מ-16:00 והלאה (שעון ישראל)", () => {
+    expect(decideAutoCall({ ...base, now: new Date("2026-06-16T05:59:00Z") })).toEqual({
       allowed: false,
       reason: "outside working hours",
     })
-    expect(decideAutoCall({ ...base, now: new Date("2026-06-16T15:59:00Z") })).toEqual({ allowed: true })
-    expect(decideAutoCall({ ...base, now: new Date("2026-06-16T16:00:00Z") })).toEqual({
+    expect(decideAutoCall({ ...base, now: new Date("2026-06-16T06:00:00Z") })).toEqual({ allowed: true })
+    expect(decideAutoCall({ ...base, now: new Date("2026-06-16T12:59:00Z") })).toEqual({ allowed: true })
+    expect(decideAutoCall({ ...base, now: new Date("2026-06-16T13:00:00Z") })).toEqual({
       allowed: false,
       reason: "outside working hours",
     })
@@ -43,7 +44,7 @@ describe("decideAutoCall", () => {
     })
   })
 
-  it("עוצר בתקרה היומית של 40", () => {
+  it("עוצר בתקרה היומית של 100", () => {
     expect(decideAutoCall({ ...base, callsToday: CALL_DAILY_LIMIT - 1 })).toEqual({ allowed: true })
     expect(decideAutoCall({ ...base, callsToday: CALL_DAILY_LIMIT })).toEqual({
       allowed: false,
@@ -51,13 +52,13 @@ describe("decideAutoCall", () => {
     })
   })
 
-  it("שומר מרווח של 13 דקות בין שיחות", () => {
+  it("שומר מרווח של 4 דקות בין שיחות", () => {
     const now = new Date("2026-06-16T08:00:00Z")
-    expect(decideAutoCall({ ...base, now, lastAttemptAt: new Date("2026-06-16T07:48:00Z") })).toEqual({
+    expect(decideAutoCall({ ...base, now, lastAttemptAt: new Date("2026-06-16T07:57:00Z") })).toEqual({
       allowed: false,
       reason: "waiting for interval",
     })
-    expect(decideAutoCall({ ...base, now, lastAttemptAt: new Date("2026-06-16T07:47:00Z") })).toEqual({
+    expect(decideAutoCall({ ...base, now, lastAttemptAt: new Date("2026-06-16T07:56:00Z") })).toEqual({
       allowed: true,
     })
   })
@@ -66,7 +67,7 @@ describe("decideAutoCall", () => {
     expect(decideAutoCall({ ...base, paused: true })).toEqual({ allowed: false, reason: "paused" })
   })
 
-  it("המרווח והשעות מאפשרים להגיע ל-40 שיחות ביום", () => {
+  it("המרווח והשעות מאפשרים להגיע ל-100 שיחות ביום", () => {
     let calls = 0
     let last: Date | null = null
     for (let t = new Date("2026-06-16T00:00:00Z").getTime(); t < new Date("2026-06-17T00:00:00Z").getTime(); t += 60000) {
@@ -76,7 +77,7 @@ describe("decideAutoCall", () => {
         last = now
       }
     }
-    expect(calls).toBe(40)
+    expect(calls).toBe(100)
   })
 })
 
@@ -160,15 +161,27 @@ describe("תצוגות לידים", () => {
     expect(new Date("2026-06-17T12:00:00Z") < end).toBe(false)
   })
 
-  it("תור החיוג כולל רק לידים עם טלפון שעוד לא חויגו ולא סומנו לא רלוונטי", () => {
+  it("תור החיוג כולל רק לידים עם טלפון שעוד לא חויגו ולא סומנו לא רלוונטי - בלי תלות במייל", () => {
     expect(leadViewWhere("call_queue")).toEqual({
       autoCallEnabled: true,
       phone: { not: null },
       voiceCallAttemptedAt: null,
       voiceCallAt: null,
       status: { not: "not_relevant" },
-      // ליד ישן שנוצר איתו קשר בלי תיעוד מייל (כנראה שיחה) לא נכנס לתור
-      OR: [{ lastContactedAt: null }, { emailSentAt: { not: null } }],
+    })
+  })
+
+  it("'לא היה מענה' = תוצאה מפורשת או חיוג ישן בלי דיווח; 'היה מענה' = תוצאה או זמן שיחה", () => {
+    const now = new Date("2026-06-16T07:00:00Z")
+    expect(leadViewWhere("no_answer", now)).toEqual({
+      voiceCallAt: null,
+      OR: [
+        { voiceCallResult: { in: ["no_answer", "busy", "failed"] } },
+        { voiceCallResult: null, voiceCallAttemptedAt: { not: null, lt: new Date("2026-06-16T06:45:00Z") } },
+      ],
+    })
+    expect(leadViewWhere("answered", now)).toEqual({
+      OR: [{ voiceCallResult: "answered" }, { voiceCallAt: { not: null } }],
     })
   })
 })

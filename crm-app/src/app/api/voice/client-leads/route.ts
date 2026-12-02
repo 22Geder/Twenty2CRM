@@ -2,19 +2,46 @@ import { NextRequest, NextResponse } from "next/server"
 import { prisma } from "@/lib/prisma"
 import { z } from "zod"
 import { maskPhone } from "@/lib/client-outreach"
+import type { VoiceCallResult } from "@/lib/client-lead-calls"
 
 export const runtime = "nodejs"
 
 // 🔒 Endpoint מאובטח לבוט הקולי (Twenty2 Voice Bot).
 // מוגן ב-API key ייעודי (VOICE_API_KEY, אותו אחד כמו /api/voice/positions) - לא דורש session.
 // מעדכן ליד מעסיק (ClientLead) אחרי שיחת מכירות יזומה: סטטוס + הערות מצטברות + תיעוד בלוג.
+// בנוסף מקבל את סטטוס השיחה מ-Twilio (דרך הבוט) כדי לרשום במפורש "אין מענה"/"תפוס"/"נכשל".
+
+/** שיחה "שהושלמה" קצרה מזה נחשבת כאין מענה (תא קולי/ניתוק מיידי). */
+const MIN_ANSWERED_DURATION_SEC = 5
 
 const bodySchema = z.object({
   id: z.string().trim().min(1),
   status: z.enum(["new", "contacted", "responded", "not_relevant"]).optional(),
   notesAppend: z.string().trim().max(1000).optional(),
   interested: z.enum(["yes", "no", "maybe"]).optional(),
+  callStatus: z.enum(["no-answer", "busy", "failed", "canceled", "completed"]).optional(),
+  durationSec: z.number().int().min(0).optional(),
 })
+
+/** ממפה סטטוס Twilio לתוצאת חיוג + טקסט בעברית לתיעוד. */
+function mapCallStatus(
+  callStatus: "no-answer" | "busy" | "failed" | "canceled" | "completed",
+  durationSec: number | undefined
+): { result: VoiceCallResult; label: string } {
+  switch (callStatus) {
+    case "busy":
+      return { result: "busy", label: "תפוס" }
+    case "failed":
+    case "canceled":
+      return { result: "failed", label: "שיחה נכשלה" }
+    case "no-answer":
+      return { result: "no_answer", label: "אין מענה" }
+    case "completed":
+      return durationSec !== undefined && durationSec < MIN_ANSWERED_DURATION_SEC
+        ? { result: "no_answer", label: "אין מענה" }
+        : { result: "answered", label: "נענה" }
+  }
+}
 
 export async function PATCH(request: NextRequest) {
   try {
@@ -42,25 +69,47 @@ export async function PATCH(request: NextRequest) {
         { status: 400 }
       )
     }
-    const { id, status, notesAppend, interested } = parsed.data
+    const { id, status, notesAppend, interested, callStatus, durationSec } = parsed.data
 
     const existing = await prisma.clientLead.findUnique({ where: { id } })
     if (!existing) {
       return NextResponse.json({ error: "Lead not found" }, { status: 404 })
     }
 
-    const timestamp = new Date().toLocaleString("he-IL", { timeZone: "Asia/Jerusalem" })
-    const note = notesAppend ? `[${timestamp} - שיחת מכירות קולית] ${notesAppend}` : null
-    const combinedNotes = note ? (existing.notes ? `${existing.notes}\n${note}` : note) : existing.notes
+    const now = new Date()
+    const timestamp = now.toLocaleString("he-IL", { timeZone: "Asia/Jerusalem" })
+    const notesToAppend: string[] = []
+    if (notesAppend) notesToAppend.push(`[${timestamp} - שיחת מכירות קולית] ${notesAppend}`)
+
+    // תוצאת חיוג מ-Twilio: "נענה" לעולם לא נדרס ע"י "אין מענה" (למשל callback מאוחר אחרי שהבוט כבר דיווח)
+    const alreadyAnswered = existing.voiceCallResult === "answered" || Boolean(existing.voiceCallAt)
+    const mapped = callStatus ? mapCallStatus(callStatus, durationSec) : null
+    let voiceCallResult: VoiceCallResult | undefined
+    if (mapped) {
+      if (mapped.result === "answered") {
+        if (!existing.voiceCallResult) voiceCallResult = "answered"
+      } else if (!alreadyAnswered) {
+        voiceCallResult = mapped.result
+        notesToAppend.push(`${mapped.label} – ${now.toLocaleDateString("he-IL", { timeZone: "Asia/Jerusalem" })}`)
+      }
+    }
+    // דיווח עניין מהבוט = הייתה שיחה אמיתית
+    if (interested !== undefined) voiceCallResult = "answered"
+
+    const combinedNotes =
+      notesToAppend.length > 0
+        ? [existing.notes, ...notesToAppend].filter(Boolean).join("\n")
+        : existing.notes
 
     const updated = await prisma.clientLead.update({
       where: { id },
       data: {
         status: status ?? existing.status,
         notes: combinedNotes,
-        lastContactedAt: new Date(),
+        lastContactedAt: now,
+        ...(voiceCallResult ? { voiceCallResult } : {}),
         ...(interested !== undefined
-          ? { voiceCallInterested: interested === "yes", voiceCallAt: new Date() }
+          ? { voiceCallInterested: interested === "yes", voiceCallAt: now }
           : {}),
       },
     })
@@ -71,8 +120,8 @@ export async function PATCH(request: NextRequest) {
           channel: "voice-call",
           targetName: existing.name,
           targetValue: existing.phone ? maskPhone(existing.phone) : existing.email ?? "unknown",
-          status: "sent",
-          messageSnapshot: notesAppend || null,
+          status: mapped ? mapped.result : "sent",
+          messageSnapshot: notesAppend || (mapped ? mapped.label : null),
         },
       })
       .catch(() => {})

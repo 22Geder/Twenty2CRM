@@ -4,7 +4,7 @@
  * תמיד יתאים לרשימה שנפתחת ממנה.
  */
 import type { Prisma } from '@prisma/client'
-import { AUTO_CALL_QUEUE_WHERE } from './client-lead-calls'
+import { AUTO_CALL_QUEUE_WHERE, CALL_RESULT_GRACE_MINUTES, UNANSWERED_CALL_RESULTS } from './client-lead-calls'
 import { startOfIsraelDay } from './client-email-outreach-queue'
 
 export const LEAD_VIEWS = [
@@ -54,9 +54,18 @@ export function leadViewWhere(view: LeadView, now: Date = new Date()): Prisma.Cl
     case 'called':
       return { OR: [{ voiceCallAttemptedAt: { not: null } }, { voiceCallAt: { not: null } }] }
     case 'answered':
-      return { voiceCallAt: { not: null } }
-    case 'no_answer':
-      return { voiceCallAttemptedAt: { not: null }, voiceCallAt: null }
+      return { OR: [{ voiceCallResult: 'answered' }, { voiceCallAt: { not: null } }] }
+    case 'no_answer': {
+      // תוצאה מפורשת (אין מענה/תפוס/נכשל) או חיוג ישן בלי שום דיווח אחרי זמן ההמתנה
+      const graceCutoff = new Date(now.getTime() - CALL_RESULT_GRACE_MINUTES * 60000)
+      return {
+        voiceCallAt: null,
+        OR: [
+          { voiceCallResult: { in: [...UNANSWERED_CALL_RESULTS] } },
+          { voiceCallResult: null, voiceCallAttemptedAt: { not: null, lt: graceCutoff } },
+        ],
+      }
+    }
     case 'email_sent':
       return { emailSentAt: { not: null } }
     case 'recruited':

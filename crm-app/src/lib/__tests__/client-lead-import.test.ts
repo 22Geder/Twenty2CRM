@@ -30,6 +30,78 @@ describe("extractLeadsFromText", () => {
 })
 
 describe("extractLeadsFromWorkbookBuffer", () => {
+  function workbookBuffer(sheets: Record<string, unknown[][]>): Buffer {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const XLSX = require("xlsx")
+    const workbook = XLSX.utils.book_new()
+    for (const [name, rows] of Object.entries(sheets)) {
+      XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(rows), name)
+    }
+    return XLSX.write(workbook, { type: "buffer", bookType: "xlsx" })
+  }
+
+  it("לפי שורת כותרות: כל עמודה הולכת למקום שלה, מספר סידורי אינו שם", () => {
+    const rows = extractLeadsFromWorkbookBuffer(
+      workbookBuffer({
+        לידים: [
+          ["22JOBS | לידים לגיוס"],
+          ["", 'סה"כ לידים', "לידים עם אימייל", "לידים עם טלפון"],
+          ["", "816", "399", "753"],
+          ["#", "שם המגייס", "חברה", "טלפון", "אימייל", "סטטוס", "הערות"],
+          ["1", "משאבי אנוש / גיוס", "פלאנט (ירושלים)", "+972501234567", "ב", "חדש", ""],
+          ["2", "דנה לוי", "חברת כוכב", "", "dana@example.com", "חדש", ""],
+          ["3", "מוקד", "חברה אמריקאית", "+13343123456", "", "חדש", ""],
+          ["4", "מוקד", "חברת 1700", "+9721700123456", "", "חדש", ""],
+        ],
+      })
+    )
+    expect(rows).toEqual([
+      { name: "פלאנט (ירושלים) – משאבי אנוש / גיוס", email: null, phone: "972501234567" },
+      { name: "חברת כוכב – דנה לוי", email: "dana@example.com", phone: null },
+    ])
+  }, 20000)
+
+  it("מאחד כפילויות בין גיליונות לפי טלפון, משלים מייל ותחום", () => {
+    const rows = extractLeadsFromWorkbookBuffer(
+      workbookBuffer({
+        ראשי: [
+          ["שם", "חברה", "טלפון"],
+          ["רון", "חברת ירח", "050-1234567"],
+        ],
+        גיבוי: [
+          ["#", "טלפון לבוט", "טלפון מקומי", "חברה", "איש קשר / תפקיד", "תחום", "אימייל", "טלפון חברה"],
+          ["1", "972501234567", "0501234567", "חברת ירח", "רון", "לוגיסטיקה", "ron@example.com", ""],
+          ["2", "", "", "חברת שמש", "גיוס", "מכירות", "", "36123456"],
+        ],
+      })
+    )
+    expect(rows).toEqual([
+      { name: "חברת ירח – רון", email: "ron@example.com", phone: "972501234567", jobType: "לוגיסטיקה" },
+      { name: "חברת שמש – גיוס", email: null, phone: "97236123456", jobType: "מכירות" },
+    ])
+  }, 20000)
+
+  it("בלי כותרות: מחלץ טלפון ומייל גם מתוך תא עם מילים", () => {
+    const rows = extractLeadsFromText(
+      "7\tדני מהנדסה 050-1234567\nמשרד 03-6123456 שלוחה ראשית\nרינה rina@example.com נייד 0529876543"
+    )
+    expect(rows).toEqual([
+      { name: "דני מהנדסה", email: null, phone: "972501234567" },
+      { name: "משרד שלוחה ראשית", email: null, phone: "97236123456" },
+      { name: "רינה נייד", email: "rina@example.com", phone: "972529876543" },
+    ])
+  })
+
+  it("אותו טלפון עם מיילים שונים (מרכזייה): כל מייל נשאר ליד נפרד, הטלפון רק אצל הראשון", () => {
+    const rows = extractLeadsFromText(
+      "שם,חברה,טלפון,אימייל\nדנה,כוכב,03-6123456,dana@example.com\nרון,כוכב,03-6123456,ron@example.com\nגיל,כוכב,03-6123456,"
+    )
+    expect(rows).toEqual([
+      { name: "כוכב – דנה", email: "dana@example.com", phone: "97236123456" },
+      { name: "כוכב – רון", email: "ron@example.com", phone: null },
+    ])
+  })
+
   // timeout גבוה יותר: require("xlsx") הדינמי לוקח זמן לטעון בפעם הראשונה בסביבות עמוסות
   it("מוצא מיילים בכל תא בקובץ אקסל, ללא תלות במבנה עמודות קבוע", () => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports

@@ -126,6 +126,8 @@ function StatCube({
   )
 }
 
+const CUSTOM_JOB_TYPE = "__custom__"
+
 export default function ClientOutreachHubPage() {
   const { data: session, status: sessionStatus } = useSession()
   const isAdmin = session?.user?.role === "ADMIN"
@@ -135,6 +137,7 @@ export default function ClientOutreachHubPage() {
   const [text, setText] = useState("")
   const [file, setFile] = useState<File | null>(null)
   const [jobType, setJobType] = useState("")
+  const [customJobType, setCustomJobType] = useState(false)
   const [autoEmail, setAutoEmail] = useState(true)
   const [autoCall, setAutoCall] = useState(true)
   const [submitting, setSubmitting] = useState(false)
@@ -367,19 +370,37 @@ export default function ClientOutreachHubPage() {
 
             <div className="max-w-xs">
               <Label htmlFor="intake-job-type">תחום / סוג עבודה (לא חובה)</Label>
-              <Input
+              <select
                 id="intake-job-type"
-                list="intake-job-types"
-                value={jobType}
-                maxLength={100}
-                onChange={(e) => setJobType(e.target.value)}
-                placeholder="למשל: לוגיסטיקה"
-              />
-              <datalist id="intake-job-types">
+                className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                value={customJobType ? CUSTOM_JOB_TYPE : jobType}
+                onChange={(e) => {
+                  const isCustom = e.target.value === CUSTOM_JOB_TYPE
+                  setCustomJobType(isCustom)
+                  setJobType(isCustom ? "" : e.target.value)
+                }}
+              >
+                <option value="">לפי הקובץ / ללא תחום</option>
                 {(stats?.jobTypes || []).map((type) => (
-                  <option key={type} value={type} />
+                  <option key={type} value={type}>
+                    {type}
+                  </option>
                 ))}
-              </datalist>
+                <option value={CUSTOM_JOB_TYPE}>תחום אחר (להקליד)</option>
+              </select>
+              {customJobType && (
+                <Input
+                  className="mt-2"
+                  aria-label="תחום אחר"
+                  value={jobType}
+                  maxLength={100}
+                  onChange={(e) => setJobType(e.target.value)}
+                  placeholder="למשל: לוגיסטיקה"
+                />
+              )}
+              <p className="mt-1 text-xs text-slate-500">
+                אם בקובץ יש עמודת &quot;תחום&quot;, כל ליד מקבל את התחום שלו לבד.
+              </p>
             </div>
 
             <div className="space-y-2">

@@ -45,6 +45,8 @@ export async function GET(request: NextRequest) {
       view: params.get("view"),
       q: params.get("q"),
       jobType: params.get("jobType"),
+      hasEmail: params.get("hasEmail") === "true" ? true : null,
+      hasPhone: params.get("hasPhone") === "true" ? true : null,
       year: parseInt(params.get("year") || "", 10) || null,
       month: parseInt(params.get("month") || "", 10) || null,
       day: parseInt(params.get("day") || "", 10) || null,
@@ -59,7 +61,11 @@ export async function GET(request: NextRequest) {
   const [leads, total, counts] = await Promise.all([
     prisma.clientLead.findMany({
       where,
-      orderBy: voiceInterested === "true" ? { voiceCallAt: "desc" } : { createdAt: "desc" },
+      // מי שעוד לא נשלח אליו מייל מופיע ראשון, ומי שכבר נשלח יורד לסוף הרשימה
+      orderBy:
+        voiceInterested === "true"
+          ? { voiceCallAt: "desc" }
+          : [{ emailSentAt: { sort: "asc", nulls: "first" } }, { createdAt: "desc" }],
       skip: (page - 1) * pageSize,
       take: pageSize,
     }),

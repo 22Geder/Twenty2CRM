@@ -100,6 +100,7 @@ interface Lead {
   source: string
   createdAt: string
   lastContactedAt: string | null
+  emailSentAt?: string | null
   voiceCallInterested?: boolean | null
   voiceCallAt?: string | null
   voiceCallFollowedUp?: boolean
@@ -115,15 +116,32 @@ const LEAD_STATUS_LABELS: Record<LeadStatus, string> = {
 }
 
 function parsePastedTargets(raw: string): Target[] {
-  return raw
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => {
-      const parts = line.split(/\t|,/).map((p) => p.trim()).filter(Boolean)
-      if (parts.length >= 2) return { name: parts[0], value: parts[1] }
-      return { name: null, value: parts[0] || line }
-    })
+  const seen = new Set<string>()
+  const result: Target[] = []
+  for (const line of raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)) {
+    const parts = line.split(/\t|,/).map((p) => p.trim()).filter(Boolean)
+    const target: Target = parts.length >= 2 ? { name: parts[0], value: parts[1] } : { name: null, value: parts[0] || line }
+    const key = target.value.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    result.push(target)
+  }
+  return result
+}
+
+function mergeUniqueTargetLines(existingRaw: string, additions: Target[]): string {
+  const existing = parsePastedTargets(existingRaw)
+  const seen = new Set(existing.map((t) => t.value.toLowerCase()))
+  const lines = existing.map((t) => (t.name ? `${t.name}, ${t.value}` : t.value))
+  for (const item of additions) {
+    const value = item.value.trim()
+    if (!value) continue
+    const key = value.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    lines.push(item.name ? `${item.name}, ${value}` : value)
+  }
+  return lines.join("\n")
 }
 
 export function ClientOutreachChannelPanel({ scope }: { scope: "email" | "whatsapp" }) {
@@ -163,7 +181,8 @@ export function ClientOutreachChannelPanel({ scope }: { scope: "email" | "whatsa
 
   const fetchLeads = (status: LeadStatus = leadStatusFilter) => {
     setLeadsLoading(true)
-    fetch(`/api/client-leads?status=${status}&limit=200`)
+    const channelFilter = scope === "email" ? "&hasEmail=true" : "&hasPhone=true"
+    fetch(`/api/client-leads?status=${status}${channelFilter}&limit=1000`)
       .then((res) => res.json())
       .then((data: { leads: Lead[]; counts: Record<string, number> }) => {
         setLeads(data.leads || [])
@@ -283,12 +302,16 @@ export function ClientOutreachChannelPanel({ scope }: { scope: "email" | "whatsa
       if (!res.ok) throw new Error(data.error || "שגיאה בהוספה לתור")
       const fmt = (iso: string | null) =>
         iso ? new Date(iso).toLocaleString("he-IL", { dateStyle: "short", timeStyle: "short" }) : "—"
+      const skippedText = data.skippedCount ? `, ${data.skippedCount} דולגו (כבר בתור או כבר נשלחו)` : ""
       setEmailQueueEnqueueResult(
-        `נוספו ${data.queued} יעדים לקמפיין המתוזמן (${data.invalidCount || 0} לא תקינים דולגו). ` +
-          `הראשון ישלח בסביבות ${fmt(data.firstScheduledAt)}, האחרון בסביבות ${fmt(data.lastScheduledAt)}.`
+        data.queued > 0
+          ? `נוספו ${data.queued} יעדים לקמפיין המתוזמן (${data.invalidCount || 0} לא תקינים${skippedText}). ` +
+              `הראשון ישלח בסביבות ${fmt(data.firstScheduledAt)}, האחרון בסביבות ${fmt(data.lastScheduledAt)}.`
+          : `לא נוספו יעדים חדשים (${data.invalidCount || 0} לא תקינים${skippedText}).`
       )
       setPastedText("")
       fetchEmailQueueStatus()
+      fetchLeads(leadStatusFilter)
     } catch (e) {
       setError(e instanceof Error ? e.message : "שגיאה בהוספה לתור")
     } finally {
@@ -328,11 +351,13 @@ export function ClientOutreachChannelPanel({ scope }: { scope: "email" | "whatsa
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || "שגיאה בקריאת הקובץ")
 
-      const lines: string[] = (data.leads || []).map((lead: Lead) => {
-        const value = lead.email || lead.phone || ""
-        return lead.name ? `${lead.name}, ${value}` : value
-      })
-      setPastedText((prev) => (prev ? `${prev}\n${lines.join("\n")}` : lines.join("\n")))
+      const additions: Target[] = (data.leads || [])
+        .map((lead: Lead) => ({
+          name: lead.name || null,
+          value: (scope === "email" ? lead.email : lead.phone || lead.email) || "",
+        }))
+        .filter((item: Target) => Boolean(item.value))
+      setPastedText((prev) => mergeUniqueTargetLines(prev, additions))
       setImportMessage(
         `נמצאו ${data.found} יעדים בקובץ "${data.fileName}" - ${data.created} לידים חדשים נשמרו, ${data.updated} עודכנו.`
       )
@@ -345,23 +370,29 @@ export function ClientOutreachChannelPanel({ scope }: { scope: "email" | "whatsa
   }
 
   const addLeadToTargets = (lead: Lead) => {
-    const value = lead.email || lead.phone || ""
+    const value = (scope === "email" ? lead.email : lead.phone || lead.email) || ""
     if (!value) return
-    const line = lead.name ? `${lead.name}, ${value}` : value
-    setPastedText((prev) => (prev ? `${prev}\n${line}` : line))
+    setPastedText((prev) => mergeUniqueTargetLines(prev, [{ name: lead.name || null, value }]))
   }
 
   const addAllFilteredLeadsToTargets = () => {
+    if (scope === "email") {
+      // בערוץ המייל מכניסים את כל הלידים עם מייל שעוד לא נשלחו (ללא הגבלת 50 וללא כפילויות)
+      const additions: Target[] = leads
+        .filter((l) => Boolean(l.email) && !l.emailSentAt)
+        .slice(0, 2000)
+        .map((l) => ({ name: l.name || null, value: l.email as string }))
+      if (additions.length === 0) return
+      setPastedText((prev) => mergeUniqueTargetLines(prev, additions))
+      return
+    }
     const cap = emailStatus?.maxRecipients || 50
-    const lines = leads
-      .filter((l) => l.email || l.phone)
+    const additions: Target[] = leads
+      .filter((l) => Boolean(l.phone || l.email))
       .slice(0, cap)
-      .map((l) => {
-        const value = l.email || l.phone || ""
-        return l.name ? `${l.name}, ${value}` : value
-      })
-    if (lines.length === 0) return
-    setPastedText((prev) => (prev ? `${prev}\n${lines.join("\n")}` : lines.join("\n")))
+      .map((l) => ({ name: l.name || null, value: (l.phone || l.email) as string }))
+    if (additions.length === 0) return
+    setPastedText((prev) => mergeUniqueTargetLines(prev, additions))
   }
 
   const updateLeadStatus = async (id: string, status: LeadStatus) => {
@@ -838,7 +869,9 @@ export function ClientOutreachChannelPanel({ scope }: { scope: "email" | "whatsa
 
           {leads.length > 0 && (
             <Button size="sm" variant="secondary" onClick={addAllFilteredLeadsToTargets}>
-              הוספת כל הלידים המוצגים לרשימת השליחה (עד {emailStatus?.maxRecipients || 50})
+              {scope === "email"
+                ? `הוסף את כל הלידים עם מייל שעוד לא נשלחו (${leads.filter((l) => Boolean(l.email) && !l.emailSentAt).length}) לרשימת השליחה`
+                : `הוספת כל הלידים המוצגים לרשימת השליחה (עד ${emailStatus?.maxRecipients || 50})`}
             </Button>
           )}
 
@@ -852,8 +885,15 @@ export function ClientOutreachChannelPanel({ scope }: { scope: "email" | "whatsa
                 className="flex items-center justify-between gap-2 text-sm border-b py-2"
               >
                 <div className="min-w-0">
-                  <p className="font-medium truncate">{lead.name || "ללא שם"}</p>
-                  <p className="text-slate-500 truncate">{lead.email || lead.phone}</p>
+                  <div className="flex items-center gap-2">
+                    <p className="font-medium truncate">{lead.name || "ללא שם"}</p>
+                    {scope === "email" && (
+                      <Badge variant={lead.emailSentAt ? "secondary" : "outline"} className="text-xs shrink-0">
+                        {lead.emailSentAt ? "נשלח מייל" : "ממתין למייל"}
+                      </Badge>
+                    )}
+                  </div>
+                  <p className="text-slate-500 truncate">{scope === "email" ? lead.email : lead.phone || lead.email}</p>
                   {callResults[lead.id] && (
                     <p className="text-xs text-slate-500">{callResults[lead.id]}</p>
                   )}

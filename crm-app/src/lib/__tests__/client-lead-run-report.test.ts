@@ -113,6 +113,11 @@ describe("בחירת לידים לפעולה מרובה", () => {
   it("תצוגה לא מוכרת ושנה לא הגיונית לא מסננות", () => {
     expect(buildLeadFilterWhere({ view: "nope", year: 5, month: 1 })).toEqual({})
   })
+
+  it("סינון hasEmail / hasPhone מסנן לפי קיום מייל או טלפון", () => {
+    expect(buildLeadFilterWhere({ hasEmail: true })).toEqual({ AND: [{ email: { not: null } }] })
+    expect(buildLeadFilterWhere({ hasPhone: true })).toEqual({ AND: [{ phone: { not: null } }] })
+  })
 })
 
 describe("דוח התקדמות למייל", () => {
@@ -148,7 +153,7 @@ describe("דוח התקדמות למייל", () => {
     expect(email.text).toContain("נשלחו היום: 23 מתוך 50")
     expect(email.text).toContain("ממתינים בתור: 374")
     expect(email.text).toContain("המייל הבא: 02.12.2026 12:04")
-    expect(email.text).toContain("חויגו היום: 7 מתוך 100")
+    expect(email.text).toContain("חויגו היום: 7 מתוך 200")
     expect(email.text).toContain("היה מענה / לא היה מענה (סה״כ): 3 / 4")
     expect(email.text).not.toContain("לתשומת לב")
     expect(email.html).toContain("https://crm.example/dashboard/client-outreach")

@@ -1,6 +1,6 @@
 /**
  * שיחות מכירה יזומות ללידים דרך הבוט הקולי: פונקציית חיוג משותפת (לכפתור הידני
- * ולהרצה האוטומטית) + התור האוטומטי - עד 100 שיחות ביום, 09:00-16:00 שעון ישראל,
+ * ולהרצה האוטומטית) + התור האוטומטי - עד 200 שיחות ביום, 09:00-16:00 שעון ישראל,
  * ימים א'-ה', במרווח קבוע בין שיחה לשיחה. כל מספר מקבל שיחה אחת בלבד, לעולם.
  */
 import { prisma } from './prisma'
@@ -10,9 +10,9 @@ import { getOutreachAutomationSettings } from './client-outreach-settings'
 
 export const CALL_START_HOUR = 9
 export const CALL_END_HOUR = 16
-export const CALL_DAILY_LIMIT = 100
-// 7 שעות / 100 שיחות = 4.2 דקות. 4 דקות = 105 חלונות ביום, מרווח קטן להשלמת התקרה היומית.
-export const CALL_MIN_GAP_MINUTES = 4
+export const CALL_DAILY_LIMIT = 200
+// 7 שעות (420 דקות) / 200 שיחות = 2.1 דקות. 2 דקות = 210 חלונות ביום, משאיר מרווח להשלמת התקרה.
+export const CALL_MIN_GAP_MINUTES = 2
 /** אחרי כמה דקות בלי תוצאה מהבוט מסמנים את השיחה כ"אין מענה". */
 export const CALL_RESULT_GRACE_MINUTES = 15
 

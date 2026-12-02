@@ -252,6 +252,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       engineUsed: discovery.engineUsed,
       searchedQueries: discovery.searchedQueries,
+      diagnostics: discovery.diagnostics,
       found: discovery.leads.length,
       created,
       skippedDuplicates,

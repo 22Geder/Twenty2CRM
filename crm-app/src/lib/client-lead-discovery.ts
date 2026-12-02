@@ -54,6 +54,10 @@ export interface DiscoveryRunResult {
   engineUsed: "serper+gemini" | "serper" | "gemini-search" | "web-search+gemini" | "web-search"
   searchedQueries: string[]
   leads: DiscoveredLead[]
+  diagnostics?: {
+    rawHitsCount: number
+    webCandidatesCount: number
+  }
 }
 
 const EMAIL_RE = /[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}/g
@@ -267,7 +271,7 @@ async function searchViaSerper(queries: string[], apiKey: string, numPerQuery: n
         body: JSON.stringify({
           q,
           gl: "il",
-          hl: "iw",
+          hl: "he",
           num: Math.min(Math.max(numPerQuery, 10), 20),
         }),
         signal: AbortSignal.timeout(15000),
@@ -609,15 +613,25 @@ async function enrichWebsiteLight(
       const ct = res.headers.get("content-type") || ""
       if (!ct.toLowerCase().includes("text/html")) continue
 
-      const html = (await res.text()).slice(0, 120000)
+      const html = (await res.text()).slice(0, 180000)
       pagesFetched += 1
-      // חילוץ mailto/tel + הסרת תגיות HTML
+      // חילוץ קישורי mailto:, tel:, ו-wa.me לפני הסרת תגיות HTML
+      const hrefTokens: string[] = []
+      for (const m of html.matchAll(/mailto:([^"'\s?<>&#]+)/gi)) {
+        if (m[1]) hrefTokens.push(decodeURIComponent(m[1]))
+      }
+      for (const m of html.matchAll(/tel:([^"'\s?<>&#]+)/gi)) {
+        if (m[1]) hrefTokens.push(m[1])
+      }
+      for (const m of html.matchAll(/(?:wa\.me\/|api\.whatsapp\.com\/send\?phone=)(\+?9725\d{8})/gi)) {
+        if (m[1]) hrefTokens.push(m[1])
+      }
       const text = html
         .replace(/<script[\s\S]*?<\/script>/gi, " ")
         .replace(/<style[\s\S]*?<\/style>/gi, " ")
         .replace(/<[^>]+>/g, " ")
         .replace(/\s+/g, " ")
-      collectedText.push(text.slice(0, 20000))
+      collectedText.push(`${hrefTokens.join(" ")} ${text.slice(0, 25000)}`)
 
       const quick = extractContactsFromText(collectedText.join(" "), domain)
       if (quick.email && quick.phone) break
@@ -871,5 +885,9 @@ export async function runAutonomousLeadDiscovery(
     engineUsed,
     searchedQueries: queries,
     leads,
+    diagnostics: {
+      rawHitsCount: rawHits.length,
+      webCandidatesCount: webCandidates.length,
+    },
   }
 }

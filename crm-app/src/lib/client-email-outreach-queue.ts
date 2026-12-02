@@ -16,9 +16,11 @@ import { getOutreachAutomationSettings } from './client-outreach-settings'
 export const DEFAULT_DAILY_START_HOUR = 8
 export const DEFAULT_DAILY_END_HOUR = 19
 export const DEFAULT_INTERVAL_MINUTES = 4
+export const DEFAULT_MIN_INTERVAL_MINUTES = 3
+export const DEFAULT_MAX_INTERVAL_MINUTES = 5
 export const DEFAULT_WORK_MINUTES = 90
 export const DEFAULT_BREAK_MINUTES = 60
-export const DEFAULT_DAILY_LIMIT = 50
+export const DEFAULT_DAILY_LIMIT = 90
 export const MAX_EMAIL_QUEUE_TARGETS = 2000
 
 // כל חישובי השעות נעשים בשעון ישראל במפורש (כולל שעון קיץ/חורף), כי שרת
@@ -92,6 +94,9 @@ export interface WorkBreakScheduleOptions {
   dailyStartHour?: number
   dailyEndHour?: number
   intervalMinutes?: number
+  /** מרווח מינימלי/מקסימלי בדקות לפיזור אנושי משתנה (למשל 3-5 דקות). */
+  minIntervalMinutes?: number
+  maxIntervalMinutes?: number
   workMinutes?: number
   breakMinutes?: number
   /** מקסימום שליחות ביום קלנדרי (שעון ישראל). */
@@ -103,10 +108,15 @@ export interface WorkBreakScheduleOptions {
 type ResolvedScheduleOptions = Required<WorkBreakScheduleOptions>
 
 function resolveOptions(options: WorkBreakScheduleOptions): ResolvedScheduleOptions {
+  const interval = options.intervalMinutes ?? DEFAULT_INTERVAL_MINUTES
+  const minInterval = options.minIntervalMinutes ?? (options.intervalMinutes !== undefined ? interval : DEFAULT_MIN_INTERVAL_MINUTES)
+  const maxInterval = options.maxIntervalMinutes ?? (options.intervalMinutes !== undefined ? interval : DEFAULT_MAX_INTERVAL_MINUTES)
   return {
     dailyStartHour: options.dailyStartHour ?? DEFAULT_DAILY_START_HOUR,
     dailyEndHour: options.dailyEndHour ?? DEFAULT_DAILY_END_HOUR,
-    intervalMinutes: options.intervalMinutes ?? DEFAULT_INTERVAL_MINUTES,
+    intervalMinutes: interval,
+    minIntervalMinutes: Math.max(1, Math.min(minInterval, maxInterval)),
+    maxIntervalMinutes: Math.max(1, Math.max(minInterval, maxInterval)),
     workMinutes: options.workMinutes ?? DEFAULT_WORK_MINUTES,
     breakMinutes: options.breakMinutes ?? DEFAULT_BREAK_MINUTES,
     dailyLimit: Math.max(1, Math.floor(options.dailyLimit ?? DEFAULT_DAILY_LIMIT)),
@@ -136,11 +146,18 @@ function buildDailyWorkWindows(day: IsraelDay, opts: ResolvedScheduleOptions): A
   return windows
 }
 
+function nextStepMs(opts: ResolvedScheduleOptions): number {
+  const min = opts.minIntervalMinutes
+  const max = opts.maxIntervalMinutes
+  if (min >= max) return min * 60000
+  const minutes = min + Math.floor(Math.random() * (max - min + 1))
+  return minutes * 60000
+}
+
 /**
- * מחשב `count` זמני שליחה, במרווח intervalMinutes אחד מהשני, רק בתוך חלונות
- * עבודה (ללא הפסקות) בשעון ישראל, ולא יותר מ-dailyLimit ביום. ממשיך לימים
- * הבאים לפי אותו דפוס עד שמספיק הזמנים נוצרו. אם startAt נמצא כבר בתוך חלון
- * עבודה, הזמן הראשון מעוגל קדימה לרשת המרווחים הקרובה (לא שולח "בעבר").
+ * מחשב `count` זמני שליחה, במרווח אנושי משתנה (ברירת מחדל 3-5 דקות) אחד מהשני,
+ * רק בתוך חלונות עבודה (ללא הפסקות, כולל הפסקת צהריים 12:00-13:00) בשעון ישראל,
+ * ולא יותר מ-dailyLimit ביום. ממשיך לימים הבאים לפי אותו דפוס עד שמספיק הזמנים נוצרו.
  */
 export function computeWorkBreakSchedule(
   count: number,
@@ -175,7 +192,7 @@ export function computeWorkBreakSchedule(
       while (t < win.end && times.length < count && remainingToday > 0) {
         times.push(new Date(t))
         remainingToday -= 1
-        t = new Date(t.getTime() + intervalMs)
+        t = new Date(t.getTime() + nextStepMs(opts))
       }
       if (times.length >= count || remainingToday <= 0) break
     }
@@ -406,7 +423,7 @@ export async function processDueClientEmailOutreachQueue(now: Date = new Date())
     orderBy: { sentAt: 'desc' },
     select: { sentAt: true },
   })
-  const minGapMs = DEFAULT_INTERVAL_MINUTES * 60000 - 30000
+  const minGapMs = DEFAULT_MIN_INTERVAL_MINUTES * 60000 - 30000
   if (lastSent?.sentAt && now.getTime() - lastSent.sentAt.getTime() < minGapMs) {
     return { ...idle, skippedReason: 'waiting for interval' }
   }
@@ -461,6 +478,46 @@ export async function processDueClientEmailOutreachQueue(now: Date = new Date())
   }
 
   return { processed: claimedItems.length, sent, failed, skipped }
+}
+
+/** מתזמן מחדש את כל המיילים שעדיין ממתינים בתור (QUEUED) לפי הקצב והתקרה העדכניים. */
+export async function rescheduleQueuedClientEmails(now: Date = new Date()) {
+  const queuedItems = await prisma.clientEmailOutreachQueueItem.findMany({
+    where: { status: 'QUEUED' },
+    orderBy: [{ scheduledAt: 'asc' }, { id: 'asc' }],
+    select: { id: true },
+  })
+  if (queuedItems.length === 0) {
+    return { rescheduled: 0, firstScheduledAt: null, lastScheduledAt: null }
+  }
+
+  const dayStart = startOfIsraelDay(now)
+  const dayEnd = new Date(dayStart.getTime() + 36 * 60 * 60 * 1000)
+  const nextDayStart = startOfIsraelDay(dayEnd)
+  const usedOnFirstDay = await prisma.clientEmailOutreachQueueItem.count({
+    where: {
+      OR: [
+        { status: 'SENT', sentAt: { gte: dayStart, lt: nextDayStart } },
+        { status: 'PROCESSING', scheduledAt: { gte: dayStart, lt: nextDayStart } },
+      ],
+    },
+  })
+
+  const schedule = computeWorkBreakSchedule(queuedItems.length, now, { usedOnFirstDay })
+  await Promise.all(
+    queuedItems.map((item, i) =>
+      prisma.clientEmailOutreachQueueItem.update({
+        where: { id: item.id },
+        data: { scheduledAt: schedule[i] },
+      })
+    )
+  )
+
+  return {
+    rescheduled: queuedItems.length,
+    firstScheduledAt: schedule[0] ?? null,
+    lastScheduledAt: schedule[schedule.length - 1] ?? null,
+  }
 }
 
 /** מסנן ומנרמל רשימת יעדים גולמית (שם+מייל) - משאיר רק מיילים תקינים, מסיר כפילויות. */

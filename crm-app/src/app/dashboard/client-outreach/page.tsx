@@ -511,7 +511,7 @@ export default function ClientOutreachHubPage() {
               </CardTitle>
               {stats && (
                 <CardDescription>
-                  עד {stats.email.dailyLimit} ביום, מייל כל {stats.email.intervalMinutes} דקות, א׳-ה׳{" "}
+                  עד {stats.email.dailyLimit} ביום, מייל כל 3–5 דקות (כולל הפסקות והפסקת צהריים 12:00–13:00), א׳-ה׳{" "}
                   {hours(stats.email.startHour, stats.email.endHour)}, מהתיבה {stats.email.senderAddress}.
                 </CardDescription>
               )}

@@ -67,6 +67,7 @@ export const PAYROLL_CONSTANTS_2026 = {
 } as const
 
 export type WorkWeekDays = 5 | 6
+export type SplitDayNightMode = 'split_22_06' | 'whole_shift_law'
 
 export interface PayrollHoursInput {
   /** שעות יום רגילות (100%) */
@@ -88,16 +89,24 @@ export interface PayrollHoursInput {
 export interface PayrollSettingsInput {
   /** תעריף שעתי בסיסי בש"ח */
   hourlyRate: number
+  /** סוג תוספת לילה: אחוזים או סכום קבוע לשעה */
+  nightBonusMode?: 'percent' | 'amount'
   /** אחוז תוספת לילה (0 = ללא תוספת, 20 = 20% תוספת) */
   nightBonusPercent: number
+  /** סכום קבוע תוספת לשעת לילה בש"ח (כש-nightBonusMode === 'amount') */
+  nightBonusFixedAmount?: number
   /** האם תוספת הלילה נכללת גם בתעריף הבסיס לשעות נוספות לילה (125%/150%) */
   applyNightBonusToOvertime: boolean
   /** נקודות זיכוי (ברירת מחדל 2.25 לגבר / 2.75 לאישה) */
   creditPoints: number
   /** נסיעות חודשיות בש"ח */
   travelAllowance: number
+  /** סוג בונוס/תוספת: סכום קבוע בש"ח או אחוז משכר השעות */
+  bonusMode?: 'amount' | 'percent'
   /** בונוס / תוספות חד-פעמיות בש"ח */
   bonusAmount: number
+  /** אחוז תוספת/בונוס על שכר השעות (כש-bonusMode === 'percent') */
+  bonusPercent?: number
   /** האם להפריש פנסיה חובה */
   includePension: boolean
   /** אחוז הפרשת עובד לפנסיה (למשל 6) */
@@ -126,8 +135,24 @@ export interface TaxBracketBreakdown {
   taxAmount: number
 }
 
+export interface InvoiceSummary {
+  /** שעות כרונולוגיות בפועל (סך כל השעות הפיזיות) */
+  actualWorkedHours: number
+  /** שעות משוקללות לחשבונית (שווה-ערך לשעות 100% כולל 125%, 150% ותוספות) */
+  weightedInvoiceHours: number
+  /** תעריף שעתי אפקטיבי לחשבונית */
+  invoiceHourlyRate: number
+  /** סכום חשבונית לפני מע"מ */
+  invoiceSubtotalBeforeVat: number
+  /** מע"מ 18% */
+  vatAmount: number
+  /** סכום כולל מע"מ */
+  invoiceTotalWithVat: number
+}
+
 export interface PayrollCalculationResult {
   hours: PayrollHoursInput & { totalHours: number }
+  invoice: InvoiceSummary
   earnings: {
     dayRegularPay: number
     dayOvertime125Pay: number
@@ -232,16 +257,23 @@ export function calculateNightOverlapMinutes(startMin: number, endMin: number): 
   return overlap
 }
 
+function isNightMinute(minuteOfDay: number): boolean {
+  const m = ((minuteOfDay % 1440) + 1440) % 1440
+  return m >= 22 * 60 || m < 6 * 60
+}
+
 /**
- * מפרק משמרת בודדת לפי חוק שעות עבודה ומנוחה בישראל:
- * - משמרת שבה >= 120 דקות בין 22:00 ל-06:00 היא עבודת לילה (תקן 7 שעות רגילות).
+ * מפרק משמרת בודדת לפי חוק שעות עבודה ומנוחה בישראל או פיצול מדויק יום/לילה:
+ * - במצב 'split_22_06': כל דקה בין 22:00 ל-06:00 נרשמת כשעת לילה, ושאר הדקות כשעת יום,
+ *   תוך שמירה על מדרגות השעות במשמרת (עד תקן = 100%, שעתיים ראשונות = 125%, היתר = 150%).
+ * - במצב 'whole_shift_law': משמרת שבה >= 120 דקות בין 22:00 ל-06:00 היא משמרת לילה (תקן 7 שעות).
  * - שבת / חג: 150% מהשעה הראשונה.
  * - יום שישי (ערב שבת): תקן 7 שעות רגילות.
- * - יום חול רגיל: 8 שעות (6 ימים) או 8.6 שעות (5 ימים).
  */
 export function classifyShiftHours(
   shift: ShiftInput,
   workWeekDays: WorkWeekDays = 5,
+  splitMode: SplitDayNightMode = 'split_22_06',
 ): ClassifiedShift {
   const startMinRaw = parseTimeToMinutes(shift.startTime)
   const endMinRaw = parseTimeToMinutes(shift.endTime)
@@ -301,6 +333,60 @@ export function classifyShiftHours(
   }
 
   const isFriday = dayOfWeek === 5
+
+  if (splitMode === 'split_22_06') {
+    // במצב פיצול מדויק: אם רוב המשמרת בלילה או שיש >= 2 שעות לילה ומתחילים בלילה — תקן 7, אחרת תקן יום רגיל (8/8.6 או 7 בשישי)
+    const startsInNight = isNightMinute(startMinRaw)
+    const regularThreshold =
+      isFriday || (startsInNight && isNightShift)
+        ? 7
+        : workWeekDays === 5
+          ? 8.6
+          : 8
+    const regularMinLimit = Math.round(regularThreshold * 60)
+    const ot125MinLimit = regularMinLimit + 120
+
+    let dayRegM = 0
+    let day125M = 0
+    let day150M = 0
+    let nightRegM = 0
+    let night125M = 0
+    let night150M = 0
+
+    // מדלגים על דקות ההפסקה מתחילת המשמרת / מסופה באופן פרופורציונלי ע"י עצירה ב-netMinutes
+    for (let offset = 0; offset < netMinutes; offset++) {
+      const minuteOfDay = startMinRaw + offset
+      const night = isNightMinute(minuteOfDay)
+      if (offset < regularMinLimit) {
+        if (night) nightRegM++
+        else dayRegM++
+      } else if (offset < ot125MinLimit) {
+        if (night) night125M++
+        else day125M++
+      } else {
+        if (night) night150M++
+        else day150M++
+      }
+    }
+
+    return {
+      ...shift,
+      netHours,
+      isNightShift,
+      nightOverlapHours,
+      regularThreshold,
+      breakdown: {
+        dayRegularHours: round2(dayRegM / 60),
+        dayOvertime125Hours: round2(day125M / 60),
+        dayOvertime150Hours: round2(day150M / 60),
+        nightRegularHours: round2(nightRegM / 60),
+        nightOvertime125Hours: round2(night125M / 60),
+        nightOvertime150Hours: round2(night150M / 60),
+        shabbatHours: 0,
+      },
+    }
+  }
+
   const regularThreshold = isNightShift || isFriday ? 7 : workWeekDays === 5 ? 8.6 : 8
 
   const regular = round2(Math.min(netHours, regularThreshold))
@@ -484,9 +570,17 @@ export function calculateEmployeePayroll(
   )
 
   const hourlyRate = clampNonNegative(settings.hourlyRate)
-  const nightFactor = 1 + clampNonNegative(settings.nightBonusPercent) / 100
+  const nightBonusMode = settings.nightBonusMode ?? 'percent'
+  const nightBonusPercentVal = clampNonNegative(settings.nightBonusPercent)
+  const nightBonusFixedVal = clampNonNegative(settings.nightBonusFixedAmount ?? 0)
+  const nightBonusPerHour =
+    nightBonusMode === 'amount'
+      ? nightBonusFixedVal
+      : hourlyRate * (nightBonusPercentVal / 100)
+
+  const nightEffectiveRate = hourlyRate + nightBonusPerHour
   const nightOvertimeBaseRate = settings.applyNightBonusToOvertime
-    ? hourlyRate * nightFactor
+    ? nightEffectiveRate
     : hourlyRate
 
   const dayRegularPay = round2(dayRegularHours * hourlyRate)
@@ -494,31 +588,33 @@ export function calculateEmployeePayroll(
   const dayOvertime150Pay = round2(dayOvertime150Hours * hourlyRate * 1.5)
 
   const nightRegularBasePay = round2(nightRegularHours * hourlyRate)
-  const nightBonusPay = round2(
-    nightRegularHours * hourlyRate * (clampNonNegative(settings.nightBonusPercent) / 100),
-  )
+  const nightBonusPay = round2(nightRegularHours * nightBonusPerHour)
   const nightRegularTotalPay = round2(nightRegularBasePay + nightBonusPay)
   const nightOvertime125Pay = round2(nightOvertime125Hours * nightOvertimeBaseRate * 1.25)
   const nightOvertime150Pay = round2(nightOvertime150Hours * nightOvertimeBaseRate * 1.5)
   const shabbatPay = round2(shabbatHours * hourlyRate * 1.5)
 
-  const travelAllowance = round2(clampNonNegative(settings.travelAllowance))
-  const bonusAmount = round2(clampNonNegative(settings.bonusAmount))
-
-  // בסיס פנסיוני תקני: שעות עבודה רגילות (יום + לילה בסיס + תוספת לילה)
-  const pensionableBase = round2(dayRegularPay + nightRegularTotalPay)
-
-  const grossSalary = round2(
+  const hoursWorkPay = round2(
     dayRegularPay +
       dayOvertime125Pay +
       dayOvertime150Pay +
       nightRegularTotalPay +
       nightOvertime125Pay +
       nightOvertime150Pay +
-      shabbatPay +
-      travelAllowance +
-      bonusAmount,
+      shabbatPay,
   )
+
+  const travelAllowance = round2(clampNonNegative(settings.travelAllowance))
+  const bonusMode = settings.bonusMode ?? 'amount'
+  const bonusAmount =
+    bonusMode === 'percent'
+      ? round2(hoursWorkPay * (clampNonNegative(settings.bonusPercent ?? 0) / 100))
+      : round2(clampNonNegative(settings.bonusAmount))
+
+  // בסיס פנסיוני תקני: שעות עבודה רגילות (יום + לילה בסיס + תוספת לילה)
+  const pensionableBase = round2(dayRegularPay + nightRegularTotalPay)
+
+  const grossSalary = round2(hoursWorkPay + travelAllowance + bonusAmount)
 
   const employeePension = settings.includePension
     ? round2(pensionableBase * (clampNonNegative(settings.pensionEmployeePercent) / 100))
@@ -575,6 +671,22 @@ export function calculateEmployeePayroll(
     )
   }
 
+  // חישוב שעות לחשבונית (שעות משוקללות לפי מקדמי 100% / 125% / 150% ותוספות)
+  const nightRegularRatio = hourlyRate > 0 ? nightEffectiveRate / hourlyRate : 1
+  const nightOvertimeRatio = hourlyRate > 0 ? nightOvertimeBaseRate / hourlyRate : 1
+  const weightedInvoiceHours = round2(
+    dayRegularHours +
+      dayOvertime125Hours * 1.25 +
+      dayOvertime150Hours * 1.5 +
+      nightRegularHours * nightRegularRatio +
+      nightOvertime125Hours * 1.25 * nightOvertimeRatio +
+      nightOvertime150Hours * 1.5 * nightOvertimeRatio +
+      shabbatHours * 1.5,
+  )
+  const invoiceSubtotalBeforeVat = grossSalary
+  const vatAmount = round2(invoiceSubtotalBeforeVat * 0.18)
+  const invoiceTotalWithVat = round2(invoiceSubtotalBeforeVat + vatAmount)
+
   return {
     hours: {
       dayRegularHours,
@@ -585,6 +697,14 @@ export function calculateEmployeePayroll(
       nightOvertime150Hours,
       shabbatHours,
       totalHours,
+    },
+    invoice: {
+      actualWorkedHours: totalHours,
+      weightedInvoiceHours,
+      invoiceHourlyRate: hourlyRate,
+      invoiceSubtotalBeforeVat,
+      vatAmount,
+      invoiceTotalWithVat,
     },
     earnings: {
       dayRegularPay,
@@ -626,11 +746,15 @@ export function calculateEmployeePayroll(
 
 export const DEFAULT_PAYROLL_SETTINGS: PayrollSettingsInput = {
   hourlyRate: 45,
+  nightBonusMode: 'percent',
   nightBonusPercent: 0,
+  nightBonusFixedAmount: 0,
   applyNightBonusToOvertime: false,
   creditPoints: 2.25,
   travelAllowance: 0,
+  bonusMode: 'amount',
   bonusAmount: 0,
+  bonusPercent: 0,
   includePension: true,
   pensionEmployeePercent: 6,
   pensionEmployerPercent: 6.5,
@@ -640,4 +764,51 @@ export const DEFAULT_PAYROLL_SETTINGS: PayrollSettingsInput = {
   studyFundEmployerPercent: 7.5,
   includeNationalInsurance: true,
   includeIncomeTax: true,
+}
+
+/**
+ * חישוב הפוך (דו-כיווני): בהינתן סכום יעד (ברוטו, נטו או חשבונית כולל מע"מ) והשעות הנתונות,
+ * מוצא את התעריף השעתי המתאים כדי שכל התלוש יתעדכן במקביל.
+ */
+export function solveHourlyRateForTarget(
+  targetType: 'gross' | 'net' | 'invoiceWithVat',
+  targetAmount: number,
+  hours: PayrollHoursInput,
+  settings: PayrollSettingsInput,
+): number {
+  const target = clampNonNegative(targetAmount)
+  if (target <= 0) return 0
+
+  const normalizedTarget = targetType === 'invoiceWithVat' ? target / 1.18 : target
+  const testHours =
+    hours.dayRegularHours +
+    hours.dayOvertime125Hours +
+    hours.dayOvertime150Hours +
+    hours.nightRegularHours +
+    hours.nightOvertime125Hours +
+    hours.nightOvertime150Hours +
+    hours.shabbatHours
+  if (testHours <= 0) return 0
+
+  const measure = (rate: number): number => {
+    const res = calculateEmployeePayroll(hours, { ...settings, hourlyRate: rate })
+    return targetType === 'net' ? res.totals.netSalary : res.totals.grossSalary
+  }
+
+  let low = 0
+  let high = Math.max(100, normalizedTarget)
+  while (measure(high) < normalizedTarget && high < 50000) {
+    high *= 2
+  }
+
+  for (let i = 0; i < 45; i++) {
+    const mid = (low + high) / 2
+    if (measure(mid) < normalizedTarget) {
+      low = mid
+    } else {
+      high = mid
+    }
+  }
+
+  return round2((low + high) / 2)
 }

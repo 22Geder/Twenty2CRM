@@ -698,7 +698,9 @@ export async function enhanceFacebookPostWithGemini(
   if (!originalContent || !originalContent.trim()) return fallback
 
   try {
-    const model = genAI.getGenerativeModel({ model: (process.env.GEMINI_MODEL || "gemini-2.5-flash") })
+    const model = genAI.getGenerativeModel({
+      model: (process.env.GEMINI_SMART_MODEL || process.env.GEMINI_MODEL || "gemini-2.5-pro"),
+    })
 
     const prompt = `שדרג את הפוסט הבא לפרסום בקבוצות פייסבוק, בעברית${tone ? ` בטון ${tone}` : ""}.
 הפוך את הניסוח לשיווקי ומזמין יותר, אפשר להוסיף אייקונים/אימוג'ים שמדגישים נקודות מרכזיות, ולשפר מבנה (שורות/בולטים).

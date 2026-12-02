@@ -51,7 +51,7 @@ export interface RawSearchHit {
 }
 
 export interface DiscoveryRunResult {
-  engineUsed: "serper+gemini" | "serper" | "gemini-search"
+  engineUsed: "serper+gemini" | "serper" | "gemini-search" | "web-search+gemini" | "web-search"
   searchedQueries: string[]
   leads: DiscoveredLead[]
 }
@@ -167,6 +167,82 @@ function cleanCompanyNameFromTitle(title: string, fallback: string): string {
     .split(/[|\-–—]/)[0]
     .trim()
   return cleaned.length >= 2 ? cleaned.slice(0, 120) : fallback
+}
+
+function decodeHtmlEntities(text: string): string {
+  return text
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&nbsp;/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+}
+
+function resolveDuckDuckGoHref(rawHref: string): string {
+  const decoded = decodeHtmlEntities(rawHref)
+  try {
+    const full = decoded.startsWith("//") ? `https:${decoded}` : decoded
+    const parsed = new URL(full, "https://html.duckduckgo.com")
+    const uddg = parsed.searchParams.get("uddg")
+    if (uddg && isSafePublicHttpUrl(uddg)) return uddg
+    if (isSafePublicHttpUrl(parsed.toString()) && !parsed.hostname.includes("duckduckgo.com")) {
+      return parsed.toString()
+    }
+  } catch {
+    // ignore malformed href
+  }
+  return ""
+}
+
+/**
+ * חיפוש אינטרנט ציבורי חינמי ללא מפתח API (DuckDuckGo HTML) כ-fallback אוטומטי
+ * כש-SERPER_API_KEY אינו מוגדר או כש-Gemini Search Grounding נתקל במגבלת מכסה.
+ */
+async function searchViaDuckDuckGoHtml(queries: string[]): Promise<RawSearchHit[]> {
+  const hits: RawSearchHit[] = []
+  const seenUrls = new Set<string>()
+
+  for (const q of queries) {
+    try {
+      const res = await fetch("https://html.duckduckgo.com/html/", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+          "Accept-Language": "he-IL,he;q=0.9,en;q=0.8",
+        },
+        body: new URLSearchParams({ q, kl: "il-he" }).toString(),
+        signal: AbortSignal.timeout(15000),
+      })
+      if (!res.ok) continue
+      const html = await res.text()
+
+      // פירוק בלוקים של תוצאות חיפוש
+      const blocks = html.split(/class="result\s+results_links/i).slice(1)
+      for (const block of blocks) {
+        const linkMatch = block.match(/class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i)
+        if (!linkMatch) continue
+        const link = resolveDuckDuckGoHref(linkMatch[1])
+        if (!link || seenUrls.has(link)) continue
+        seenUrls.add(link)
+
+        const title = decodeHtmlEntities(linkMatch[2].replace(/<[^>]+>/g, " "))
+        const snippetMatch = block.match(/class="result__snippet"[^>]*>([\s\S]*?)<\/(?:a|div|span)>/i)
+        const snippet = snippetMatch
+          ? decodeHtmlEntities(snippetMatch[1].replace(/<[^>]+>/g, " "))
+          : ""
+
+        hits.push({ title, link, snippet })
+      }
+    } catch (err) {
+      console.warn("[client-lead-discovery] DuckDuckGo fetch error:", err)
+    }
+  }
+
+  return hits
 }
 
 async function searchViaSerper(queries: string[], apiKey: string, numPerQuery: number): Promise<RawSearchHit[]> {
@@ -304,9 +380,10 @@ async function discoverViaGeminiSearchGrounding(
 ): Promise<DiscoveredLead[]> {
   const candidateModels = Array.from(
     new Set([
-      "gemini-2.5-flash",
-      "gemini-2.0-flash",
       (process.env.GEMINI_MODEL || "").trim(),
+      "gemini-2.5-flash",
+      "gemini-2.5-flash-lite",
+      "gemini-2.5-pro",
     ].filter(Boolean))
   )
 
@@ -572,17 +649,25 @@ export async function runAutonomousLeadDiscovery(
     throw new Error("חסר SERPER_API_KEY או GEMINI_API_KEY במערכת להרצת גילוי אוטומטי")
   }
 
-  // אם אין SERPER_API_KEY, עובדים ישירות דרך Gemini Search Grounding שכבר מחובר במערכת
+  // אם אין SERPER_API_KEY, מנסים קודם Gemini Search Grounding; אם נכשל או לא החזיר תוצאות — עוברים אוטומטית לחיפוש חינמי + Gemini AI
   if (!serperApiKey && geminiApiKey) {
-    const leads = await discoverViaGeminiSearchGrounding(req, queries, geminiApiKey)
-    return {
-      engineUsed: "gemini-search",
-      searchedQueries: queries,
-      leads: leads.slice(0, limit),
+    try {
+      const groundedLeads = await discoverViaGeminiSearchGrounding(req, queries, geminiApiKey)
+      if (groundedLeads.length > 0) {
+        return {
+          engineUsed: "gemini-search",
+          searchedQueries: queries,
+          leads: groundedLeads.slice(0, limit),
+        }
+      }
+    } catch (err) {
+      console.warn("[client-lead-discovery] Gemini Search Grounding failed, falling back to web search + Gemini:", err)
     }
   }
 
-  const rawHits = await searchViaSerper(queries, serperApiKey, Math.min(limit, 20))
+  const rawHits = serperApiKey
+    ? await searchViaSerper(queries, serperApiKey, Math.min(limit, 20))
+    : await searchViaDuckDuckGoHtml(queries)
   const geminiMap = geminiApiKey
     ? await structureHitsWithGemini(rawHits, req, geminiApiKey)
     : new Map<number, GeminiExtractedItem>()
@@ -714,8 +799,12 @@ export async function runAutonomousLeadDiscovery(
     }
   }
 
+  const engineUsed: DiscoveryRunResult["engineUsed"] = serperApiKey
+    ? (geminiApiKey ? "serper+gemini" : "serper")
+    : (geminiApiKey ? "web-search+gemini" : "web-search")
+
   return {
-    engineUsed: geminiApiKey ? "serper+gemini" : "serper",
+    engineUsed,
     searchedQueries: queries,
     leads,
   }

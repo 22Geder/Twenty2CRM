@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest"
 import {
+  buildClientOutreachEmailBody,
+  buildClientOutreachEmailSubject,
+} from "../client-outreach"
+import {
   computeWorkBreakSchedule,
   getIsraelParts,
   isIsraelWorkDay,
@@ -144,5 +148,18 @@ describe("normalizeEmailQueueTargets", () => {
     ])
     expect(result).toHaveLength(1)
     expect(result[0].email).toBe("hr@example.com")
+  })
+})
+
+describe("נוסח ונושא המייל ללקוחות", () => {
+  it("כולל את שם השולח דור, פרטי קשר מלאים וכותרת נושא מתאימה", () => {
+    const subject = buildClientOutreachEmailSubject()
+    const body = buildClientOutreachEmailBody()
+    expect(subject).toContain("22JOBS")
+    expect(subject).toContain("שיתוף פעולה")
+    expect(body).toContain("כאן דור מצוות 22JOBS")
+    expect(body).toContain("מנהל קשרי לקוחות - 0505229520")
+    expect(body).toContain("משרדים - 08-610-22-22")
+    expect(body).toContain("סניף ראשי - הבנאים 3 אשדוד")
   })
 })

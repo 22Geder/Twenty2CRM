@@ -1375,7 +1375,8 @@ wss.on("connection", (twilioWs) => {
 
   // response.done של שלב א' (ברכה בלבד): דורכים את שלב ב' - ה-speech_stopped הראשון של הצד השני יוצר מיד
   // את "מצוין, תודה! התקשרתי לבדוק..." (בלי להמתין לתמלול). אם הצד השני שותק - ספירת שקט קצרה מסוף
-  // הניגון בטלפון (mark; גיבוי EMPLOYER_MARK_FALLBACK_MS אם ה-mark לא חוזר) ואז שלב ב' בלי "מצוין, תודה!".
+  // הניגון בטלפון (mark - נצפה שמגיע ~3.3 שניות אחרי response.done; גיבוי EMPLOYER_OPENING_MARK_FALLBACK_MS
+  // אם ה-mark לא חוזר) ואז שלב ב' בלי "מצוין, תודה!".
   function armPhaseB(responseId) {
     phaseADone = true
     console.log(`🅰️ [employer][${leadId || "-"}] שלב א' הסתיים - ממתין לאמירה הראשונה של הצד השני`)
@@ -1385,9 +1386,9 @@ wss.on("connection", (twilioWs) => {
         phaseAMarkFallbackTimer = null
         if (phaseAResponseId !== responseId) return
         phaseAResponseId = null
-        console.log(`🔖 [employer][${leadId || "-"}] mark שלב א' לא חזר תוך ${EMPLOYER_MARK_FALLBACK_MS}ms - מתחיל ספירת שקט בכל זאת`)
+        console.log(`🔖 [employer][${leadId || "-"}] mark שלב א' לא חזר תוך ${EMPLOYER_OPENING_MARK_FALLBACK_MS}ms - מתחיל ספירת שקט בכל זאת`)
         startPhaseBSilenceFallback()
-      }, EMPLOYER_MARK_FALLBACK_MS)
+      }, EMPLOYER_OPENING_MARK_FALLBACK_MS)
       return
     }
     startPhaseBSilenceFallback()

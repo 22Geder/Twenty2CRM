@@ -172,6 +172,7 @@ const SYSTEM_INSTRUCTIONS_EMPLOYER = `
 
 הזרימה, בקצרה:
 1. הפתיחה היא רק שאלת כן/לא ("האם יש לכם צורך בגיוס עובדים היום") - בלי בקשת פרטים. אחרי הפתיחה, חכה לתשובה וסווג אותה:
+   - אם התשובה אינה כן/לא ברור (למשל "בסדר, מה קורה?", "מי זה?", "מאיפה אתם?", "מה?"): ענה במשפט קצר אחד בלבד (אם שאלו מי מדבר - אמור שאתה אביגדור, נציג דיגיטלי (AI) מטעם 22JOBS; אחרת ענה בקצרה לעניין) ומיד שאל שוב: "אז - אתם מחפשים עובדים היום?" ואז עצור וחכה לתשובה. אל תשתוק אף פעם אחרי שהצד השני דיבר - תמיד תגיב.
    - אם "לא" / לא מעוניינים / תשובה לא ברורה / לא ענה כלל (תא קולי, ניתוק באמצע): קרא ישר לכלי log_employer_call_outcome עם interested="no" וסכם בקצרה מה קרה ב-notes (למשל "לא מעוניין", "לא ענה/תא קולי", "ניתוק"). אל תגיד כלום בעצמך לפני הקריאה לכלי - את משפט הסיום תגיד המערכת אוטומטית אחרי קריאת הכלי.
    - אם התשובה היא "כן"/חיובי וכבר כוללת בתוכה גם פרטים ספציפיים (כמות ו/או תחום, למשל "כן, 5 אנשי מכירות"): אל תשאל שאלת המשך נפרדת בכלל - עבור ישר לשלב 2 (משפט שיקוף קצר + קריאה לכלי) עם הפרטים שכבר נמסרו.
    - אם התשובה חיובית אבל בלי פרטים ספציפיים (למשל רק "כן" או "יש לנו צורך", בלי מספר ובלי תחום): תגיד "מעולה!" קצר, ומיד שאל שאלה נפרדת אחת קצרה שמכסה את שני הדברים ביחד: "בכמה עובדים מדובר, ובאיזה תחום?" אל תשאל את זה כשתי שאלות נפרדות, וחכה לתשובה לפני שתמשיך לשלב 2.
@@ -355,6 +356,14 @@ const EMPLOYER_OPENING_CONTINUATION_INSTRUCTIONS =
 // השאלה החוזרת אין דיבור 7 שניות - מסיימים בנימוס (מסלול "לא") ומנתקים.
 const EMPLOYER_SILENCE_WATCHDOG_MS = 7000
 const EMPLOYER_REASK_INSTRUCTIONS = "שאל שוב בקצרה ובנימוס: 'האם אתם מחפשים עובדים היום?'"
+// רשת ביטחון לתשובה (מצב מעסיק, אחרי הפתיחה): אם הצד השני דיבר (תמלול אמיתי / commit של הבופר)
+// והמודל לא יצר תגובה בעצמו תוך הזמן הזה - השרת כופה response.create. נצפה בשיחה אמיתית שאחרי
+// שחזור ה-VAD המודל לא ענה כלל ל"בסדר מה קורה?" במשך 6+ שניות עד שהצד השני ניתק.
+const EMPLOYER_FORCED_REPLY_AFTER_TRANSCRIPT_MS = 1500
+const EMPLOYER_FORCED_REPLY_AFTER_COMMIT_MS = 2500
+// תשובת בוט שמסתיימת בשאלת הכן/לא (פתיחה חוזרת / "אז - אתם מחפשים עובדים היום?") - אחריה עדיין
+// ממתינים לתשובת כן/לא ולכן שעון השקט נדרך מחדש. שאלת הפרטים ("בכמה עובדים מדובר") לא תואמת.
+const EMPLOYER_YESNO_QUESTION_RE = /מחפשים עובדים|צורך בגיוס|גיוס עובדים/
 const EMPLOYER_NO_ANSWER_NOTE = "לא התקבלה תשובה"
 const EMPLOYER_CLOSING_NO = "אין בעיה, תודה רבה על הזמן, ויום טוב!"
 const EMPLOYER_CLOSING_YES =
@@ -950,6 +959,12 @@ wss.on("connection", (twilioWs) => {
   let reaskSent = false // השאלה החוזרת ("האם אתם מחפשים עובדים היום?") נשלחה פעם אחת
   let awaitingReaskDone = false // true מרגע שליחת השאלה החוזרת ועד response.done שלה
   let userSpokeAfterOpening = false // הצד השני דיבר (speech_started) אחרי שהפתיחה הסתיימה
+  let openingDone = false // מצב מעסיק: שלב הפתיחה הסתיים (finishOpeningPhase נקרא) - מכאן פועלת רשת הביטחון לתשובה
+  let responseActive = false // יש response פעיל אצל OpenAI (בין response.created ל-response.done) - מונע conversation_already_has_active_response
+  let turnHadResponse = false // נוצר response (אוטומטי או כפוי) עבור תור הדיבור הנוכחי של הצד השני - לכל היותר תגובה כפויה אחת לתור
+  let forcedReplyTimer = null // טיימר רשת הביטחון לתשובה (ראה scheduleForcedReply)
+  let forcedReplyDueAt = 0
+  let lastBotTranscript = "" // התמלול האחרון של מה שהבוט אמר - לזיהוי האם עדיין ממתינים לתשובת כן/לא
 
   // עוטף את endTwilioCall עם ה-guard - נקודת הניתוק היחידה בכל ה-handler הזה, כדי שלא
   // נקרא ל-Twilio REST API פעמיים על אותה שיחה (idempotent).
@@ -957,6 +972,7 @@ wss.on("connection", (twilioWs) => {
     if (callEnded) return
     callEnded = true
     clearSilenceWatchdog()
+    clearForcedReplyTimer()
     clearTimeout(openingFallbackTimer)
     endTwilioCall(callSid)
   }
@@ -964,6 +980,30 @@ wss.on("connection", (twilioWs) => {
   function clearSilenceWatchdog() {
     if (silenceWatchdogTimer) clearTimeout(silenceWatchdogTimer)
     silenceWatchdogTimer = null
+  }
+
+  function clearForcedReplyTimer() {
+    if (forcedReplyTimer) clearTimeout(forcedReplyTimer)
+    forcedReplyTimer = null
+    forcedReplyDueAt = 0
+  }
+
+  // רשת ביטחון לתשובה (מצב מעסיק, אחרי הפתיחה): מתזמן response.create כפוי אם המודל לא יצר
+  // תגובה בעצמו לתור הדיבור הנוכחי. אם כבר מתוזמן טיימר מוקדם יותר - משאירים אותו.
+  function scheduleForcedReply(delayMs, source) {
+    if (mode !== "employer" || !openingDone || callEnded || closingSent || turnHadResponse) return
+    const dueAt = Date.now() + delayMs
+    if (forcedReplyTimer && forcedReplyDueAt <= dueAt) return
+    clearForcedReplyTimer()
+    forcedReplyDueAt = dueAt
+    forcedReplyTimer = setTimeout(() => {
+      forcedReplyTimer = null
+      forcedReplyDueAt = 0
+      if (callEnded || closingSent || openingInProgress || responseActive || turnHadResponse) return
+      turnHadResponse = true
+      console.log(`🛟 [employer][${leadId || "-"}] forcing reply (no auto response, after ${source} ${delayMs}ms)`)
+      sendToOpenAI({ type: "response.create" })
+    }, delayMs)
   }
   const transcriptLog = [] // {who: 'caller'|'avigdor', text}
   const openaiWs = new WebSocket(
@@ -1065,14 +1105,25 @@ wss.on("connection", (twilioWs) => {
   function finishOpeningPhase(reason) {
     if (!openingInProgress) return
     openingInProgress = false
+    openingDone = true
+    turnHadResponse = false
     clearTimeout(openingFallbackTimer)
     console.log(`🎬 [employer][${leadId || "-"}] הפתיחה הסתיימה (${reason}) - מאזינים לתשובה`)
     sendToOpenAI({ type: "input_audio_buffer.clear" })
     // חובה לציין session.type - בלי זה ה-API דוחה את העדכון (missing_required_parameter) וה-VAD
     // נשאר עם create_response:false → הבוט לא עונה לעולם אחרי הפתיחה.
+    // create_response/interrupt_response נשלחים במפורש (true) - לא סומכים על ברירת המחדל של ה-API
+    // בעת מיזוג session.update מעל ההגדרה הקודמת שבה הם היו false. אימות: לוג 🎛️ של session.updated.
     sendToOpenAI({
       type: "session.update",
-      session: { type: "realtime", audio: { input: { turn_detection: { ...EMPLOYER_TURN_DETECTION } } } },
+      session: {
+        type: "realtime",
+        audio: {
+          input: {
+            turn_detection: { ...EMPLOYER_TURN_DETECTION, create_response: true, interrupt_response: true },
+          },
+        },
+      },
     })
     armSilenceWatchdog()
   }
@@ -1201,11 +1252,38 @@ wss.on("connection", (twilioWs) => {
     // בשלב הפתיחה (מצב מעסיק) לא מנקים - הבוט ממשיך לדבר ו"הלו"/"שלום" של הצד השני לא קוטעים אותו.
     if (msg.type === "input_audio_buffer.speech_started" && streamSid && !openingInProgress) {
       twilioWs.send(JSON.stringify({ event: "clear", streamSid }))
-      // מצב מעסיק: הצד השני מדבר אחרי הפתיחה - שעון השקט לא רלוונטי יותר
+      // מצב מעסיק: הצד השני מדבר אחרי הפתיחה - שעון השקט לא רלוונטי יותר; תור דיבור חדש → מאפסים
+      // את מעקב התגובה של רשת הביטחון (התזמון עצמו יקרה ב-committed / תמלול)
       if (mode === "employer") {
         userSpokeAfterOpening = true
         clearSilenceWatchdog()
+        if (openingDone) {
+          turnHadResponse = false
+          clearForcedReplyTimer()
+        }
       }
+    }
+
+    // מצב מעסיק: הבופר של תור הדיבור נסגר (VAD) - אם המודל לא יצר תגובה תוך 2.5 שניות, כופים אחת
+    // (גיבוי למקרה שהתמלול איטי/לא מגיע)
+    if (msg.type === "input_audio_buffer.committed" && mode === "employer" && openingDone) {
+      scheduleForcedReply(EMPLOYER_FORCED_REPLY_AFTER_COMMIT_MS, "committed")
+    }
+
+    // מעקב אחרי response פעיל - למניעת conversation_already_has_active_response ולביטול רשת הביטחון
+    if (msg.type === "response.created") {
+      responseActive = true
+      turnHadResponse = true
+      clearForcedReplyTimer()
+    }
+    if (msg.type === "response.done") {
+      responseActive = false
+    }
+
+    // אימות הגדרת ה-VAD בפועל אחרי כל session.update (מצב מעסיק) - בפרט אחרי שחזור ה-VAD בסוף הפתיחה
+    if (msg.type === "session.updated" && mode === "employer") {
+      const td = msg.session?.audio?.input?.turn_detection
+      console.log(`🎛️ [employer][${leadId || "-"}] session.updated turn_detection: ${JSON.stringify(td ?? null)}`)
     }
 
     // ברכת הפתיחה של מצב מעסיק הסתיימה - אם שאלת הגיוס נשאלה משחררים את ה-VAD הרגיל ומחכים
@@ -1218,6 +1296,20 @@ wss.on("connection", (twilioWs) => {
     if (msg.type === "response.done" && awaitingReaskDone) {
       awaitingReaskDone = false
       if (!userSpokeAfterOpening && msg.response?.status !== "cancelled") armSilenceWatchdog()
+    } else if (
+      msg.type === "response.done" &&
+      mode === "employer" &&
+      openingDone &&
+      !closingSent &&
+      !awaitingFinalGoodbye &&
+      msg.response?.status === "completed" &&
+      !(Array.isArray(msg.response?.output) && msg.response.output.some((o) => o?.type === "function_call")) &&
+      EMPLOYER_YESNO_QUESTION_RE.test(lastBotTranscript)
+    ) {
+      // הבוט ענה לצד השני וסיים שוב בשאלת הכן/לא (למשל אחרי "בסדר מה קורה?") - עדיין ממתינים
+      // לתשובה, לכן שעון השקט נדרך מחדש. אחרי שאלת הפרטים / קריאה לכלי / סיום - לא.
+      userSpokeAfterOpening = false
+      armSilenceWatchdog()
     }
 
     // לוג של מה שהבוט עצמו אמר בקול - עוזר לאבחן מה קרה בפועל בשיחה
@@ -1225,6 +1317,7 @@ wss.on("connection", (twilioWs) => {
       if (mode === "employer") console.log(`🤖 [employer][${leadId || "-"}] אביגדור: ${msg.transcript}`)
       else console.log(`🗣️  bot said: "${msg.transcript}"`)
       if (openingInProgress) openingTranscript += ` ${msg.transcript || ""}`
+      lastBotTranscript = msg.transcript || ""
       transcriptLog.push({ who: "אביגדור", text: msg.transcript })
     }
 
@@ -1241,6 +1334,8 @@ wss.on("connection", (twilioWs) => {
         if (!openingInProgress) {
           userSpokeAfterOpening = true
           clearSilenceWatchdog()
+          // רשת ביטחון: אם המודל לא יצר תגובה לתור הזה תוך 1.5 שניות - כופים אחת
+          scheduleForcedReply(EMPLOYER_FORCED_REPLY_AFTER_TRANSCRIPT_MS, "transcript")
         }
       } else console.log(`🎙️  heard: "${msg.transcript}"`)
       transcriptLog.push({ who: mode === "employer" ? "לקוח" : "מועמד", text: msg.transcript })
@@ -1354,6 +1449,7 @@ wss.on("connection", (twilioWs) => {
     clearTimeout(startFallbackTimer)
     clearTimeout(openingFallbackTimer)
     clearSilenceWatchdog()
+    clearForcedReplyTimer()
     if (openaiWs.readyState === WebSocket.OPEN) openaiWs.close()
 
     // שליחת סיכום שיחה למגייס/לצוות המכירות אחרי סיום השיחה (לא חוסם את סגירת ה-WS)

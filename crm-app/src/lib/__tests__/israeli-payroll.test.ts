@@ -6,6 +6,7 @@ import {
   classifyShiftHours,
   DEFAULT_PAYROLL_SETTINGS,
   PAYROLL_CONSTANTS_2026,
+  solveHourlyRateForTarget,
 } from '@/lib/israeli-payroll'
 import {
   generateAccountantExcelBuffer,
@@ -148,5 +149,44 @@ describe('Israeli Payroll Engine 2026', () => {
       'נובמבר 2026',
     )
     expect(accountantBuf.byteLength).toBeGreaterThan(1000)
+  })
+
+  it('תומך בתוספת לילה בסכום קבוע, בונוס באחוזים, שעות לחשבונית וחישוב הפוך לפי סכום יעד', () => {
+    const hours = {
+      dayRegularHours: 100,
+      dayOvertime125Hours: 8, // 8 * 1.25 = 10 שעות משוקללות
+      dayOvertime150Hours: 2, // 2 * 1.50 = 3 שעות משוקללות
+      nightRegularHours: 10,
+      nightOvertime125Hours: 0,
+      nightOvertime150Hours: 0,
+      shabbatHours: 0,
+    }
+    const res = calculateEmployeePayroll(hours, {
+      ...DEFAULT_PAYROLL_SETTINGS,
+      hourlyRate: 50,
+      nightBonusMode: 'amount',
+      nightBonusFixedAmount: 10, // +10 ש"ח לשעת לילה = 1.2x
+      bonusMode: 'percent',
+      bonusPercent: 10,
+      includeIncomeTax: false,
+      includeNationalInsurance: false,
+      includePension: false,
+    })
+
+    // שעות פיזיות = 120, שעות משוקללות לחשבונית = 100 + 10 + 3 + 10*1.2 = 125
+    expect(res.invoice.actualWorkedHours).toBe(120)
+    expect(res.invoice.weightedInvoiceHours).toBe(125)
+    expect(res.earnings.nightBonusPay).toBe(100)
+    // שכר שעות = 125 * 50 = 6250, בונוס 10% = 625, סה"כ ברוטו = 6875
+    expect(res.totals.grossSalary).toBe(6875)
+    expect(res.invoice.invoiceTotalWithVat).toBe(8112.5)
+
+    // חישוב הפוך לפי נטו רצוי של 10,000 ש"ח
+    const solvedRate = solveHourlyRateForTarget('net', 10000, hours, DEFAULT_PAYROLL_SETTINGS)
+    const verify = calculateEmployeePayroll(hours, {
+      ...DEFAULT_PAYROLL_SETTINGS,
+      hourlyRate: solvedRate,
+    })
+    expect(Math.abs(verify.totals.netSalary - 10000)).toBeLessThan(2)
   })
 })

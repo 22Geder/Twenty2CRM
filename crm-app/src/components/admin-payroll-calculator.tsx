@@ -21,6 +21,7 @@ import {
   classifyShiftHours,
   DEFAULT_PAYROLL_SETTINGS,
   PAYROLL_CONSTANTS_2026,
+  solveHourlyRateForTarget,
   sumShiftBreakdowns,
   type PayrollHoursInput,
   type PayrollSettingsInput,
@@ -98,6 +99,10 @@ export function AdminPayrollCalculator({ users }: { users: PayrollSystemUser[] }
     shabbatHours: 0,
   })
 
+  // מצב חישוב מקביל לפי סכום יעד (ברוטו / נטו / חשבונית)
+  const [targetType, setTargetType] = useState<'gross' | 'net' | 'invoiceWithVat'>('gross')
+  const [targetAmountInput, setTargetAmountInput] = useState<string>('')
+
   // טעינה מדוח נוכחות קיים במערכת
   const [selectedSystemUserId, setSelectedSystemUserId] = useState('')
   const [attendanceMonth, setAttendanceMonth] = useState(currentMonthStr())
@@ -150,6 +155,16 @@ export function AdminPayrollCalculator({ users }: { users: PayrollSystemUser[] }
     val: PayrollSettingsInput[K],
   ) => {
     setSettings((prev) => ({ ...prev, [key]: val }))
+  }
+
+  const handleApplyTargetAmount = (rawVal: string, nextType: 'gross' | 'net' | 'invoiceWithVat' = targetType) => {
+    setTargetAmountInput(rawVal)
+    const num = Number(rawVal)
+    if (!Number.isFinite(num) || num <= 0) return
+    const solved = solveHourlyRateForTarget(nextType, num, hours, settings)
+    if (solved > 0) {
+      setSettings((prev) => ({ ...prev, hourlyRate: solved }))
+    }
   }
 
   const handleLoadFromAttendance = useCallback(async () => {
@@ -302,10 +317,12 @@ export function AdminPayrollCalculator({ users }: { users: PayrollSystemUser[] }
   }
 
   // חישוב משלים להצגה נוחה של תעריפי לילה
-  const nightEffectiveRegularRate = useMemo(
-    () => settings.hourlyRate * (1 + settings.nightBonusPercent / 100),
-    [settings.hourlyRate, settings.nightBonusPercent],
-  )
+  const nightEffectiveRegularRate = useMemo(() => {
+    if ((settings.nightBonusMode ?? 'percent') === 'amount') {
+      return settings.hourlyRate + (settings.nightBonusFixedAmount ?? 0)
+    }
+    return settings.hourlyRate * (1 + settings.nightBonusPercent / 100)
+  }, [settings.hourlyRate, settings.nightBonusMode, settings.nightBonusPercent, settings.nightBonusFixedAmount])
 
   // שיתוף פעולה עם file input גם אם הקובץ הוחלף
   const openFilePicker = () => {
@@ -501,12 +518,48 @@ export function AdminPayrollCalculator({ users }: { users: PayrollSystemUser[] }
                     min={0}
                     step="0.1"
                     value={settings.hourlyRate}
-                    onChange={(e) => updateSetting('hourlyRate', Math.max(0, Number(e.target.value) || 0))}
+                    onChange={(e) => {
+                      setTargetAmountInput('')
+                      updateSetting('hourlyRate', Math.max(0, Number(e.target.value) || 0))
+                    }}
                     className="w-full h-10 rounded-lg border border-slate-200 px-3 text-sm text-slate-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-teal-600"
                   />
                   <div className="text-[11px] text-slate-500 mt-1 tabular-nums">
                     שווה ערך לחודשי (182 ש׳): {fmtCurrency(settings.hourlyRate * 182)}
                   </div>
+                </div>
+              </div>
+
+              {/* הזנת סכום יעד במקביל (ברוטו / נטו / חשבונית) */}
+              <div className="bg-slate-50 rounded-xl border border-slate-200/80 p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-xs font-semibold text-slate-800">
+                    או הזינו סכום יעד (התעריף השעתי, השעות לחשבונית והמשכורת מתעדכנים במקביל):
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                  <select
+                    value={targetType}
+                    onChange={(e) => {
+                      const nextT = e.target.value as 'gross' | 'net' | 'invoiceWithVat'
+                      setTargetType(nextT)
+                      if (targetAmountInput) handleApplyTargetAmount(targetAmountInput, nextT)
+                    }}
+                    className="sm:col-span-5 h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-800"
+                  >
+                    <option value="gross">סכום ברוטו רצוי (₪)</option>
+                    <option value="net">סכום נטו רצוי ביד (₪)</option>
+                    <option value="invoiceWithVat">סכום חשבונית כולל מע״מ 18% (₪)</option>
+                  </select>
+                  <input
+                    type="number"
+                    min={0}
+                    step="50"
+                    value={targetAmountInput}
+                    onChange={(e) => handleApplyTargetAmount(e.target.value)}
+                    placeholder="הקלד סכום לחישוב מיידי במקביל..."
+                    className="sm:col-span-7 h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-teal-600"
+                  />
                 </div>
               </div>
             </div>
@@ -583,46 +636,90 @@ export function AdminPayrollCalculator({ users }: { users: PayrollSystemUser[] }
                 </span>
               </div>
 
-              {/* בקרת תוספת לילה */}
+              {/* בקרת תוספת לילה — אחוזים או סכום קבוע */}
               <div className="bg-slate-50 rounded-xl border border-slate-200/80 p-3.5 space-y-3">
                 <div className="flex items-center justify-between gap-3 flex-wrap">
-                  <span className="text-xs font-semibold text-slate-800">
-                    תוספת לילה על התעריף השעתי:
-                  </span>
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    {[0, 10, 15, 20, 25, 30].map((pct) => (
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-slate-800">תוספת לילה:</span>
+                    <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-xs">
                       <button
-                        key={pct}
                         type="button"
-                        onClick={() => updateSetting('nightBonusPercent', pct)}
-                        className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors ${
-                          settings.nightBonusPercent === pct
+                        onClick={() => updateSetting('nightBonusMode', 'percent')}
+                        className={`px-2 py-0.5 rounded-md font-semibold ${
+                          (settings.nightBonusMode ?? 'percent') === 'percent'
                             ? 'bg-teal-700 text-white'
-                            : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
+                            : 'text-slate-600'
                         }`}
                       >
-                        {pct === 0 ? 'בלי תוספת (0%)' : `+${pct}%`}
+                        באחוזים (%)
                       </button>
-                    ))}
-                    <div className="flex items-center gap-1 ms-1">
+                      <button
+                        type="button"
+                        onClick={() => updateSetting('nightBonusMode', 'amount')}
+                        className={`px-2 py-0.5 rounded-md font-semibold ${
+                          settings.nightBonusMode === 'amount'
+                            ? 'bg-teal-700 text-white'
+                            : 'text-slate-600'
+                        }`}
+                      >
+                        בסכום קבוע (₪/ש׳)
+                      </button>
+                    </div>
+                  </div>
+
+                  {(settings.nightBonusMode ?? 'percent') === 'percent' ? (
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {[0, 10, 15, 20, 25, 30].map((pct) => (
+                        <button
+                          key={pct}
+                          type="button"
+                          onClick={() => updateSetting('nightBonusPercent', pct)}
+                          className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors ${
+                            settings.nightBonusPercent === pct
+                              ? 'bg-teal-700 text-white'
+                              : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          {pct === 0 ? 'בלי תוספת (0%)' : `+${pct}%`}
+                        </button>
+                      ))}
+                      <div className="flex items-center gap-1 ms-1">
+                        <input
+                          type="number"
+                          min={0}
+                          max={200}
+                          step="1"
+                          value={settings.nightBonusPercent}
+                          onChange={(e) =>
+                            updateSetting('nightBonusPercent', Math.max(0, Number(e.target.value) || 0))
+                          }
+                          aria-label="אחוז תוספת לילה מותאם אישית"
+                          className="w-16 h-7 rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-900 tabular-nums"
+                        />
+                        <span className="text-xs text-slate-600">%</span>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2">
                       <input
                         type="number"
                         min={0}
-                        max={200}
                         step="1"
-                        value={settings.nightBonusPercent}
+                        value={settings.nightBonusFixedAmount ?? 0}
                         onChange={(e) =>
-                          updateSetting('nightBonusPercent', Math.max(0, Number(e.target.value) || 0))
+                          updateSetting('nightBonusFixedAmount', Math.max(0, Number(e.target.value) || 0))
                         }
-                        aria-label="אחוז תוספת לילה מותאם אישית"
-                        className="w-16 h-7 rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-900 tabular-nums"
+                        aria-label="סכום תוספת לילה בשקלים לשעה"
+                        className="w-24 h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 tabular-nums"
                       />
-                      <span className="text-xs text-slate-600">%</span>
+                      <span className="text-xs text-slate-600">₪ תוספת לכל שעת לילה</span>
                     </div>
-                  </div>
+                  )}
                 </div>
 
-                {settings.nightBonusPercent > 0 && (
+                {((settings.nightBonusMode ?? 'percent') === 'percent'
+                  ? settings.nightBonusPercent > 0
+                  : (settings.nightBonusFixedAmount ?? 0) > 0) && (
                   <div className="flex items-center justify-between gap-3 flex-wrap text-xs text-slate-600 pt-1 border-t border-slate-200">
                     <label className="inline-flex items-center gap-2 cursor-pointer select-none">
                       <input
@@ -728,19 +825,59 @@ export function AdminPayrollCalculator({ users }: { users: PayrollSystemUser[] }
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    בונוס / תוספת חייבת במס (₪)
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    step="50"
-                    value={settings.bonusAmount}
-                    onChange={(e) =>
-                      updateSetting('bonusAmount', Math.max(0, Number(e.target.value) || 0))
-                    }
-                    className="w-full h-10 rounded-lg border border-slate-200 px-3 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-teal-600"
-                  />
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="text-xs font-semibold text-slate-700">
+                      בונוס / תוספת ({(settings.bonusMode ?? 'amount') === 'percent' ? '%' : '₪'})
+                    </label>
+                    <div className="inline-flex rounded-md border border-slate-200 bg-slate-50 p-0.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => updateSetting('bonusMode', 'amount')}
+                        className={`px-1.5 py-0.5 rounded font-semibold ${
+                          (settings.bonusMode ?? 'amount') === 'amount'
+                            ? 'bg-teal-700 text-white'
+                            : 'text-slate-600'
+                        }`}
+                      >
+                        ₪
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateSetting('bonusMode', 'percent')}
+                        className={`px-1.5 py-0.5 rounded font-semibold ${
+                          settings.bonusMode === 'percent'
+                            ? 'bg-teal-700 text-white'
+                            : 'text-slate-600'
+                        }`}
+                      >
+                        %
+                      </button>
+                    </div>
+                  </div>
+                  {(settings.bonusMode ?? 'amount') === 'amount' ? (
+                    <input
+                      type="number"
+                      min={0}
+                      step="50"
+                      value={settings.bonusAmount}
+                      onChange={(e) =>
+                        updateSetting('bonusAmount', Math.max(0, Number(e.target.value) || 0))
+                      }
+                      className="w-full h-10 rounded-lg border border-slate-200 px-3 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-teal-600"
+                    />
+                  ) : (
+                    <input
+                      type="number"
+                      min={0}
+                      max={500}
+                      step="1"
+                      value={settings.bonusPercent ?? 0}
+                      onChange={(e) =>
+                        updateSetting('bonusPercent', Math.max(0, Number(e.target.value) || 0))
+                      }
+                      className="w-full h-10 rounded-lg border border-slate-200 px-3 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-teal-600"
+                    />
+                  )}
                 </div>
               </div>
 
@@ -956,12 +1093,36 @@ export function AdminPayrollCalculator({ users }: { users: PayrollSystemUser[] }
               </div>
 
               <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4">
-                <div className="text-xs font-semibold text-slate-500">שיעור מס אפקטיבי</div>
+                <div className="text-xs font-semibold text-slate-500">שעות בפועל לחשבונית (שווה-ערך 100%)</div>
                 <div className="text-xl font-bold text-slate-900 mt-1 tabular-nums">
-                  {fmtNum(singleResult.incomeTax.effectiveRate)}%
+                  {fmtNum(singleResult.invoice.weightedInvoiceHours)} שעות
                 </div>
                 <div className="text-[11px] text-slate-500 mt-1 tabular-nums">
-                  מס שולי: {Math.round(singleResult.incomeTax.marginalRate * 100)}%
+                  שעות פיזיות: {fmtNum(singleResult.invoice.actualWorkedHours)} • כולל מע״מ 18%: {fmtCurrency(singleResult.invoice.invoiceTotalWithVat)}
+                </div>
+              </div>
+            </div>
+
+            {/* פירוט חשבונית במקביל */}
+            <div className="bg-slate-900 text-white rounded-2xl p-4 space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-slate-200">סיכום לחשבונית במקביל</span>
+                <span className="text-teal-300 font-semibold tabular-nums">
+                  {fmtNum(singleResult.invoice.weightedInvoiceHours)} שעות לחיוב
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-2 pt-1 border-t border-slate-800 tabular-nums">
+                <div>
+                  <div className="text-slate-400">לפני מע״מ</div>
+                  <div className="font-semibold text-sm">{fmtCurrency(singleResult.invoice.invoiceSubtotalBeforeVat)}</div>
+                </div>
+                <div>
+                  <div className="text-slate-400">מע״מ (18%)</div>
+                  <div className="font-semibold text-sm">{fmtCurrency(singleResult.invoice.vatAmount)}</div>
+                </div>
+                <div>
+                  <div className="text-slate-400">סה״כ חשבונית</div>
+                  <div className="font-bold text-sm text-teal-300">{fmtCurrency(singleResult.invoice.invoiceTotalWithVat)}</div>
                 </div>
               </div>
             </div>
@@ -1012,7 +1173,14 @@ export function AdminPayrollCalculator({ users }: { users: PayrollSystemUser[] }
                   <Row label={`לילה רגיל בסיס (${fmtNum(singleResult.hours.nightRegularHours)} ש׳)`} value={singleResult.earnings.nightRegularBasePay} />
                 )}
                 {singleResult.earnings.nightBonusPay > 0 && (
-                  <Row label={`תוספת לילה (+${settings.nightBonusPercent}%)`} value={singleResult.earnings.nightBonusPay} />
+                  <Row
+                    label={
+                      (settings.nightBonusMode ?? 'percent') === 'amount'
+                        ? `תוספת לילה (+${settings.nightBonusFixedAmount ?? 0} ₪/ש׳)`
+                        : `תוספת לילה (+${settings.nightBonusPercent}%)`
+                    }
+                    value={singleResult.earnings.nightBonusPay}
+                  />
                 )}
                 {singleResult.hours.nightOvertime125Hours > 0 && (
                   <Row label={`נוספות לילה 125% (${fmtNum(singleResult.hours.nightOvertime125Hours)} ש׳)`} value={singleResult.earnings.nightOvertime125Pay} />

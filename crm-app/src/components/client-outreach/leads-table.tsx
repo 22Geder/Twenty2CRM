@@ -40,6 +40,7 @@ interface Lead {
   voiceCallAttemptedAt: string | null
   voiceCallAt: string | null
   voiceCallInterested: boolean | null
+  voiceCallResult: "answered" | "no_answer" | "busy" | "failed" | null
 }
 
 type LeadPatch = Partial<{
@@ -94,7 +95,18 @@ const STATUS_LABELS: Record<LeadStatus, string> = {
 
 const MONTHS = ["ינואר", "פברואר", "מרץ", "אפריל", "מאי", "יוני", "יולי", "אוגוסט", "ספטמבר", "אוקטובר", "נובמבר", "דצמבר"]
 const PAGE_SIZE = 50
+// חייב להתאים ל-CALL_RESULT_GRACE_MINUTES ב-lib/client-lead-calls.ts (לא מיובא - הקובץ ההוא טוען prisma)
 const CALL_RESULT_GRACE_MS = 15 * 60 * 1000
+
+type ChipTone = "green" | "amber" | "blue" | "slate" | "red"
+
+/** תוצאת חיוג מפורשת (voiceCallResult) → צ'יפ: צבע + טקסט. */
+const CALL_RESULT_CHIP: Record<NonNullable<Lead["voiceCallResult"]>, { tone: ChipTone; label: string }> = {
+  answered: { tone: "green", label: "נענה" },
+  no_answer: { tone: "red", label: "אין מענה" },
+  busy: { tone: "amber", label: "תפוס" },
+  failed: { tone: "red", label: "נכשל" },
+}
 
 const selectClass =
   "h-9 rounded-lg border border-slate-300 bg-white px-2 text-sm text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -121,7 +133,7 @@ function formatDateTime(iso: string | null): string {
   })
 }
 
-function Chip({ tone, children }: { tone: "green" | "amber" | "blue" | "slate" | "red"; children: React.ReactNode }) {
+function Chip({ tone, children }: { tone: ChipTone; children: React.ReactNode }) {
   const tones = {
     green: "bg-emerald-50 text-emerald-700 border-emerald-200",
     amber: "bg-amber-50 text-amber-800 border-amber-200",
@@ -136,13 +148,20 @@ function Chip({ tone, children }: { tone: "green" | "amber" | "blue" | "slate" |
   )
 }
 
-function callState(lead: Lead, now: number): { tone: "green" | "amber" | "blue" | "slate" | "red"; label: string; date: string | null } {
-  if (lead.voiceCallAt) return { tone: "green", label: "היה מענה", date: lead.voiceCallAt }
+function callState(lead: Lead, now: number): { tone: ChipTone; label: string; date: string | null } {
+  const attemptedOrAnswered = lead.voiceCallAt ?? lead.voiceCallAttemptedAt
+  // תוצאה מפורשת (מהבוט / מ-Twilio / מרשת הביטחון) גוברת על הערכה לפי זמן
+  if (lead.voiceCallAt || lead.voiceCallResult === "answered") {
+    return { ...CALL_RESULT_CHIP.answered, date: attemptedOrAnswered }
+  }
+  if (lead.voiceCallResult) {
+    return { ...CALL_RESULT_CHIP[lead.voiceCallResult], date: attemptedOrAnswered }
+  }
   if (lead.voiceCallAttemptedAt) {
     const waiting = now - new Date(lead.voiceCallAttemptedAt).getTime() < CALL_RESULT_GRACE_MS
     return waiting
       ? { tone: "amber", label: "ממתין לתוצאה", date: lead.voiceCallAttemptedAt }
-      : { tone: "red", label: "לא היה מענה", date: lead.voiceCallAttemptedAt }
+      : { ...CALL_RESULT_CHIP.no_answer, date: lead.voiceCallAttemptedAt }
   }
   if (!lead.phone) return { tone: "slate", label: "אין טלפון", date: null }
   if (lead.autoCallEnabled && lead.status !== "not_relevant") return { tone: "blue", label: "בתור לחיוג", date: null }

@@ -1,20 +1,26 @@
 /**
  * שיחות מכירה יזומות ללידים דרך הבוט הקולי: פונקציית חיוג משותפת (לכפתור הידני
- * ולהרצה האוטומטית) + התור האוטומטי - עד 40 שיחות ביום, 10:00-19:00 שעון ישראל,
- * ימים א'-ה', במרווח קבוע בין שיחה לשיחה.
+ * ולהרצה האוטומטית) + התור האוטומטי - עד 100 שיחות ביום, 09:00-16:00 שעון ישראל,
+ * ימים א'-ה', במרווח קבוע בין שיחה לשיחה. כל מספר מקבל שיחה אחת בלבד, לעולם.
  */
 import { prisma } from './prisma'
 import { maskPhone } from './client-outreach'
 import { getIsraelParts, isIsraelWorkDay, startOfIsraelDay } from './client-email-outreach-queue'
 import { getOutreachAutomationSettings } from './client-outreach-settings'
 
-export const CALL_START_HOUR = 10
-export const CALL_END_HOUR = 19
-export const CALL_DAILY_LIMIT = 40
-// 9 שעות / 40 שיחות = 13.5 דקות. 13 דקות משאיר מרווח קטן להשלמת התקרה היומית.
-export const CALL_MIN_GAP_MINUTES = 13
-/** אחרי כמה דקות בלי תוצאה מהבוט מציגים את השיחה כ"אין מענה". */
+export const CALL_START_HOUR = 9
+export const CALL_END_HOUR = 16
+export const CALL_DAILY_LIMIT = 100
+// 7 שעות / 100 שיחות = 4.2 דקות. 4 דקות = 105 חלונות ביום, מרווח קטן להשלמת התקרה היומית.
+export const CALL_MIN_GAP_MINUTES = 4
+/** אחרי כמה דקות בלי תוצאה מהבוט מסמנים את השיחה כ"אין מענה". */
 export const CALL_RESULT_GRACE_MINUTES = 15
+
+/** תוצאת חיוג שנשמרת על הליד (voiceCallResult). */
+export type VoiceCallResult = 'answered' | 'no_answer' | 'busy' | 'failed'
+export const VOICE_CALL_RESULTS: readonly VoiceCallResult[] = ['answered', 'no_answer', 'busy', 'failed']
+/** תוצאות שמשמעותן "לא הייתה שיחה בפועל" - משמש לתצוגת "לא היה מענה". */
+export const UNANSWERED_CALL_RESULTS: readonly VoiceCallResult[] = ['no_answer', 'busy', 'failed']
 
 /** ממיר מספר ישראלי לפורמט E.164 (+972...) הנדרש לשיחה יוצאת. */
 export function toE164Israel(phone: string): string | null {
@@ -108,8 +114,9 @@ export function decideAutoCall(input: {
 }
 
 /**
- * תנאי הסינון של לידים שממתינים בתור החיוג האוטומטי. ליד ישן שכבר נוצר איתו קשר
- * בלי תיעוד מייל (לפני שנוסף תיעוד החיוג - כנראה שיחה) לא נכנס לתור, כדי שלא יחויג שוב.
+ * תנאי הסינון של לידים שממתינים בתור החיוג האוטומטי. התור "רץ חופשי": כל ליד עם
+ * טלפון שעוד לא חויג אליו נכנס, בלי תלות בשליחת מייל. ההגנה מפני חיוג חוזר היא
+ * voiceCallAttemptedAt/voiceCallAt (פעם אחת לליד) + בדיקת מספר כפול בזמן החיוג.
  */
 export const AUTO_CALL_QUEUE_WHERE = {
   autoCallEnabled: true,
@@ -117,13 +124,40 @@ export const AUTO_CALL_QUEUE_WHERE = {
   voiceCallAttemptedAt: null,
   voiceCallAt: null,
   status: { not: 'not_relevant' },
-  OR: [{ lastContactedAt: null }, { emailSentAt: { not: null } }],
 }
 
 /** מפתח השוואה למספר טלפון: 8 הספרות האחרונות, כך שפורמטים שונים של אותו מספר מזוהים. */
 export function phoneMatchKey(phone: string): string | null {
   const digits = phone.replace(/\D/g, '')
   return digits.length >= 8 ? digits.slice(-8) : null
+}
+
+/**
+ * רשת ביטחון: שיחות שחויגו לפני יותר מ-CALL_RESULT_GRACE_MINUTES ולא התקבל עליהן שום
+ * דיווח (לא מהבוט ולא מ-Twilio) נרשמות כ"אין מענה". אידמפוטנטי - רק voiceCallResult=null.
+ */
+export async function settleUnreportedCalls(now: Date = new Date()): Promise<number> {
+  const cutoff = new Date(now.getTime() - CALL_RESULT_GRACE_MINUTES * 60000)
+  const stale = await prisma.clientLead.findMany({
+    where: { voiceCallAttemptedAt: { not: null, lt: cutoff }, voiceCallAt: null, voiceCallResult: null },
+    select: { id: true, notes: true },
+    take: 50,
+  })
+  if (stale.length === 0) return 0
+
+  const stamp = now.toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem' })
+  const note = `[${stamp}] אין מענה (לא התקבל דיווח)`
+  let settled = 0
+  for (const lead of stale) {
+    const res = await prisma.clientLead
+      .updateMany({
+        where: { id: lead.id, voiceCallResult: null, voiceCallAt: null },
+        data: { voiceCallResult: 'no_answer', notes: lead.notes ? `${lead.notes}\n${note}` : note },
+      })
+      .catch(() => ({ count: 0 }))
+    settled += res.count
+  }
+  return settled
 }
 
 /**
@@ -135,9 +169,11 @@ export async function processAutoCallQueue(now: Date = new Date()): Promise<{
   processed: number
   called: number
   failed: number
+  settled: number
   skippedReason?: string
 }> {
-  const idle = { processed: 0, called: 0, failed: 0 }
+  const settled = await settleUnreportedCalls(now).catch(() => 0)
+  const idle = { processed: 0, called: 0, failed: 0, settled }
 
   const settings = await getOutreachAutomationSettings()
   const todayStart = startOfIsraelDay(now)
@@ -208,7 +244,7 @@ export async function processAutoCallQueue(now: Date = new Date()): Promise<{
         data: { status: next.status === 'new' ? 'contacted' : next.status, lastContactedAt: now },
       })
       .catch(() => {})
-    return { processed: 1, called: 1, failed: 0 }
+    return { processed: 1, called: 1, failed: 0, settled }
   }
 
   // אם הבוט בכלל לא מוגדר, לא "שורפים" את הליד - מחזירים אותו לתור ועוצרים.
@@ -224,7 +260,7 @@ export async function processAutoCallQueue(now: Date = new Date()): Promise<{
   await prisma.clientLead
     .update({
       where: { id: next.id },
-      data: { notes: next.notes ? `${next.notes}\n${note}` : note },
+      data: { voiceCallResult: 'failed', notes: next.notes ? `${next.notes}\n${note}` : note },
     })
     .catch(() => {})
   await prisma.clientOutreachLog
@@ -239,5 +275,5 @@ export async function processAutoCallQueue(now: Date = new Date()): Promise<{
     })
     .catch(() => {})
 
-  return { processed: 1, called: 0, failed: 1 }
+  return { processed: 1, called: 0, failed: 1, settled }
 }

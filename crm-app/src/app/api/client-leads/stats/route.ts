@@ -12,7 +12,6 @@ import {
   CALL_DAILY_LIMIT,
   CALL_END_HOUR,
   CALL_MIN_GAP_MINUTES,
-  CALL_RESULT_GRACE_MINUTES,
   CALL_START_HOUR,
 } from "@/lib/client-lead-calls"
 import { LEAD_VIEWS, leadViewWhere } from "@/lib/client-lead-views"
@@ -32,7 +31,6 @@ export async function GET() {
 
     const now = new Date()
     const todayStart = startOfIsraelDay(now)
-    const graceCutoff = new Date(now.getTime() - CALL_RESULT_GRACE_MINUTES * 60000)
 
     const viewCounts = await Promise.all(
       LEAD_VIEWS.map((view) => prisma.clientLead.count({ where: leadViewWhere(view, now) }))
@@ -62,10 +60,10 @@ export async function GET() {
         select: { scheduledAt: true },
       }),
       prisma.clientLead.count({ where: { voiceCallAttemptedAt: { gte: todayStart } } }),
-      prisma.clientLead.count({ where: { voiceCallAt: { gte: todayStart } } }),
       prisma.clientLead.count({
-        where: { voiceCallAttemptedAt: { not: null, lt: graceCutoff }, voiceCallAt: null },
+        where: { AND: [{ voiceCallAttemptedAt: { gte: todayStart } }, leadViewWhere("answered", now)] },
       }),
+      prisma.clientLead.count({ where: leadViewWhere("no_answer", now) }),
       prisma.clientLead.groupBy({ by: ["jobType"], _count: { jobType: true } }),
       prisma.department.findMany({ select: { name: true }, orderBy: { name: "asc" }, take: 100 }),
       getOutreachAutomationSettings(),

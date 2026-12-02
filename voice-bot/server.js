@@ -2,6 +2,7 @@ import "dotenv/config"
 import express from "express"
 import { WebSocketServer, WebSocket } from "ws"
 import { createServer } from "http"
+import { createHmac, timingSafeEqual } from "crypto"
 import nodemailer from "nodemailer"
 
 // ────────────────────────────────────────────────────────────────
@@ -332,13 +333,13 @@ async function crmFetch(params) {
 
 // מעדכן ליד מעסיק (ClientLead) ב-CRM אחרי שיחת מכירות - סטטוס + הערות מצטברות.
 // לא זורק אם ה-CRM לא זמין - שיחת המכירות לא צריכה להיכשל בגלל זה (יש גם התראת וואטסאפ בגיבוי).
-async function updateClientLead(leadId, { status, notesAppend, interested } = {}) {
+async function updateClientLead(leadId, { status, notesAppend, interested, callStatus, durationSec } = {}) {
   try {
     const url = new URL("/api/voice/client-leads", CRM_BASE_URL)
     const res = await fetch(url, {
       method: "PATCH",
       headers: { "Content-Type": "application/json", "x-api-key": VOICE_API_KEY },
-      body: JSON.stringify({ id: leadId, status, notesAppend, interested }),
+      body: JSON.stringify({ id: leadId, status, notesAppend, interested, callStatus, durationSec }),
     })
     if (!res.ok) {
       const body = await res.text().catch(() => "")
@@ -361,6 +362,14 @@ async function startOutboundCall({ leadId, phone, companyName }) {
   twimlUrl.searchParams.set("phone", phone)
 
   const params = new URLSearchParams({ To: phone, From: TWILIO_VOICE_FROM, Url: twimlUrl.toString() })
+  // דיווח סטטוס סופי מ-Twilio (no-answer/busy/failed/completed) → /outbound-calls/status → CRM
+  if (leadId) {
+    const statusUrl = new URL("/outbound-calls/status", `https://${PUBLIC_HOST}`)
+    statusUrl.searchParams.set("leadId", leadId)
+    params.set("StatusCallback", statusUrl.toString())
+    params.set("StatusCallbackMethod", "POST")
+    params.append("StatusCallbackEvent", "completed")
+  }
   const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${TWILIO_ACCOUNT_SID}/Calls.json`, {
     method: "POST",
     headers: { Authorization: `Basic ${auth}`, "Content-Type": "application/x-www-form-urlencoded" },
@@ -775,6 +784,47 @@ app.post("/outbound-calls/trigger", async (req, res) => {
     console.error("[outbound-calls/trigger] error:", err.message)
     res.status(502).json({ error: err.message })
   }
+})
+
+// אימות חתימת Twilio (X-Twilio-Signature): HMAC-SHA1 של ה-URL המלא + פרמטרי ה-POST ממוינים, עם ה-Auth Token.
+function isValidTwilioSignature(req, fullUrl) {
+  if (!TWILIO_AUTH_TOKEN) return false
+  const signature = req.headers["x-twilio-signature"]
+  if (!signature || typeof signature !== "string") return false
+  const body = req.body || {}
+  const data = Object.keys(body)
+    .sort()
+    .reduce((acc, key) => acc + key + body[key], fullUrl)
+  const expected = createHmac("sha1", TWILIO_AUTH_TOKEN).update(data, "utf8").digest("base64")
+  const a = Buffer.from(expected)
+  const b = Buffer.from(signature)
+  return a.length === b.length && timingSafeEqual(a, b)
+}
+
+// Twilio מדווח לכאן על סיום שיחת מכירות יוצאת (StatusCallback, אירוע completed בלבד).
+// CallStatus סופי: completed | no-answer | busy | failed | canceled. מעבירים ל-CRM כדי לרשום
+// במפורש "אין מענה"/"תפוס"/"נכשל" על הליד - גם כשהבוט בכלל לא נכנס לשיחה (אין מענה = אין media stream).
+const FINAL_CALL_STATUSES = new Set(["completed", "no-answer", "busy", "failed", "canceled"])
+app.post("/outbound-calls/status", async (req, res) => {
+  const leadId = typeof req.query.leadId === "string" ? req.query.leadId : null
+  const fullUrl = `https://${PUBLIC_HOST}${req.originalUrl}`
+  if (!isValidTwilioSignature(req, fullUrl)) {
+    console.warn("[outbound-calls/status] invalid Twilio signature - ignored")
+    return res.status(403).send("Forbidden")
+  }
+  // עונים ל-Twilio מיד - העדכון ל-CRM נעשה ברקע ולא מעכב את ה-webhook
+  res.status(204).end()
+
+  const { CallSid, CallStatus, CallDuration, AnsweredBy } = req.body || {}
+  if (!leadId || !FINAL_CALL_STATUSES.has(CallStatus)) return
+  const durationSec = Number.parseInt(CallDuration, 10)
+  console.log(
+    `📥 Outbound call ${CallSid || "?"} finished: ${CallStatus}${Number.isFinite(durationSec) ? ` (${durationSec}s)` : ""}${AnsweredBy ? ` answeredBy=${AnsweredBy}` : ""}`
+  )
+  await updateClientLead(leadId, {
+    callStatus: CallStatus,
+    durationSec: Number.isFinite(durationSec) ? durationSec : undefined,
+  })
 })
 
 // ── WebSocket bridge: Twilio ↔ OpenAI Realtime ─────────────────

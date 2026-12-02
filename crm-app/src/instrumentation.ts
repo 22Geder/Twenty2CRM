@@ -124,7 +124,7 @@ export async function register() {
     });
 
     // 📞 תור חיוג אוטומטי ללידים (גיוס לקוחות) - כל דקה, מחייג לליד הבא אם מותר
-    // (א'-ה', 10:00-19:00, עד 40 ביום, מרווח קבוע - ראה client-lead-calls.ts)
+    // (א'-ה', 09:00-16:00, עד 100 ביום, מרווח קבוע - ראה client-lead-calls.ts)
     cron.schedule('*/1 * * * *', async () => {
       try {
         const response = await fetch(`${baseUrl}/api/cron/call-outreach-queue`, {

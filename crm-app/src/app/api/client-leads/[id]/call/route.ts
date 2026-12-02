@@ -75,6 +75,8 @@ export async function POST(
       data: {
         status: lead.status === "new" ? "contacted" : lead.status,
         lastContactedAt: now,
+        // חיוג חדש - התוצאה הקודמת (אם הייתה) כבר לא רלוונטית, ממתינים לדיווח חדש
+        voiceCallResult: null,
         // ליד שחויג ידנית יוצא מתור החיוג האוטומטי
         autoCallEnabled: false,
       },

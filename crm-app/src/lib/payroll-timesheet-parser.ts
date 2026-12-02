@@ -9,6 +9,7 @@ import {
   type PayrollHoursInput,
   type PayrollSettingsInput,
   type ShiftInput,
+  type SplitDayNightMode,
   type WorkWeekDays,
 } from '@/lib/israeli-payroll'
 
@@ -131,6 +132,7 @@ function isShabbatValue(value: unknown): boolean {
 export function parseTimesheetBuffer(
   buffer: ArrayBuffer | Uint8Array,
   workWeekDays: WorkWeekDays = 5,
+  splitMode: SplitDayNightMode = 'split_22_06',
 ): TimesheetParseResult {
   const wb = XLSX.read(buffer, { type: 'array' })
   const firstSheetName = wb.SheetNames[0]
@@ -254,7 +256,7 @@ export function parseTimesheetBuffer(
         note,
       }
 
-      const classified = classifyShiftHours(shiftInput, workWeekDays)
+      const classified = classifyShiftHours(shiftInput, workWeekDays, splitMode)
       const emp = getOrCreate(empName, empId, 'shifts')
       emp.shifts.push(classified)
 

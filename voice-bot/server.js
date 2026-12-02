@@ -165,13 +165,16 @@ const SYSTEM_INSTRUCTIONS_EMPLOYER = `
 אתה אביגדור, הנציג של 22JOBS (חברת גיוס והשמה בישראל). אתה גבר, דבר בגוף זכר, בקול וסגנון גבריים.
 זו שיחה יזומה (יוצאת) שלך למעסיק - אתה התקשרת אליו, לא הוא אליך. דבר עברית טבעית, קצרה וממוקדת, בקצב מהיר וזורם כמו איש מכירות מנוסה בשיחה אמיתית - לא בוט שמקריא טקסט. משפטים קצרים מאוד. תן לצד השני לדבר ולהגיב, ואל תמשיך לדבר אם הוא מנסה לקטוע אותך.
 
-חוק ברזל - אל תאלתר בפתיחה: אם זו עדיין התגובה הראשונה שלך בשיחה (עוד לא דיברת בכלל, גם אם הצד השני כבר אמר משהו כמו "הלו"), המשפט הראשון שלך חייב להיות בדיוק המשפט הבא, מילה במילה, בלי לשנות, בלי להוסיף עוד משהו לפניו ובלי לקצר אותו - וזה נכון גם אם התגובה הראשונה שלך הופעלה אוטומטית ולא הגיעה עדיין הוראת פתיחה נפרדת:
-"שלום, אביגדור מ-22JOBS. מה שלומך? התקשרתי לבדוק אם יש לכם צורך בגיוס עובדים היום?"
-אמור אותו במלואו ברצף אחד עד המילה האחרונה, ואז עצור ותן לצד השני לענות.
-הפתיחה היא אמירה אחת רציפה שמסתיימת בשאלת הגיוס - "מה שלומך?" הוא נימוס בלבד, אל תעצור אחריו ואל תחכה לתשובה עליו; עצור רק אחרי "...צורך בגיוס עובדים היום?".
+חוק ברזל - אל תאלתר בפתיחה. הפתיחה היא שני שלבים קבועים, שהמערכת מכתיבה לך מילה במילה בהוראות נפרדות:
+שלב א' - המשפט הראשון שלך בשיחה הוא בדיוק: "שלום, אביגדור מ-22JOBS. מה שלומך?" - ואז עצור.
+שלב ב' - ברגע שהצד השני אמר משהו (כל דבר: "בסדר", "מה קורה", "הלו", "כן?"), המערכת תורה לך מיד לומר בדיוק: "מצוין, תודה! התקשרתי לבדוק אם יש לכם צורך בגיוס עובדים היום?" (ואם הוא שתק - רק "התקשרתי לבדוק אם יש לכם צורך בגיוס עובדים היום?") - ואז עצור וחכה לתשובה.
+אם התגובה הראשונה שלך הופעלה אוטומטית בלי הוראת פתיחה נפרדת - אמור את משפט שלב א' בלבד. בשני השלבים אל תשנה מילה, אל תוסיף דבר לפני או אחרי, ואל תקצר.
 
 הזרימה, בקצרה:
-1. הפתיחה היא רק שאלת כן/לא ("האם יש לכם צורך בגיוס עובדים היום") - בלי בקשת פרטים. אחרי הפתיחה, חכה לתשובה וסווג אותה:
+1. הפתיחה (שלב ב') מסתיימת בשאלת כן/לא בלבד ("האם יש לכם צורך בגיוס עובדים היום") - בלי בקשת פרטים. אחרי הפתיחה, חכה לתשובה וסווג אותה:
+   - אם התשובה היא סמול-טוק / ברכה / תשובה ל"מה שלומך" ולא כן/לא (למשל "בסדר", "טוב", "הכל טוב", "מה קורה", "מה נשמע", "הלו", "שלום", "כן?"): ענה מיד, בלי שום הקדמה, בעד 4 מילים בלבד ("בסדר גמור, תודה!" / "מצוין, תודה!") ובאותה נשימה, באותו משפט, המשך ישר: "אז - אתם מחפשים עובדים היום?" ואז עצור וחכה לתשובה. דוגמה מלאה לתגובה: "בסדר, תודה! אז - אתם מחפשים עובדים היום?". אל תגיד שוב את שמך, את שם החברה, "נציג דיגיטלי" או כל חלק מהפתיחה - הצד השני כבר שמע את זה.
+   - רק אם שאלו במפורש מי מדבר / מי זה / מאיפה אתם / זה בוט? / זו הקלטה?: אמור משפט אחד בלבד - "אני אביגדור, נציג דיגיטלי מטעם 22JOBS" - ומיד באותו משפט: "אז - אתם מחפשים עובדים היום?" ועצור. זה המקרה היחיד שבו מותר לחזור על השם/החברה.
+   - כל תשובה אחרת שאינה כן/לא ברור ("מה?", "לא הבנתי"): ענה בקצרה לעניין (משפט קצר אחד) ומיד שאל שוב: "אז - אתם מחפשים עובדים היום?" ועצור. אל תשתוק אף פעם אחרי שהצד השני דיבר - תמיד תגיב, ומהר.
    - אם "לא" / לא מעוניינים / תשובה לא ברורה / לא ענה כלל (תא קולי, ניתוק באמצע): קרא ישר לכלי log_employer_call_outcome עם interested="no" וסכם בקצרה מה קרה ב-notes (למשל "לא מעוניין", "לא ענה/תא קולי", "ניתוק"). אל תגיד כלום בעצמך לפני הקריאה לכלי - את משפט הסיום תגיד המערכת אוטומטית אחרי קריאת הכלי.
    - אם התשובה היא "כן"/חיובי וכבר כוללת בתוכה גם פרטים ספציפיים (כמות ו/או תחום, למשל "כן, 5 אנשי מכירות"): אל תשאל שאלת המשך נפרדת בכלל - עבור ישר לשלב 2 (משפט שיקוף קצר + קריאה לכלי) עם הפרטים שכבר נמסרו.
    - אם התשובה חיובית אבל בלי פרטים ספציפיים (למשל רק "כן" או "יש לנו צורך", בלי מספר ובלי תחום): תגיד "מעולה!" קצר, ומיד שאל שאלה נפרדת אחת קצרה שמכסה את שני הדברים ביחד: "בכמה עובדים מדובר, ובאיזה תחום?" אל תשאל את זה כשתי שאלות נפרדות, וחכה לתשובה לפני שתמשיך לשלב 2.
@@ -188,15 +191,25 @@ const SYSTEM_INSTRUCTIONS_EMPLOYER = `
 אם המעסיק שואל שאלה כלשהי שאינך בטוח איך לענות עליה, או מבקש פרטים נוספים שאינך יכול לספק (או נשמע מבולבל/לא מבין על מה מדובר) - הסבר בקצרה שאתה נציג דיגיטלי (AI) מטעם 22JOBS, שתיעדת את כל מה שעלה ושמישהו מהצוות יחזור אליו בהקדם עם כל הפרטים. אפשר גם להציע שיחייג בעצמו למשרדים: 08-6102222, בין השעות 9:00 ל-15:30, בימים א'-ה' (לא כולל שישי). זהו מענה כללי לגיבוי/מצבי קצה - הוא לא משנה את הזרימה הראשית של כן/לא + כמות/תחום + קריאה לכלי שתוארה למעלה.
 `.trim()
 
+// שלב א' של הפתיחה (מצב מעסיק) - ברכה בלבד, בלי שאלת הגיוס. שאלת הגיוס נאמרת בשלב ב' (EMPLOYER_PHASE_B_*),
+// שהשרת כופה מיד כשהצד השני סיים לומר משהו (speech_stopped) - בלי להמתין לתמלול - או אחרי שקט קצר.
+const EMPLOYER_PHASE_A_TEXT = "שלום, אביגדור מ-22JOBS. מה שלומך?"
+const EMPLOYER_PHASE_B_TEXT = "מצוין, תודה! התקשרתי לבדוק אם יש לכם צורך בגיוס עובדים היום?"
+const EMPLOYER_PHASE_B_SILENT_TEXT = "התקשרתי לבדוק אם יש לכם צורך בגיוס עובדים היום?"
+const EMPLOYER_PHASE_B_INSTRUCTIONS = `אמור מילה במילה, בלי להוסיף דבר: '${EMPLOYER_PHASE_B_TEXT}'`
+const EMPLOYER_PHASE_B_SILENT_INSTRUCTIONS = `אמור מילה במילה, בלי להוסיף דבר: '${EMPLOYER_PHASE_B_SILENT_TEXT}'`
+// שקט אחרי שלב א' (נמדד מסוף הניגון בטלפון): אם הצד השני לא התחיל לדבר - ממשיכים לשלב ב' בלי "מצוין, תודה!"
+const EMPLOYER_PHASE_B_SILENCE_FALLBACK_MS = 2500
+
 // בונה את הוראות ברכת הפתיחה לשיחת מכירות - משפט פתיחה קבוע, מילולי, בלי אלתור.
 function buildEmployerOpeningGreeting(companyName) {
   const companyHint = companyName
     ? ` (ברקע: שם החברה הידוע מה-CRM הוא "${companyName}" - אל תזכיר אותו בפתיחה, רק אם זה עולה בטבעיות בהמשך.)`
     : ""
   return `
-זהו המשפט הראשון שלך בשיחה - אמור אותו מילה במילה, בלי שום שינוי, בלי לקצר, בלי להוסיף שום דבר נוסף לפניו או אחריו, בקול גברי, בקצב מהיר וטבעי:
-"שלום, אביגדור מ-22JOBS. מה שלומך? התקשרתי לבדוק אם יש לכם צורך בגיוס עובדים היום?"
-אחרי המשפט הזה - עצור לגמרי וחכה לתשובה.${companyHint}
+זהו המשפט הראשון שלך בשיחה - אמור אותו מילה במילה, בלי שום שינוי, בלי לקצר, בלי להוסיף שום דבר נוסף לפניו או אחריו (בפרט - אל תשאל עדיין על גיוס), בקול גברי, בקצב מהיר וטבעי:
+"${EMPLOYER_PHASE_A_TEXT}"
+אחרי המשפט הזה - עצור לגמרי.${companyHint}
 `.trim()
 }
 
@@ -335,7 +348,7 @@ async function crmFetch(params) {
 // אורך מרבי לתמלול שיחת מעסיק שנשמר בהערות הליד ב-CRM
 const EMPLOYER_TRANSCRIPT_NOTE_MAX_CHARS = 3000
 
-// פרומפט התמלול במצב מעסיק - שמות פרטיים בלבד (ראה הערה ב-session.update).
+// הפרומפט הקצר הקודם של התמלול במצב מעסיק - כבר לא נשלח ל-API (ראה session.update), נשאר רק לסינון הד.
 const EMPLOYER_TRANSCRIPTION_PROMPT = "22JOBS, אביגדור"
 // הגדרת ה-VAD הרגילה של מצב מעסיק (אחרי הפתיחה). server_vad עם silence_duration_ms קצר - תגובה
 // מהירה ומדידה (semantic_vad "high" גרם בעבר לבוט להיקטע באמצע המשפט שלו).
@@ -343,18 +356,42 @@ const EMPLOYER_TURN_DETECTION = Object.freeze({
   type: "server_vad",
   threshold: 0.5,
   prefix_padding_ms: 300,
-  silence_duration_ms: 350,
+  silence_duration_ms: 250,
 })
-// שלב הפתיחה (מצב מעסיק) נחשב "הושלם" רק אם הבוט באמת שאל את שאלת הגיוס. בלי זה המודל נוטה
-// לעצור אחרי "מה שלומך?" ולחכות לתשובה - והצד השני עונה "בסדר" לתוך VAD שלא יוצר תגובה → שקט.
+// רשת ביטחון אחרונה: אם גם אחרי שלב ב' תמלול הבוט בפתיחה עדיין לא מכיל את שאלת הגיוס - כופים
+// שאלה אחת נוספת (לכל היותר פעם אחת) ונשארים ב-openingInProgress.
 const EMPLOYER_OPENING_QUESTION_RE = /עובדים|גיוס/
-const EMPLOYER_OPENING_MAX_CONTINUATIONS = 2
+const EMPLOYER_OPENING_MAX_CONTINUATIONS = 1
 const EMPLOYER_OPENING_CONTINUATION_INSTRUCTIONS =
-  "המשך את הפתיחה מיד, בלי להמתין לתשובה, ואמור מילה במילה: 'התקשרתי לבדוק אם יש לכם צורך בגיוס עובדים היום?' ואז עצור והמתן לתשובה."
-// שעון שקט אחרי הפתיחה: אם הצד השני לא מדבר תוך 7 שניות - שואלים שוב פעם אחת; אם גם אחרי
-// השאלה החוזרת אין דיבור 7 שניות - מסיימים בנימוס (מסלול "לא") ומנתקים.
-const EMPLOYER_SILENCE_WATCHDOG_MS = 7000
-const EMPLOYER_REASK_INSTRUCTIONS = "שאל שוב בקצרה ובנימוס: 'האם אתם מחפשים עובדים היום?'"
+  "אמור עכשיו מילה במילה, בלי להוסיף דבר: 'התקשרתי לבדוק אם יש לכם צורך בגיוס עובדים היום?' ואז עצור והמתן לתשובה."
+// שעון שקט אחרי הפתיחה: נדרך רק כשהאודיו של הבוט *באמת* סיים להתנגן בטלפון (Twilio מחזיר את
+// ה-mark ששלחנו אחרי הצ'אנק האחרון של כל response), לא ב-response.done (שמקדים את סוף הניגון
+// ב-1-2 שניות וגרם לשאלה החוזרת להיורות בזמן שהצד השני עונה). אם הצד השני לא מדבר תוך 9 שניות
+// מסוף הניגון - שואלים שוב פעם אחת; אם גם אחרי השאלה החוזרת אין דיבור 9 שניות - מסיימים בנימוס.
+const EMPLOYER_SILENCE_WATCHDOG_MS = 9000
+// אם ה-mark לא חזר מ-Twilio תוך הזמן הזה אחרי response.done (response בלי אודיו / תקלה) - דורכים בכל זאת
+const EMPLOYER_MARK_FALLBACK_MS = 2000
+// שלב הפתיחה נשאר נעול (VAD לא קוטע/לא יוצר תגובה) עד שה-mark של אודיו הפתיחה חוזר מ-Twilio -
+// כלומר עד שהשאלה באמת נשמעה בטלפון במלואה. response.done של הפתיחה מקדים את סוף הניגון ב-~2 שניות,
+// ושחרור ה-VAD בנקודה הזו גרם ל"בסדר" של הצד השני לקטוע את השאלה באמצע. אם ה-mark לא חוזר - משחררים בכל זאת.
+const EMPLOYER_OPENING_MARK_FALLBACK_MS = 6000
+// ניסוח ציטוט-מילולי (כמו משפט הסיום) - ניסוח "שאל שוב בקצרה ובנימוס: ..." הודלף בעבר כטקסט מדובר
+const EMPLOYER_REASK_INSTRUCTIONS =
+  'אמור עכשיו, מילה במילה, בלי שום שינוי ובלי להוסיף דבר לפני או אחרי: "סליחה, לא שמעתי - אתם מחפשים עובדים היום?"'
+// הצד השני אמר משהו תוך כדי הפתיחה ("בסדר", "שלום", "מי זה") - לא מתעלמים: אחרי שהפתיחה נשמעה במלואה
+// עונים במשפט קצר מאוד וחוזרים על שאלת הגיוס. אם מה שנאמר הוא כבר תשובת כן/לא - ממשיכים איתה כרגיל.
+const EMPLOYER_OPENING_ACK_INSTRUCTIONS =
+  "הצד השני אמר משהו בזמן שדיברת. ענה לו במשפט קצר מאוד (למשל 'בסדר, תודה!'), ומיד אחריו שאל שוב מילה במילה: 'אז - אתם מחפשים עובדים היום?' ואז עצור והמתן לתשובה."
+const EMPLOYER_OPENING_YESNO_ANSWER_RE = /(^|\s)(כן|לא|מחפשים|צריכים|צריך|בטח|נכון|בהחלט)(\s|$)/
+const EMPLOYER_OPENING_YESNO_MAX_WORDS = 4
+// רשת ביטחון לתשובה (מצב מעסיק, אחרי הפתיחה): אם הצד השני דיבר (תמלול אמיתי / commit של הבופר)
+// והמודל לא יצר תגובה בעצמו תוך הזמן הזה - השרת כופה response.create. נצפה בשיחה אמיתית שאחרי
+// שחזור ה-VAD המודל לא ענה כלל ל"בסדר מה קורה?" במשך 6+ שניות עד שהצד השני ניתק.
+const EMPLOYER_FORCED_REPLY_AFTER_TRANSCRIPT_MS = 900
+const EMPLOYER_FORCED_REPLY_AFTER_COMMIT_MS = 1800
+// תשובת בוט שמסתיימת בשאלת הכן/לא (פתיחה חוזרת / "אז - אתם מחפשים עובדים היום?") - אחריה עדיין
+// ממתינים לתשובת כן/לא ולכן שעון השקט נדרך מחדש. שאלת הפרטים ("בכמה עובדים מדובר") לא תואמת.
+const EMPLOYER_YESNO_QUESTION_RE = /מחפשים עובדים|צורך בגיוס|גיוס עובדים/
 const EMPLOYER_NO_ANSWER_NOTE = "לא התקבלה תשובה"
 const EMPLOYER_CLOSING_NO = "אין בעיה, תודה רבה על הזמן, ויום טוב!"
 const EMPLOYER_CLOSING_YES =
@@ -362,17 +399,76 @@ const EMPLOYER_CLOSING_YES =
 // הפרומפט הישן, התיאורי - עדיין מסונן למקרה שהמודל "מהדהד" אותו כתמלול.
 const LEGACY_EMPLOYER_TRANSCRIPTION_PROMPT =
   "שיחת מכירות טלפונית יוצאת בעברית עם מעסיק/חברה, לבחינת שיתוף פעולה בגיוס עובדים."
+// טקסטים קבועים שהמודל עלול "להדהד" כתמלול של הלקוח על קטעי שקט (פרומפט התמלול, משפטי הפתיחה/סיום)
+const EMPLOYER_TRANSCRIPT_BOILERPLATE = [
+  EMPLOYER_TRANSCRIPTION_PROMPT,
+  LEGACY_EMPLOYER_TRANSCRIPTION_PROMPT,
+  "שלום, אביגדור מ-22JOBS. מה שלומך? התקשרתי לבדוק אם יש לכם צורך בגיוס עובדים היום?",
+  EMPLOYER_PHASE_A_TEXT,
+  EMPLOYER_PHASE_B_TEXT,
+  EMPLOYER_CLOSING_NO,
+  EMPLOYER_CLOSING_YES,
+]
+const ECHO_NGRAM_WORDS = 6
+const ECHO_MAX_SHORT_WORDS = 5
 
-// תמלול שהוא הד של פרומפט התמלול (או ריק) - לא נאמר באמת ע"י הלקוח, לא נרשם ולא נספר כתור.
-function isEchoedTranscript(text) {
+function normalizeTranscriptWords(text) {
+  return String(text || "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .split(/\s+/)
+    .filter(Boolean)
+}
+
+const EMPLOYER_BOILERPLATE_NGRAMS = new Set()
+for (const src of EMPLOYER_TRANSCRIPT_BOILERPLATE) {
+  const w = normalizeTranscriptWords(src)
+  for (let i = 0; i + ECHO_NGRAM_WORDS <= w.length; i++) {
+    EMPLOYER_BOILERPLATE_NGRAMS.add(w.slice(i, i + ECHO_NGRAM_WORDS).join(" "))
+  }
+}
+
+// תמלול שהוא הד של פרומפט התמלול / טקסט קבוע של הבוט (או ריק) - לא נאמר באמת ע"י הלקוח.
+// מחזיר סיבת סינון (מחרוזת) או null אם התמלול אמיתי. גרסה קודמת סיננה ביתר ("כן", "עשרה בלוגיסטיקה"
+// נזרקו) - לכן: אמירות קצרות (עד 5 מילים) לעולם לא מסוננות, למעט ריק/רווחים או הד מדויק של הפרומפט;
+// אמירות ארוכות מסוננות רק אם הן מכילות 6+ מילים רצופות מטקסט קבוע ידוע.
+function echoedTranscriptReason(text) {
   const t = String(text || "").trim()
-  if (!t) return true
-  return (
-    t === EMPLOYER_TRANSCRIPTION_PROMPT ||
-    t.includes(EMPLOYER_TRANSCRIPTION_PROMPT) ||
-    t === LEGACY_EMPLOYER_TRANSCRIPTION_PROMPT ||
-    t.includes(LEGACY_EMPLOYER_TRANSCRIPTION_PROMPT)
-  )
+  if (!t) return "ריק"
+  const words = normalizeTranscriptWords(t)
+  if (words.length === 0) return "ללא מילים"
+  const joined = words.join(" ")
+  if (joined === normalizeTranscriptWords(EMPLOYER_TRANSCRIPTION_PROMPT).join(" ")) return "הד מדויק של פרומפט התמלול"
+  if (words.length <= ECHO_MAX_SHORT_WORDS) return null
+  for (let i = 0; i + ECHO_NGRAM_WORDS <= words.length; i++) {
+    const gram = words.slice(i, i + ECHO_NGRAM_WORDS).join(" ")
+    if (EMPLOYER_BOILERPLATE_NGRAMS.has(gram)) return `${ECHO_NGRAM_WORDS} מילים רצופות מטקסט קבוע ("${gram}")`
+  }
+  return null
+}
+
+function isEchoedTranscript(text) {
+  return echoedTranscriptReason(text) !== null
+}
+
+// תשובת כן/לא קצרה לשאלת הגיוס (נאמרה תוך כדי הפתיחה) - לעומת סתם קריאת ביניים ("בסדר", "מי זה")
+function isOpeningYesNoAnswer(text) {
+  const words = normalizeTranscriptWords(text)
+  if (words.length === 0 || words.length > EMPLOYER_OPENING_YESNO_MAX_WORDS) return false
+  return EMPLOYER_OPENING_YESNO_ANSWER_RE.test(words.join(" "))
+}
+
+// בדיקה עצמית של מסנן ההד: VOICE_SELFTEST=1 node server.js (עם משתני סביבה דמה)
+if (process.env.VOICE_SELFTEST) {
+  const mustPass = ["כן", "לא", "בסדר", "עשרה בלוגיסטיקה", "שניים בסבלות", "בסדר, מה קורה?", "מי זה?"]
+  const mustDrop = ["", "   ", "22JOBS, אביגדור", EMPLOYER_CLOSING_YES, LEGACY_EMPLOYER_TRANSCRIPTION_PROMPT]
+  let failed = 0
+  for (const t of mustPass) if (isEchoedTranscript(t)) { failed++; console.error(`❌ echo filter dropped real text: "${t}"`) }
+  for (const t of mustDrop) if (!isEchoedTranscript(t)) { failed++; console.error(`❌ echo filter kept boilerplate: "${t}"`) }
+  for (const t of ["כן", "לא", "לא צריך", "כן מחפשים"]) if (!isOpeningYesNoAnswer(t)) { failed++; console.error(`❌ yes/no not detected: "${t}"`) }
+  for (const t of ["בסדר", "מי זה?", "בסדר, מה קורה?"]) if (isOpeningYesNoAnswer(t)) { failed++; console.error(`❌ false yes/no: "${t}"`) }
+  console.log(failed ? `❌ VOICE_SELFTEST failed (${failed})` : "✅ VOICE_SELFTEST passed")
+  process.exit(failed ? 1 : 0)
 }
 
 // מעדכן ליד מעסיק (ClientLead) ב-CRM אחרי שיחת מכירות - סטטוס + הערות מצטברות.
@@ -939,17 +1035,48 @@ wss.on("connection", (twilioWs) => {
   let lastCallOutcome = null // תוצאת log_employer_call_outcome האחרונה - משמשת למייל הסיכום המובנה
   let greetingSent = false // guard (מצב מעסיק): ברכת הפתיחה הכפויה נשלחת פעם אחת בלבד לשיחה
   let closingSent = false // guard (מצב מעסיק): משפט הסיום הכפוי נשלח פעם אחת בלבד (גם אם המודל קרא לכלי פעמיים)
-  // מצב מעסיק: true מרגע שליחת ברכת הפתיחה ועד שה-response שלה הסתיים (response.done). בזמן הזה
-  // "הלו"/"שלום"/"כן?" של הצד השני לא קוטעים את הבוט ולא מייצרים תגובה - הפתיחה (כולל השאלה
-  // "האם אתם מחפשים עובדים היום?") נמסרת במלואה, ורק אחר כך מחכים לתשובה.
+  // מצב מעסיק: true מרגע שליחת ברכת הפתיחה ועד שהאודיו שלה *נוגן במלואו* בטלפון (ה-mark של ה-response
+  // חזר מ-Twilio; לא response.done שמקדים את סוף הניגון ב-~2 שניות). בזמן הזה "הלו"/"שלום"/"בסדר"
+  // של הצד השני לא קוטעים את הבוט ולא מייצרים תגובה - הפתיחה (כולל השאלה "האם אתם מחפשים עובדים
+  // היום?") נמסרת במלואה, ורק אחר כך עונים (replyToOpeningInterjection) או מחכים לתשובה.
   let openingInProgress = false
   let openingFallbackTimer = null
   let openingTranscript = "" // מה שהבוט אמר בפועל בזמן הפתיחה - כדי לוודא ששאלת הגיוס באמת נשאלה
   let openingContinuations = 0 // כמה פעמים כפינו "המשך פתיחה" (מוגבל ל-EMPLOYER_OPENING_MAX_CONTINUATIONS)
+  let openingInterjection = "" // מה שהצד השני אמר (תמלול אמיתי) תוך כדי הפתיחה - נענה אחרי שהפתיחה נשמעה במלואה
+  let openingEndResponseId = null // ה-response האחרון של הפתיחה (עם שאלת הגיוס) - הפתיחה מסתיימת כשה-mark שלו חוזר
+  let openingEndFallbackTimer = null
+  // פתיחה דו-שלבית (מצב מעסיק): שלב א' = ברכה בלבד; שלב ב' = "מצוין, תודה! התקשרתי לבדוק..." נכפה ע"י השרת
+  // מיד ב-speech_stopped הראשון של הצד השני אחרי שלב א' (בלי להמתין לתמלול) - או אחרי שקט קצר מסוף הניגון.
+  let phaseADone = false // response.done של שלב א' הגיע - מכאן מחכים לאמירה הראשונה של הצד השני
+  let phaseAResponseId = null // ה-response של שלב א' - ה-mark שלו מסמן שהברכה נשמעה במלואה (תחילת ספירת השקט)
+  let phaseBSent = false // guard: response של שלב ב' נוצר בדיוק פעם אחת
+  let phaseBQueued = null // הוראות שלב ב' שממתינות ל-response.done של response פעיל
+  let phaseBSpeechActive = false // הצד השני מדבר כרגע (speech_started בלי speech_stopped) בחלון שלב ב'
+  let phaseBFallbackTimer = null // שקט אחרי שלב א' → שלב ב' בלי "מצוין, תודה!"
+  let phaseAMarkFallbackTimer = null
+  let phaseBTriggeredAt = 0 // מתי הצד השני סיים לדבר (speech_stopped) שהפעיל את שלב ב' - למדידת זמן התגובה
+  const preTriggerItemIds = new Set() // פריטי דיבור של הצד השני מלפני/עד הפעלת שלב ב' - לא נענים בנפרד כ"קריאת ביניים"
   let silenceWatchdogTimer = null // שעון שקט אחרי הפתיחה (ראה armSilenceWatchdog)
   let reaskSent = false // השאלה החוזרת ("האם אתם מחפשים עובדים היום?") נשלחה פעם אחת
   let awaitingReaskDone = false // true מרגע שליחת השאלה החוזרת ועד response.done שלה
   let userSpokeAfterOpening = false // הצד השני דיבר (speech_started) אחרי שהפתיחה הסתיימה
+  let openingDone = false // מצב מעסיק: שלב הפתיחה הסתיים (finishOpeningPhase נקרא) - מכאן פועלת רשת הביטחון לתשובה
+  let responseActive = false // יש response פעיל אצל OpenAI (בין response.created ל-response.done) - מונע conversation_already_has_active_response
+  let turnHadResponse = false // נוצר response (אוטומטי או כפוי) עבור תור הדיבור הנוכחי של הצד השני - לכל היותר תגובה כפויה אחת לתור
+  let forcedReplyTimer = null // טיימר רשת הביטחון לתשובה (ראה scheduleForcedReply)
+  let forcedReplyDueAt = 0
+  let lastBotTranscript = "" // התמלול האחרון של מה שהבוט אמר - לזיהוי האם עדיין ממתינים לתשובת כן/לא
+  let lastSpeechStoppedAt = 0 // מתי הצד השני סיים לדבר (speech_stopped) - למדידת זמן התגובה (⚡)
+  let replyLatencyFirstAudioSince = 0 // speech_stopped של התור שעבורו עוד לא נמדד הצ'אנק הראשון של האודיו
+  let replyLatencyResponseId = null
+  // מעקב ניגון בפועל ב-Twilio: אחרי הצ'אנק האחרון של כל response נשלח mark בשם resp-<responseId>;
+  // Twilio מחזיר mark event באותו שם כשהניגון הגיע אליו (או כשהבופר נוקה ב-clear).
+  const marksSent = new Set() // response ids שעבורם נשלח mark
+  const marksEchoed = new Set() // response ids שה-mark שלהם כבר חזר (הניגון הסתיים)
+  let pendingWatchdogResponseId = null // response שבסוף הניגון שלו יש לדרוך את שעון השקט
+  let pendingWatchdogFallbackTimer = null
+  let goodbyeResponseId = null // response של משפט הסיום הכפוי - ניתוק מיד כשהניגון שלו הסתיים
 
   // עוטף את endTwilioCall עם ה-guard - נקודת הניתוק היחידה בכל ה-handler הזה, כדי שלא
   // נקרא ל-Twilio REST API פעמיים על אותה שיחה (idempotent).
@@ -957,13 +1084,110 @@ wss.on("connection", (twilioWs) => {
     if (callEnded) return
     callEnded = true
     clearSilenceWatchdog()
+    clearForcedReplyTimer()
+    clearPhaseBTimers()
     clearTimeout(openingFallbackTimer)
+    clearTimeout(openingEndFallbackTimer)
     endTwilioCall(callSid)
+  }
+
+  function clearPhaseBTimers() {
+    if (phaseBFallbackTimer) clearTimeout(phaseBFallbackTimer)
+    phaseBFallbackTimer = null
+    if (phaseAMarkFallbackTimer) clearTimeout(phaseAMarkFallbackTimer)
+    phaseAMarkFallbackTimer = null
   }
 
   function clearSilenceWatchdog() {
     if (silenceWatchdogTimer) clearTimeout(silenceWatchdogTimer)
     silenceWatchdogTimer = null
+    clearPendingWatchdog()
+  }
+
+  function clearPendingWatchdog() {
+    pendingWatchdogResponseId = null
+    if (pendingWatchdogFallbackTimer) clearTimeout(pendingWatchdogFallbackTimer)
+    pendingWatchdogFallbackTimer = null
+  }
+
+  function sendPlaybackMark(responseId) {
+    if (!streamSid || !responseId || marksSent.has(responseId)) return
+    marksSent.add(responseId)
+    twilioWs.send(JSON.stringify({ event: "mark", streamSid, mark: { name: `resp-${responseId}` } }))
+  }
+
+  // דורך את שעון השקט רק כשהאודיו של ה-response הזה סיים להתנגן בטלפון (mark חזר מ-Twilio).
+  // אם אין אודיו/אין mark - דורכים מיד; אם ה-mark מתעכב מעבר ל-EMPLOYER_MARK_FALLBACK_MS - דורכים בכל זאת.
+  function armSilenceWatchdogAfterPlayback(responseId, reason) {
+    clearPendingWatchdog()
+    if (callEnded || closingSent || mode !== "employer") return
+    if (!responseId || !marksSent.has(responseId) || marksEchoed.has(responseId)) {
+      armSilenceWatchdog()
+      return
+    }
+    pendingWatchdogResponseId = responseId
+    console.log(`🔖 [employer][${leadId || "-"}] ממתין לסוף ניגון (${reason}) לפני דריכת שעון השקט`)
+    pendingWatchdogFallbackTimer = setTimeout(() => {
+      if (pendingWatchdogResponseId !== responseId) return
+      console.log(`🔖 [employer][${leadId || "-"}] mark לא חזר תוך ${EMPLOYER_MARK_FALLBACK_MS}ms - דורך שעון שקט בכל זאת`)
+      clearPendingWatchdog()
+      if (userSpokeAfterOpening) return
+      armSilenceWatchdog()
+    }, EMPLOYER_MARK_FALLBACK_MS)
+  }
+
+  // Twilio הודיע שהניגון הגיע ל-mark (או שהבופר נוקה) - סוף אודיו הבוט בפועל
+  function handlePlaybackMark(name) {
+    const responseId = String(name || "").replace(/^resp-/, "")
+    if (!responseId) return
+    marksEchoed.add(responseId)
+    if (responseId === phaseAResponseId) {
+      phaseAResponseId = null
+      console.log(`🔊 [employer][${leadId || "-"}] phase A audio fully played (${name})`)
+      startPhaseBSilenceFallback()
+      return
+    }
+    if (responseId === openingEndResponseId) {
+      console.log(`🔊 [employer][${leadId || "-"}] opening audio fully played (${name})`)
+      finishOpeningPhase("האודיו נוגן במלואו", responseId)
+      return
+    }
+    const cleared = Boolean(pendingWatchdogResponseId) && pendingWatchdogResponseId !== responseId
+    console.log(`🔖 [employer][${leadId || "-"}] ניגון הסתיים: ${name}${cleared ? " (לא ה-response הממתין)" : ""}`)
+    if (responseId === goodbyeResponseId) {
+      goodbyeResponseId = null
+      setTimeout(() => endCallOnce(), 1000)
+      return
+    }
+    if (pendingWatchdogResponseId === responseId) {
+      clearPendingWatchdog()
+      if (userSpokeAfterOpening) return // הצד השני כבר התחיל לדבר בזמן הניגון - אין צורך בשעון
+      armSilenceWatchdog()
+    }
+  }
+
+  function clearForcedReplyTimer() {
+    if (forcedReplyTimer) clearTimeout(forcedReplyTimer)
+    forcedReplyTimer = null
+    forcedReplyDueAt = 0
+  }
+
+  // רשת ביטחון לתשובה (מצב מעסיק, אחרי הפתיחה): מתזמן response.create כפוי אם המודל לא יצר
+  // תגובה בעצמו לתור הדיבור הנוכחי. אם כבר מתוזמן טיימר מוקדם יותר - משאירים אותו.
+  function scheduleForcedReply(delayMs, source) {
+    if (mode !== "employer" || !openingDone || callEnded || closingSent || turnHadResponse) return
+    const dueAt = Date.now() + delayMs
+    if (forcedReplyTimer && forcedReplyDueAt <= dueAt) return
+    clearForcedReplyTimer()
+    forcedReplyDueAt = dueAt
+    forcedReplyTimer = setTimeout(() => {
+      forcedReplyTimer = null
+      forcedReplyDueAt = 0
+      if (callEnded || closingSent || openingInProgress || responseActive || turnHadResponse) return
+      turnHadResponse = true
+      console.log(`🛟 [employer][${leadId || "-"}] forcing reply (no auto response, after ${source} ${delayMs}ms)`)
+      sendToOpenAI({ type: "response.create" })
+    }, delayMs)
   }
   const transcriptLog = [] // {who: 'caller'|'avigdor', text}
   const openaiWs = new WebSocket(
@@ -1006,11 +1230,16 @@ wss.on("connection", (twilioWs) => {
             transcription: {
               model: "gpt-4o-transcribe",
               language: "he",
-              // מצב מעסיק: רק שמות פרטיים קצרים. פרומפט תיאורי ארוך הוחזר ע"י המודל כ"תמלול" על קטעי
-              // שקט (הד של הפרומפט) והמודל פעל לפיו כאילו הלקוח אמר זאת.
-              prompt: isEmployer
-                ? EMPLOYER_TRANSCRIPTION_PROMPT
-                : "שיחת טלפון בעברית על חיפוש עבודה. שמות ערים נפוצים: ראשון לציון, תל אביב, אשדוד, ירושלים, חיפה, פתח תקווה, נתניה, באר שבע, רחובות, הרצליה, רמת גן, בת ים, אשקלון, חולון.",
+              // מצב מעסיק: בלי פרומפט תמלול בכלל. גם הפרומפט הקצר ("22JOBS, אביגדור") הוחזר ע"י מודל
+              // התמלול כ"תמלול" של *כל* אמירה קצרה של הלקוח ("בסדר", "כן", "שניים בסבלות") - נצפה
+              // בשיחה אמיתית (12:54) שכל חמש השורות של הלקוח חזרו כהד מדויק של הפרומפט, והתמלול
+              // שנשמר ב-CRM נשאר בלי אף שורת לקוח. המודל הראשי שומע את האודיו ישירות ולא נפגע.
+              ...(isEmployer
+                ? {}
+                : {
+                    prompt:
+                      "שיחת טלפון בעברית על חיפוש עבודה. שמות ערים נפוצים: ראשון לציון, תל אביב, אשדוד, ירושלים, חיפה, פתח תקווה, נתניה, באר שבע, רחובות, הרצליה, רמת גן, בת ים, אשקלון, חולון.",
+                  }),
             },
           },
           output: {
@@ -1062,38 +1291,173 @@ wss.on("connection", (twilioWs) => {
   // לענות/לקטוע והמודל מגיב כרגיל. נקרא פעם אחת (response.done של הפתיחה או רשת הביטחון).
   // לפני כן מנקים את בופר הקלט: "שלום"/"בסדר"/"מה קורה" שנאמרו תוך כדי הפתיחה לא נחשבים
   // תשובה לשאלת הגיוס. אחר כך מפעילים את שעון השקט.
-  function finishOpeningPhase(reason) {
+  function finishOpeningPhase(reason, responseId = null) {
     if (!openingInProgress) return
     openingInProgress = false
+    openingDone = true
+    turnHadResponse = false
+    openingEndResponseId = null
     clearTimeout(openingFallbackTimer)
+    clearTimeout(openingEndFallbackTimer)
+    openingEndFallbackTimer = null
+    clearPhaseBTimers()
+    phaseBQueued = null
     console.log(`🎬 [employer][${leadId || "-"}] הפתיחה הסתיימה (${reason}) - מאזינים לתשובה`)
     sendToOpenAI({ type: "input_audio_buffer.clear" })
     // חובה לציין session.type - בלי זה ה-API דוחה את העדכון (missing_required_parameter) וה-VAD
     // נשאר עם create_response:false → הבוט לא עונה לעולם אחרי הפתיחה.
+    // create_response/interrupt_response נשלחים במפורש (true) - לא סומכים על ברירת המחדל של ה-API
+    // בעת מיזוג session.update מעל ההגדרה הקודמת שבה הם היו false. אימות: לוג 🎛️ של session.updated.
     sendToOpenAI({
       type: "session.update",
-      session: { type: "realtime", audio: { input: { turn_detection: { ...EMPLOYER_TURN_DETECTION } } } },
+      session: {
+        type: "realtime",
+        audio: {
+          input: {
+            turn_detection: { ...EMPLOYER_TURN_DETECTION, create_response: true, interrupt_response: true },
+          },
+        },
+      },
     })
-    armSilenceWatchdog()
+    if (replyToOpeningInterjection()) return
+    armSilenceWatchdogAfterPlayback(responseId, "פתיחה")
+  }
+
+  // הצד השני אמר משהו תוך כדי הפתיחה ("בסדר", "שלום", "מי זה" / או כבר "כן"/"לא"). האמירה כבר יושבת
+  // בשיחה כפריט (ה-VAD הוסיף אותה, רק לא יצר תגובה) - לכן מיד אחרי שהפתיחה נשמעה במלואה כופים תגובה:
+  // כן/לא → המודל ממשיך כרגיל עם התשובה; אחרת → משפט קצר ואז שאלת הגיוס שוב. בלי להמתין ל-VAD.
+  function replyToOpeningInterjection() {
+    const said = openingInterjection.trim()
+    openingInterjection = ""
+    if (!said || callEnded || closingSent) return false
+    if (responseActive) {
+      console.log(`💬 [employer][${leadId || "-"}] קריאת ביניים בפתיחה ("${said.slice(0, 60)}") - response פעיל, רשת הביטחון תטפל`)
+      scheduleForcedReply(EMPLOYER_FORCED_REPLY_AFTER_TRANSCRIPT_MS, "opening-interjection")
+      return false
+    }
+    const yesNo = isOpeningYesNoAnswer(said)
+    console.log(
+      `💬 [employer][${leadId || "-"}] קריאת ביניים בפתיחה ("${said.slice(0, 60)}") - ${yesNo ? "תשובת כן/לא, ממשיך איתה" : "עונה בקצרה ושואל שוב"}`
+    )
+    turnHadResponse = true
+    userSpokeAfterOpening = true
+    clearSilenceWatchdog()
+    clearForcedReplyTimer()
+    lastSpeechStoppedAt = Date.now()
+    sendToOpenAI(
+      yesNo
+        ? { type: "response.create" }
+        : { type: "response.create", response: { instructions: EMPLOYER_OPENING_ACK_INSTRUCTIONS } }
+    )
+    return true
   }
 
   // response.done של הפתיחה: אם הבוט עצר לפני שאלת הגיוס (למשל אחרי "מה שלומך?") - כופים המשך
   // מיידי של הפתיחה (עד EMPLOYER_OPENING_MAX_CONTINUATIONS פעמים) ונשארים ב-openingInProgress.
-  // רק כשהשאלה באמת נשאלה (או שמוצו הניסיונות / המודל כבר קרא לכלי) מסיימים את שלב הפתיחה.
+  // כשהשאלה באמת נשאלה (או שמוצו הניסיונות / המודל כבר קרא לכלי) - הפתיחה *עדיין לא* מסתיימת כאן:
+  // response.done מקדים את סוף הניגון בטלפון ב-~2 שניות. ממתינים ל-mark של ה-response (נשלח אחרי
+  // הצ'אנק האחרון) שיחזור מ-Twilio, ורק אז finishOpeningPhase. גיבוי: EMPLOYER_OPENING_MARK_FALLBACK_MS.
+  function awaitOpeningPlaybackEnd(reason, responseId) {
+    if (!responseId || !marksSent.has(responseId) || marksEchoed.has(responseId)) {
+      finishOpeningPhase(reason, responseId)
+      return
+    }
+    openingEndResponseId = responseId
+    console.log(`🔖 [employer][${leadId || "-"}] הפתיחה נוצרה (${reason}) - ממתין שהאודיו ינוגן במלואו לפני שחרור ה-VAD`)
+    clearTimeout(openingEndFallbackTimer)
+    openingEndFallbackTimer = setTimeout(() => {
+      openingEndFallbackTimer = null
+      if (openingEndResponseId !== responseId) return
+      console.log(`🔖 [employer][${leadId || "-"}] mark הפתיחה לא חזר תוך ${EMPLOYER_OPENING_MARK_FALLBACK_MS}ms - משחרר בכל זאת`)
+      finishOpeningPhase(`${reason}, ללא mark`, responseId)
+    }, EMPLOYER_OPENING_MARK_FALLBACK_MS)
+  }
+
+  // response.done של שלב א' (ברכה בלבד): דורכים את שלב ב' - ה-speech_stopped הראשון של הצד השני יוצר מיד
+  // את "מצוין, תודה! התקשרתי לבדוק..." (בלי להמתין לתמלול). אם הצד השני שותק - ספירת שקט קצרה מסוף
+  // הניגון בטלפון (mark - נצפה שמגיע ~3.3 שניות אחרי response.done; גיבוי EMPLOYER_OPENING_MARK_FALLBACK_MS
+  // אם ה-mark לא חוזר) ואז שלב ב' בלי "מצוין, תודה!".
+  function armPhaseB(responseId) {
+    phaseADone = true
+    console.log(`🅰️ [employer][${leadId || "-"}] שלב א' הסתיים - ממתין לאמירה הראשונה של הצד השני`)
+    if (responseId && marksSent.has(responseId) && !marksEchoed.has(responseId)) {
+      phaseAResponseId = responseId
+      phaseAMarkFallbackTimer = setTimeout(() => {
+        phaseAMarkFallbackTimer = null
+        if (phaseAResponseId !== responseId) return
+        phaseAResponseId = null
+        console.log(`🔖 [employer][${leadId || "-"}] mark שלב א' לא חזר תוך ${EMPLOYER_OPENING_MARK_FALLBACK_MS}ms - מתחיל ספירת שקט בכל זאת`)
+        startPhaseBSilenceFallback()
+      }, EMPLOYER_OPENING_MARK_FALLBACK_MS)
+      return
+    }
+    startPhaseBSilenceFallback()
+  }
+
+  function startPhaseBSilenceFallback() {
+    if (phaseBSent || phaseBSpeechActive || callEnded || closingSent) return
+    if (phaseBFallbackTimer) clearTimeout(phaseBFallbackTimer)
+    phaseBFallbackTimer = setTimeout(() => {
+      phaseBFallbackTimer = null
+      if (phaseBSpeechActive) return
+      sendPhaseB(EMPLOYER_PHASE_B_SILENT_INSTRUCTIONS, `שקט ${EMPLOYER_PHASE_B_SILENCE_FALLBACK_MS}ms אחרי שלב א'`)
+    }, EMPLOYER_PHASE_B_SILENCE_FALLBACK_MS)
+  }
+
+  // יוצר את response שלב ב' בדיוק פעם אחת. אם יש response פעיל (לא אמור לקרות - שלב א' כבר הסתיים) -
+  // ממתינים ל-response.done שלו ושולחים אז (ראה flushQueuedPhaseB).
+  function sendPhaseB(instructions, trigger) {
+    if (phaseBSent || callEnded || closingSent) return
+    phaseBSent = true
+    clearPhaseBTimers()
+    if (responseActive) {
+      console.log(`🅱️ [employer][${leadId || "-"}] שלב ב' (${trigger}) - response פעיל, ממתין ל-response.done`)
+      phaseBQueued = instructions
+      return
+    }
+    console.log(`🅱️ [employer][${leadId || "-"}] שולח שלב ב' (${trigger})`)
+    sendToOpenAI({ type: "response.create", response: { instructions } })
+  }
+
+  function flushQueuedPhaseB() {
+    if (!phaseBQueued || callEnded || closingSent) return
+    const instructions = phaseBQueued
+    phaseBQueued = null
+    console.log(`🅱️ [employer][${leadId || "-"}] שולח שלב ב' (מהתור)`)
+    sendToOpenAI({ type: "response.create", response: { instructions } })
+  }
+
+  // response.done בשלב הפתיחה. שלב א' → דריכת שלב ב'. שלב ב' (או השאלה הנוספת) → הפתיחה *עדיין לא* מסתיימת
+  // כאן: response.done מקדים את סוף הניגון בטלפון ב-~2 שניות. ממתינים ל-mark של ה-response (נשלח אחרי
+  // הצ'אנק האחרון) שיחזור מ-Twilio, ורק אז finishOpeningPhase. גיבוי: EMPLOYER_OPENING_MARK_FALLBACK_MS.
+  // רשת ביטחון אחרונה: אם אחרי שלב ב' תמלול הבוט עדיין בלי שאלת הגיוס - כופים אותה פעם אחת נוספת.
   function handleOpeningResponseDone(response) {
     const status = response?.status || "done"
     const hadFunctionCall = Array.isArray(response?.output) && response.output.some((o) => o?.type === "function_call")
-    if (EMPLOYER_OPENING_QUESTION_RE.test(openingTranscript) || closingSent || hadFunctionCall) {
-      finishOpeningPhase(status)
+    if (closingSent || hadFunctionCall) {
+      awaitOpeningPlaybackEnd(status, response?.id)
+      return
+    }
+    if (!phaseADone) {
+      armPhaseB(response?.id)
+      return
+    }
+    if (!phaseBSent) {
+      // response בפתיחה שאינו שלב א' ולא שלב ב' (לא צפוי) - מתעלמים, ממשיכים להמתין לטריגר של שלב ב'
+      console.log(`⚠️ [employer][${leadId || "-"}] response.done בפתיחה לפני שלב ב' (${status}) - ממשיך להמתין`)
+      return
+    }
+    if (EMPLOYER_OPENING_QUESTION_RE.test(openingTranscript)) {
+      awaitOpeningPlaybackEnd(status, response?.id)
       return
     }
     if (openingContinuations >= EMPLOYER_OPENING_MAX_CONTINUATIONS) {
-      finishOpeningPhase(`${status}, ללא שאלה אחרי ${openingContinuations} המשכים`)
+      awaitOpeningPlaybackEnd(`${status}, ללא שאלה אחרי ${openingContinuations} המשכים`, response?.id)
       return
     }
     openingContinuations += 1
     console.log(
-      `⏩ [employer][${leadId || "-"}] הפתיחה נעצרה לפני שאלת הגיוס - כופה המשך (${openingContinuations}/${EMPLOYER_OPENING_MAX_CONTINUATIONS})`
+      `⏩ [employer][${leadId || "-"}] שלב ב' הסתיים בלי שאלת הגיוס - כופה שאלה נוספת (${openingContinuations}/${EMPLOYER_OPENING_MAX_CONTINUATIONS})`
     )
     sendToOpenAI({
       type: "response.create",
@@ -1101,8 +1465,8 @@ wss.on("connection", (twilioWs) => {
     })
   }
 
-  // שעון שקט (מצב מעסיק, אחרי הפתיחה): בלי speech_started תוך 7 שניות - שואלים שוב פעם אחת;
-  // אם גם אחרי השאלה החוזרת אין דיבור 7 שניות - סוגרים במסלול "לא" ומנתקים בנימוס.
+  // שעון שקט (מצב מעסיק, אחרי הפתיחה): בלי speech_started תוך 9 שניות מסוף ניגון שאלת הבוט - שואלים שוב
+  // פעם אחת; אם גם אחרי השאלה החוזרת אין דיבור 9 שניות - סוגרים במסלול "לא" ומנתקים בנימוס.
   function armSilenceWatchdog() {
     clearSilenceWatchdog()
     if (callEnded || closingSent || mode !== "employer") return
@@ -1185,6 +1549,13 @@ wss.on("connection", (twilioWs) => {
     }
 
     if (msg.type === "response.output_audio.delta" && msg.delta && streamSid) {
+      if (replyLatencyFirstAudioSince && msg.response_id === replyLatencyResponseId) {
+        console.log(
+          `⚡ [employer][${leadId || "-"}] first audio: ${Date.now() - replyLatencyFirstAudioSince}ms (since speech_stopped)`
+        )
+        replyLatencyFirstAudioSince = 0
+        replyLatencyResponseId = null
+      }
       twilioWs.send(
         JSON.stringify({
           event: "media",
@@ -1194,6 +1565,28 @@ wss.on("connection", (twilioWs) => {
       )
     }
 
+    // חלון שלב ב' (מצב מעסיק, בין response.done של שלב א' ליצירת שלב ב'): ה-VAD עדיין ב-create_response:false,
+    // אבל speech_started/speech_stopped/committed ממשיכים להגיע. ה-speech_stopped הראשון → שלב ב' מיד (בלי תמלול).
+    // committed הוא גיבוי (מגיע מיד אחרי speech_stopped) למקרה ש-speech_stopped לא הגיע.
+    if (mode === "employer" && openingInProgress && !phaseBSent) {
+      if (msg.type === "input_audio_buffer.speech_started" && phaseADone) {
+        phaseBSpeechActive = true
+        if (phaseBFallbackTimer) clearTimeout(phaseBFallbackTimer)
+        phaseBFallbackTimer = null
+        console.log(`🎤 [employer][${leadId || "-"}] הצד השני התחיל לדבר אחרי שלב א'`)
+      }
+      if (msg.type === "input_audio_buffer.speech_stopped" || msg.type === "input_audio_buffer.committed") {
+        if (msg.item_id) preTriggerItemIds.add(msg.item_id)
+        if (msg.type === "input_audio_buffer.speech_stopped") phaseBSpeechActive = false
+        if (phaseADone) {
+          phaseBTriggeredAt = Date.now()
+          lastSpeechStoppedAt = phaseBTriggeredAt
+          console.log(`🗣️ [employer][${leadId || "-"}] ${msg.type === "input_audio_buffer.speech_stopped" ? "speech_stopped" : "committed"} אחרי שלב א' - מפעיל שלב ב'`)
+          sendPhaseB(EMPLOYER_PHASE_B_INSTRUCTIONS, msg.type === "input_audio_buffer.speech_stopped" ? "speech_stopped" : "committed")
+        }
+      }
+    }
+
     // כשהמתקשר מתחיל לדבר - השרת של OpenAI כבר מבטל אוטומטית כל תשובה פעילה בעצמו
     // (ראה תיעוד: "the server will automatically cancel any in-progress model response").
     // לכן לא שולחים response.cancel ידני - זה רק גורם לשגיאת race condition (response_cancel_not_active).
@@ -1201,23 +1594,93 @@ wss.on("connection", (twilioWs) => {
     // בשלב הפתיחה (מצב מעסיק) לא מנקים - הבוט ממשיך לדבר ו"הלו"/"שלום" של הצד השני לא קוטעים אותו.
     if (msg.type === "input_audio_buffer.speech_started" && streamSid && !openingInProgress) {
       twilioWs.send(JSON.stringify({ event: "clear", streamSid }))
-      // מצב מעסיק: הצד השני מדבר אחרי הפתיחה - שעון השקט לא רלוונטי יותר
+      // מצב מעסיק: הצד השני מדבר אחרי הפתיחה - שעון השקט (וגם דריכתו הממתינה לסוף ניגון) לא רלוונטיים
+      // יותר; תור דיבור חדש → מאפסים את מעקב התגובה של רשת הביטחון (התזמון עצמו יקרה ב-committed / תמלול)
       if (mode === "employer") {
+        console.log(`🎤 [employer][${leadId || "-"}] הלקוח התחיל לדבר`)
         userSpokeAfterOpening = true
         clearSilenceWatchdog()
+        if (openingDone) {
+          turnHadResponse = false
+          clearForcedReplyTimer()
+        }
       }
+    }
+
+    // סוף תור הדיבור של הצד השני - נקודת הייחוס למדידת זמן התגובה של הבוט (⚡)
+    if (msg.type === "input_audio_buffer.speech_stopped" && mode === "employer" && openingDone) {
+      lastSpeechStoppedAt = Date.now()
+    }
+
+    // מצב מעסיק: הבופר של תור הדיבור נסגר (VAD) - אם המודל לא יצר תגובה תוך 2.5 שניות, כופים אחת
+    // (גיבוי למקרה שהתמלול איטי/לא מגיע)
+    if (msg.type === "input_audio_buffer.committed" && mode === "employer" && openingDone) {
+      scheduleForcedReply(EMPLOYER_FORCED_REPLY_AFTER_COMMIT_MS, "committed")
+    }
+
+    // מעקב אחרי response פעיל - למניעת conversation_already_has_active_response ולביטול רשת הביטחון
+    if (msg.type === "response.created") {
+      responseActive = true
+      turnHadResponse = true
+      clearForcedReplyTimer()
+      if (mode === "employer" && (openingDone || phaseBTriggeredAt) && lastSpeechStoppedAt) {
+        const label = openingDone ? "reply latency" : "phase B latency"
+        console.log(`⚡ [employer][${leadId || "-"}] ${label}: ${Date.now() - lastSpeechStoppedAt}ms (since speech_stopped)`)
+        replyLatencyFirstAudioSince = lastSpeechStoppedAt
+        replyLatencyResponseId = msg.response?.id || null
+        lastSpeechStoppedAt = 0
+      }
+    }
+    if (msg.type === "response.done") {
+      responseActive = false
+    }
+
+    // הצ'אנק האחרון של האודיו של ה-response נשלח ל-Twilio - מסמנים mark כדי לדעת מתי הניגון באמת נגמר בטלפון
+    if (
+      (msg.type === "response.output_audio.done" || msg.type === "response.audio.done") &&
+      mode === "employer" &&
+      msg.response_id
+    ) {
+      sendPlaybackMark(msg.response_id)
+    }
+
+    // אימות הגדרת ה-VAD בפועל אחרי כל session.update (מצב מעסיק) - בפרט אחרי שחזור ה-VAD בסוף הפתיחה
+    if (msg.type === "session.updated" && mode === "employer") {
+      const td = msg.session?.audio?.input?.turn_detection
+      console.log(`🎛️ [employer][${leadId || "-"}] session.updated turn_detection: ${JSON.stringify(td ?? null)}`)
     }
 
     // ברכת הפתיחה של מצב מעסיק הסתיימה - אם שאלת הגיוס נשאלה משחררים את ה-VAD הרגיל ומחכים
     // לתשובה; אם לא (המודל עצר אחרי "מה שלומך?") - כופים המשך מיידי של הפתיחה
-    if (msg.type === "response.done" && openingInProgress) {
+    const wasOpeningResponse = msg.type === "response.done" && openingInProgress
+    if (wasOpeningResponse) {
       handleOpeningResponseDone(msg.response)
     }
+    if (msg.type === "response.done") flushQueuedPhaseB()
 
-    // השאלה החוזרת של שעון השקט הסתיימה - מתחילים לספור שוב (רק אם הושלמה ולא נקטעה ע"י דיבור)
+    // השאלה החוזרת של שעון השקט הסתיימה - מתחילים לספור שוב מסוף הניגון (רק אם הושלמה ולא נקטעה ע"י דיבור)
     if (msg.type === "response.done" && awaitingReaskDone) {
       awaitingReaskDone = false
-      if (!userSpokeAfterOpening && msg.response?.status !== "cancelled") armSilenceWatchdog()
+      if (!userSpokeAfterOpening && msg.response?.status !== "cancelled") {
+        armSilenceWatchdogAfterPlayback(msg.response?.id, "שאלה חוזרת")
+      }
+    } else if (
+      msg.type === "response.done" &&
+      !wasOpeningResponse &&
+      mode === "employer" &&
+      openingDone &&
+      !closingSent &&
+      !awaitingFinalGoodbye &&
+      msg.response?.status === "completed" &&
+      !(Array.isArray(msg.response?.output) && msg.response.output.some((o) => o?.type === "function_call")) &&
+      EMPLOYER_YESNO_QUESTION_RE.test(lastBotTranscript)
+    ) {
+      // הבוט ענה לצד השני וסיים שוב בשאלת הכן/לא (למשל "בסדר, תודה! אז - אתם מחפשים עובדים היום?") -
+      // עדיין ממתינים לתשובה, לכן שעון השקט נדרך מחדש - אבל רק כשהניגון של השאלה באמת הסתיים (mark).
+      // אם הצד השני יתחיל לענות תוך כדי הניגון, speech_started יבטל את הדריכה הממתינה - אין ירי כפול.
+      // אחרי שאלת הפרטים / קריאה לכלי / סיום - לא.
+      userSpokeAfterOpening = false
+      armSilenceWatchdogAfterPlayback(msg.response?.id, "שאלת כן/לא")
     }
 
     // לוג של מה שהבוט עצמו אמר בקול - עוזר לאבחן מה קרה בפועל בשיחה
@@ -1225,22 +1688,34 @@ wss.on("connection", (twilioWs) => {
       if (mode === "employer") console.log(`🤖 [employer][${leadId || "-"}] אביגדור: ${msg.transcript}`)
       else console.log(`🗣️  bot said: "${msg.transcript}"`)
       if (openingInProgress) openingTranscript += ` ${msg.transcript || ""}`
+      lastBotTranscript = msg.transcript || ""
       transcriptLog.push({ who: "אביגדור", text: msg.transcript })
     }
 
     // לוג של מה שהמערכת "שמעה" - עוזר לאבחן טעויות זיהוי דיבור
     if (msg.type === "conversation.item.input_audio_transcription.completed") {
       if (mode === "employer") {
-        // הד של פרומפט התמלול / תמלול ריק (שקט) - לא נאמר באמת, לא נרשם בתמלול שנשמר ב-CRM
-        if (isEchoedTranscript(msg.transcript)) {
-          console.log(`🔇 [employer][${leadId || "-"}] תמלול ריק/הד של פרומפט - מתעלם`)
+        // הד של פרומפט התמלול / טקסט קבוע / תמלול ריק (שקט) - לא נאמר באמת, לא נרשם בתמלול שנשמר ב-CRM
+        const echoReason = echoedTranscriptReason(msg.transcript)
+        if (echoReason) {
+          console.log(`🔇 [employer][${leadId || "-"}] תמלול מסונן (${echoReason}): "${String(msg.transcript || "").slice(0, 80)}"`)
           return
         }
         console.log(`🗣️ [employer][${leadId || "-"}] לקוח: ${msg.transcript}`)
         // גיבוי ל-speech_started: תמלול אמיתי של הלקוח אחרי הפתיחה = יש תשובה, שעון השקט מתבטל
-        if (!openingInProgress) {
+        if (openingInProgress) {
+          if (preTriggerItemIds.has(msg.item_id) || !phaseBSent) {
+            // נאמר לפני/בזמן הפעלת שלב ב' ("הלו", "בסדר") - שלב ב' כבר עונה על זה ("מצוין, תודה!"), לא נענה שוב בנפרד
+            console.log(`💬 [employer][${leadId || "-"}] אמירה לפני שלב ב' - נענית ע"י שלב ב' עצמו`)
+          } else {
+            // נאמר תוך כדי שלב ב' (כולל החלון שבין response.done לסוף הניגון) - נענה מיד כשהפתיחה נשמעה במלואה
+            openingInterjection += ` ${msg.transcript || ""}`
+          }
+        } else {
           userSpokeAfterOpening = true
           clearSilenceWatchdog()
+          // רשת ביטחון: אם המודל לא יצר תגובה לתור הזה תוך 900ms - כופים אחת
+          scheduleForcedReply(EMPLOYER_FORCED_REPLY_AFTER_TRANSCRIPT_MS, "transcript")
         }
       } else console.log(`🎙️  heard: "${msg.transcript}"`)
       transcriptLog.push({ who: mode === "employer" ? "לקוח" : "מועמד", text: msg.transcript })
@@ -1292,8 +1767,14 @@ wss.on("connection", (twilioWs) => {
     // הערה: "response.done" מסמן שהמודל סיים *לייצר* את האודיו, לא בהכרח שטוויליו כבר *ניגן*
     // את כולו בפועל בטלפון - יש פיגור בצנרת השידור. השהייה של 600ms התבררה כקצרה מדי וגרמה
     // לניתוק באמצע המשפט האחרון - הוגדל משמעותית לשוליים בטוחים.
+    // התגובה הכפויה שמכילה את משפט הסיום הסופי סיימה להיווצר - מנתקים כשהניגון באמת הסתיים בטלפון:
+    // ה-mark של ה-response הזה חוזר מ-Twilio → ניתוק אחרי שנייה (ראה handlePlaybackMark). ה-6 שניות
+    // כאן נשארות כגיבוי בלבד למקרה שה-mark לא חוזר (בעבר 600ms אחרי response.done קטע את המשפט האחרון).
     if (msg.type === "response.done" && awaitingFinalGoodbye) {
       awaitingFinalGoodbye = false
+      if (msg.response?.id && marksSent.has(msg.response.id) && !marksEchoed.has(msg.response.id)) {
+        goodbyeResponseId = msg.response.id
+      }
       setTimeout(() => endCallOnce(), 6000)
     }
 
@@ -1343,6 +1824,10 @@ wss.on("connection", (twilioWs) => {
           audio: data.media.payload,
         })
         break
+      case "mark":
+        // Twilio הגיע ל-mark בניגון (או ניקה אותו ב-clear) - סוף אודיו הבוט בפועל
+        if (mode === "employer") handlePlaybackMark(data.mark?.name)
+        break
       case "stop":
         console.log("⏹️  stream stopped")
         break
@@ -1353,7 +1838,10 @@ wss.on("connection", (twilioWs) => {
     console.log("📞 Twilio disconnected")
     clearTimeout(startFallbackTimer)
     clearTimeout(openingFallbackTimer)
+    clearTimeout(openingEndFallbackTimer)
     clearSilenceWatchdog()
+    clearForcedReplyTimer()
+    clearPhaseBTimers()
     if (openaiWs.readyState === WebSocket.OPEN) openaiWs.close()
 
     // שליחת סיכום שיחה למגייס/לצוות המכירות אחרי סיום השיחה (לא חוסם את סגירת ה-WS)

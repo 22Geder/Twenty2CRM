@@ -50,11 +50,19 @@ describe("סריקת תשובות נכנסות במייל", () => {
     expect(extractEmailAddress("no email here")).toBeNull()
   })
 
-  it("מסנן הודעות שגיאה / bounces ומענה אוטומטי", () => {
+  it("מסנן הודעות שגיאה / bounces, מענה אוטומטי והזמנות יומן", () => {
     expect(isAutomatedBounceOrReply("mailer-daemon@googlemail.com")).toBe(true)
     expect(isAutomatedBounceOrReply("no-reply@company.com")).toBe(true)
     expect(isAutomatedBounceOrReply("dana@company.com", "auto-replied")).toBe(true)
-    expect(isAutomatedBounceOrReply("dana@company.com", "no")).toBe(false)
-    expect(isAutomatedBounceOrReply("dana@company.com", null)).toBe(false)
+    expect(
+      isAutomatedBounceOrReply(
+        "22geder@gmail.com",
+        null,
+        "Updated invitation: לא התקבל/ה: אריאל יצחקוב @ Mon Nov 30, 2026"
+      )
+    ).toBe(true)
+    expect(isAutomatedBounceOrReply("dana@company.com", null, "Invitation: פגישה")).toBe(true)
+    expect(isAutomatedBounceOrReply("dana@company.com", "no", "Re: שיתוף פעולה")).toBe(false)
+    expect(isAutomatedBounceOrReply("dana@company.com", null, "נשמח לדבר")).toBe(false)
   })
 })

@@ -42,7 +42,7 @@ interface Lead {
   voiceCallAttemptedAt: string | null
   voiceCallAt: string | null
   voiceCallInterested: boolean | null
-  voiceCallResult: "answered" | "no_answer" | "busy" | "failed" | null
+  voiceCallResult: "answered" | "no_answer" | "busy" | "failed" | "voicemail" | null
 }
 
 type LeadPatch = Partial<{
@@ -101,7 +101,7 @@ const STATUS_LABELS: Record<LeadStatus, string> = {
 const MONTHS = ["ינואר", "פברואר", "מרץ", "אפריל", "מאי", "יוני", "יולי", "אוגוסט", "ספטמבר", "אוקטובר", "נובמבר", "דצמבר"]
 const PAGE_SIZE = 50
 // חייב להתאים ל-CALL_RESULT_GRACE_MINUTES ב-lib/client-lead-calls.ts (לא מיובא - הקובץ ההוא טוען prisma)
-const CALL_RESULT_GRACE_MS = 15 * 60 * 1000
+const CALL_RESULT_GRACE_MS = 5 * 60 * 1000
 
 type ChipTone = "green" | "amber" | "blue" | "slate" | "red"
 
@@ -111,6 +111,7 @@ const CALL_RESULT_CHIP: Record<NonNullable<Lead["voiceCallResult"]>, { tone: Chi
   no_answer: { tone: "red", label: "אין מענה" },
   busy: { tone: "amber", label: "תפוס" },
   failed: { tone: "red", label: "נכשל" },
+  voicemail: { tone: "amber", label: "תא קולי" },
 }
 
 const selectClass =

@@ -331,6 +331,35 @@ async function crmFetch(params) {
   return res.json()
 }
 
+// אורך מרבי לתמלול שיחת מעסיק שנשמר בהערות הליד ב-CRM
+const EMPLOYER_TRANSCRIPT_NOTE_MAX_CHARS = 3000
+
+// פרומפט התמלול במצב מעסיק - שמות פרטיים בלבד (ראה הערה ב-session.update).
+const EMPLOYER_TRANSCRIPTION_PROMPT = "22JOBS, אביגדור"
+// הגדרת ה-VAD הרגילה של מצב מעסיק (אחרי הפתיחה). server_vad עם silence_duration_ms קצר - תגובה
+// מהירה ומדידה (semantic_vad "high" גרם בעבר לבוט להיקטע באמצע המשפט שלו).
+const EMPLOYER_TURN_DETECTION = Object.freeze({
+  type: "server_vad",
+  threshold: 0.5,
+  prefix_padding_ms: 300,
+  silence_duration_ms: 350,
+})
+// הפרומפט הישן, התיאורי - עדיין מסונן למקרה שהמודל "מהדהד" אותו כתמלול.
+const LEGACY_EMPLOYER_TRANSCRIPTION_PROMPT =
+  "שיחת מכירות טלפונית יוצאת בעברית עם מעסיק/חברה, לבחינת שיתוף פעולה בגיוס עובדים."
+
+// תמלול שהוא הד של פרומפט התמלול (או ריק) - לא נאמר באמת ע"י הלקוח, לא נרשם ולא נספר כתור.
+function isEchoedTranscript(text) {
+  const t = String(text || "").trim()
+  if (!t) return true
+  return (
+    t === EMPLOYER_TRANSCRIPTION_PROMPT ||
+    t.includes(EMPLOYER_TRANSCRIPTION_PROMPT) ||
+    t === LEGACY_EMPLOYER_TRANSCRIPTION_PROMPT ||
+    t.includes(LEGACY_EMPLOYER_TRANSCRIPTION_PROMPT)
+  )
+}
+
 // מעדכן ליד מעסיק (ClientLead) ב-CRM אחרי שיחת מכירות - סטטוס + הערות מצטברות.
 // לא זורק אם ה-CRM לא זמין - שיחת המכירות לא צריכה להיכשל בגלל זה (יש גם התראת וואטסאפ בגיבוי).
 async function updateClientLead(leadId, { status, notesAppend, interested, callStatus, durationSec } = {}) {
@@ -369,6 +398,14 @@ async function startOutboundCall({ leadId, phone, companyName }) {
     params.set("StatusCallback", statusUrl.toString())
     params.set("StatusCallbackMethod", "POST")
     params.append("StatusCallbackEvent", "completed")
+    // זיהוי משיבון (AMD) אסינכרוני: השיחה מתחברת מיד ל-TwiML, ו-Twilio מדווח במקביל
+    // ל-/outbound-calls/amd מי ענה (human / machine_* / fax). על משיבון - מנתקים ומסמנים "תא קולי".
+    const amdUrl = new URL("/outbound-calls/amd", `https://${PUBLIC_HOST}`)
+    amdUrl.searchParams.set("leadId", leadId)
+    params.set("MachineDetection", "Enable")
+    params.set("AsyncAmd", "true")
+    params.set("AsyncAmdStatusCallback", amdUrl.toString())
+    params.set("AsyncAmdStatusCallbackMethod", "POST")
   }
   const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${TWILIO_ACCOUNT_SID}/Calls.json`, {
     method: "POST",
@@ -461,10 +498,13 @@ async function handleToolCall(name, args, context = {}) {
       await sendWhatsAppMessage(OWNER_WHATSAPP_TO, alert)
 
       if (context.leadId) {
+        // המודל דיווח שהגיע לתא קולי/מענה קולי - לא הייתה שיחה עם בן אדם: נרשם כ"תא קולי"
+        // (ולא "נענה"), בלי דיווח עניין (interested נשאר ריק).
+        const isVoicemail = /תא קולי|מענה קולי/.test(String(args.notes || ""))
         await updateClientLead(context.leadId, {
-          status: args.interested === "no" ? "not_relevant" : "contacted",
+          status: isVoicemail ? "contacted" : args.interested === "no" ? "not_relevant" : "contacted",
           notesAppend: notesLine || `עניין: ${interestLabel}`,
-          interested: args.interested,
+          ...(isVoicemail ? { callStatus: "voicemail" } : { interested: args.interested }),
         })
       }
 
@@ -756,7 +796,10 @@ function outboundTwiml(host, { leadId, companyName, phone }) {
 
 app.all("/outbound-call", (req, res) => {
   const host = PUBLIC_HOST || req.headers.host
-  const src = req.method === "GET" ? req.query : req.body
+  // Twilio שולח POST: פרמטרי השיחה (To/From/CallSid) בגוף, אבל leadId/companyName/phone
+  // שהוספנו ל-Url נשארים ב-query string - לכן ממזגים את שניהם (אחרת ה-stream יוצא בלי leadId
+  // והתוצאה של log_employer_call_outcome לא נרשמת על הליד ב-CRM).
+  const src = { ...(req.query || {}), ...(req.body || {}) }
   res.type("text/xml").send(
     outboundTwiml(host, {
       leadId: src?.leadId,
@@ -805,6 +848,8 @@ function isValidTwilioSignature(req, fullUrl) {
 // CallStatus סופי: completed | no-answer | busy | failed | canceled. מעבירים ל-CRM כדי לרשום
 // במפורש "אין מענה"/"תפוס"/"נכשל" על הליד - גם כשהבוט בכלל לא נכנס לשיחה (אין מענה = אין media stream).
 const FINAL_CALL_STATUSES = new Set(["completed", "no-answer", "busy", "failed", "canceled"])
+// שיחות שזוהו כמשיבון ע"י AMD ונותקו - ה-media stream שלהן לא שולח סיכום/וואטסאפ בסגירה
+const voicemailCallSids = new Set()
 app.post("/outbound-calls/status", async (req, res) => {
   const leadId = typeof req.query.leadId === "string" ? req.query.leadId : null
   const fullUrl = `https://${PUBLIC_HOST}${req.originalUrl}`
@@ -821,10 +866,41 @@ app.post("/outbound-calls/status", async (req, res) => {
   console.log(
     `📥 Outbound call ${CallSid || "?"} finished: ${CallStatus}${Number.isFinite(durationSec) ? ` (${durationSec}s)` : ""}${AnsweredBy ? ` answeredBy=${AnsweredBy}` : ""}`
   )
+  // שיחה "שהושלמה" מול משיבון = תא קולי (ולא "נענה") - גם אם ה-callback של ה-AMD לא הגיע/איחר
+  const finalStatus = CallStatus === "completed" && isMachineAnsweredBy(AnsweredBy) ? "voicemail" : CallStatus
+  // ניקוי מאוחר של סימון המשיבון (אם ה-media stream כבר נסגר ולא "צרך" אותו)
+  if (CallSid) setTimeout(() => voicemailCallSids.delete(CallSid), 60000)
   await updateClientLead(leadId, {
-    callStatus: CallStatus,
+    callStatus: finalStatus,
     durationSec: Number.isFinite(durationSec) ? durationSec : undefined,
   })
+})
+
+// ערכי AnsweredBy של Twilio AMD שמשמעותם "לא בן אדם": machine_start / machine_end_beep /
+// machine_end_silence / machine_end_other / fax. (human / unknown = ממשיכים בשיחה כרגיל.)
+function isMachineAnsweredBy(answeredBy) {
+  return typeof answeredBy === "string" && (answeredBy.startsWith("machine_") || answeredBy === "fax")
+}
+
+// תוצאת זיהוי המשיבון (AsyncAmdStatusCallback). על משיבון/פקס: מסמנים "תא קולי" על הליד ומנתקים מיד -
+// אין טעם שהבוט ידקלם את תסריט המכירות לתא קולי (וזה גם משחרר את תור החיוג לשיחה הבאה).
+app.post("/outbound-calls/amd", async (req, res) => {
+  const leadId = typeof req.query.leadId === "string" ? req.query.leadId : null
+  const fullUrl = `https://${PUBLIC_HOST}${req.originalUrl}`
+  if (!isValidTwilioSignature(req, fullUrl)) {
+    console.warn("[outbound-calls/amd] invalid Twilio signature - ignored")
+    return res.status(403).send("Forbidden")
+  }
+  res.status(204).end()
+
+  const { CallSid, AnsweredBy } = req.body || {}
+  console.log(`🤖 AMD result for call ${CallSid || "?"} (leadId: ${leadId || "-"}): ${AnsweredBy || "?"}`)
+  if (!isMachineAnsweredBy(AnsweredBy)) return
+  if (CallSid) voicemailCallSids.add(CallSid)
+  await Promise.all([
+    leadId ? updateClientLead(leadId, { callStatus: "voicemail" }) : null,
+    endTwilioCall(CallSid),
+  ])
 })
 
 // ── WebSocket bridge: Twilio ↔ OpenAI Realtime ─────────────────
@@ -846,6 +922,13 @@ wss.on("connection", (twilioWs) => {
   let awaitingFinalGoodbye = false // true אחרי שנשלחה תגובת הסיום הכפויה - ברגע שהיא מסתיימת (response.done) מנתקים את השיחה
   let callEnded = false // guard: מבטיח ש-endTwilioCall נקרא פעם אחת בלבד לכל שיחה, גם אם כמה מסלולים (response.done + רשת הביטחון) מנסים לנתק
   let lastCallOutcome = null // תוצאת log_employer_call_outcome האחרונה - משמשת למייל הסיכום המובנה
+  let greetingSent = false // guard (מצב מעסיק): ברכת הפתיחה הכפויה נשלחת פעם אחת בלבד לשיחה
+  let closingSent = false // guard (מצב מעסיק): משפט הסיום הכפוי נשלח פעם אחת בלבד (גם אם המודל קרא לכלי פעמיים)
+  // מצב מעסיק: true מרגע שליחת ברכת הפתיחה ועד שה-response שלה הסתיים (response.done). בזמן הזה
+  // "הלו"/"שלום"/"כן?" של הצד השני לא קוטעים את הבוט ולא מייצרים תגובה - הפתיחה (כולל השאלה
+  // "האם אתם מחפשים עובדים היום?") נמסרת במלואה, ורק אחר כך מחכים לתשובה.
+  let openingInProgress = false
+  let openingFallbackTimer = null
 
   // עוטף את endTwilioCall עם ה-guard - נקודת הניתוק היחידה בכל ה-handler הזה, כדי שלא
   // נקרא ל-Twilio REST API פעמיים על אותה שיחה (idempotent).
@@ -886,14 +969,19 @@ wss.on("connection", (twilioWs) => {
             // מצב מעסיק: server_vad עם silence_duration_ms קצר - תגובה מהירה יותר, מדידה ומדויקת
             // (לעומת semantic_vad "eagerness" שהוא קטגורי ופחות צפוי - "high" גרם לבוט להיקטע
             // באמצע המשפט שלו). מצב מועמד נשאר על semantic_vad/medium שכבר יציב ומוכח.
+            // מצב מעסיק: בשלב הפתיחה ה-VAD עדיין מזהה דיבור (ומוסיף אותו לשיחה) אבל לא קוטע
+            // את הבוט ולא יוצר תגובה (interrupt_response/create_response = false). מיד אחרי
+            // שברכת הפתיחה הסתיימה (response.done) חוזרים ל-EMPLOYER_TURN_DETECTION הרגיל.
             turn_detection: isEmployer
-              ? { type: "server_vad", threshold: 0.5, prefix_padding_ms: 300, silence_duration_ms: 350 }
+              ? { ...EMPLOYER_TURN_DETECTION, interrupt_response: false, create_response: false }
               : { type: "semantic_vad", eagerness: "medium" },
             transcription: {
               model: "gpt-4o-transcribe",
               language: "he",
+              // מצב מעסיק: רק שמות פרטיים קצרים. פרומפט תיאורי ארוך הוחזר ע"י המודל כ"תמלול" על קטעי
+              // שקט (הד של הפרומפט) והמודל פעל לפיו כאילו הלקוח אמר זאת.
               prompt: isEmployer
-                ? "שיחת מכירות טלפונית יוצאת בעברית עם מעסיק/חברה, לבחינת שיתוף פעולה בגיוס עובדים."
+                ? EMPLOYER_TRANSCRIPTION_PROMPT
                 : "שיחת טלפון בעברית על חיפוש עבודה. שמות ערים נפוצים: ראשון לציון, תל אביב, אשדוד, ירושלים, חיפה, פתח תקווה, נתניה, באר שבע, רחובות, הרצליה, רמת גן, בת ים, אשקלון, חולון.",
             },
           },
@@ -915,6 +1003,12 @@ wss.on("connection", (twilioWs) => {
     // מילה. מצב מועמד נשאר ללא שינוי - נשלח מיד כרגיל.
     if (isEmployer) {
       setTimeout(() => {
+        if (greetingSent) return
+        greetingSent = true
+        openingInProgress = true
+        // רשת ביטחון: אם response.done של הפתיחה לא הגיע תוך 30 שניות (קטיעה/שגיאה), משחררים
+        // את ה-VAD הרגיל בכל מקרה כדי שהשיחה לא תישאר "חירשת".
+        openingFallbackTimer = setTimeout(() => finishOpeningPhase("timeout"), 30000)
         sendToOpenAI({
           type: "response.create",
           response: {
@@ -934,6 +1028,19 @@ wss.on("connection", (twilioWs) => {
 
   function maybeInitializeSession() {
     if (openaiReady && twilioStarted) initializeSession()
+  }
+
+  // סיום שלב הפתיחה (מצב מעסיק): מחזירים את ה-VAD להתנהגות הרגילה - מעכשיו הצד השני יכול
+  // לענות/לקטוע והמודל מגיב כרגיל. נקרא פעם אחת (response.done של הפתיחה או רשת הביטחון).
+  function finishOpeningPhase(reason) {
+    if (!openingInProgress) return
+    openingInProgress = false
+    clearTimeout(openingFallbackTimer)
+    console.log(`🎬 [employer][${leadId || "-"}] הפתיחה הסתיימה (${reason}) - מאזינים לתשובה`)
+    sendToOpenAI({
+      type: "session.update",
+      session: { audio: { input: { turn_detection: { ...EMPLOYER_TURN_DETECTION } } } },
+    })
   }
 
   // רשת ביטחון: אם מסיבה כלשהי ה-"start" event מ-Twilio לא הגיע תוך זמן סביר,
@@ -974,20 +1081,34 @@ wss.on("connection", (twilioWs) => {
     // (ראה תיעוד: "the server will automatically cancel any in-progress model response").
     // לכן לא שולחים response.cancel ידני - זה רק גורם לשגיאת race condition (response_cancel_not_active).
     // כאן רק מנקים את בופר האודיו הממתין ב-Twilio כדי שלא ישמע חפיפה/שאריות.
-    if (msg.type === "input_audio_buffer.speech_started" && streamSid) {
+    // בשלב הפתיחה (מצב מעסיק) לא מנקים - הבוט ממשיך לדבר ו"הלו"/"שלום" של הצד השני לא קוטעים אותו.
+    if (msg.type === "input_audio_buffer.speech_started" && streamSid && !openingInProgress) {
       twilioWs.send(JSON.stringify({ event: "clear", streamSid }))
     }
 
+    // ברכת הפתיחה של מצב מעסיק הסתיימה (כולל השאלה) - משחררים את ה-VAD הרגיל ומחכים לתשובה
+    if (msg.type === "response.done" && openingInProgress) {
+      finishOpeningPhase(msg.response?.status || "done")
+    }
+
     // לוג של מה שהבוט עצמו אמר בקול - עוזר לאבחן מה קרה בפועל בשיחה
-    if (msg.type === "response.output_audio_transcript.done") {
-      console.log(`🗣️  bot said: "${msg.transcript}"`)
+    if (msg.type === "response.output_audio_transcript.done" || msg.type === "response.audio_transcript.done") {
+      if (mode === "employer") console.log(`🤖 [employer][${leadId || "-"}] אביגדור: ${msg.transcript}`)
+      else console.log(`🗣️  bot said: "${msg.transcript}"`)
       transcriptLog.push({ who: "אביגדור", text: msg.transcript })
     }
 
     // לוג של מה שהמערכת "שמעה" - עוזר לאבחן טעויות זיהוי דיבור
     if (msg.type === "conversation.item.input_audio_transcription.completed") {
-      console.log(`🎙️  heard: "${msg.transcript}"`)
-      transcriptLog.push({ who: "מועמד", text: msg.transcript })
+      if (mode === "employer") {
+        // הד של פרומפט התמלול / תמלול ריק (שקט) - לא נאמר באמת, לא נרשם בתמלול שנשמר ב-CRM
+        if (isEchoedTranscript(msg.transcript)) {
+          console.log(`🔇 [employer][${leadId || "-"}] תמלול ריק/הד של פרומפט - מתעלם`)
+          return
+        }
+        console.log(`🗣️ [employer][${leadId || "-"}] לקוח: ${msg.transcript}`)
+      } else console.log(`🎙️  heard: "${msg.transcript}"`)
+      transcriptLog.push({ who: mode === "employer" ? "לקוח" : "מועמד", text: msg.transcript })
     }
 
     // קריאת פונקציה שהמודל ביקש
@@ -1020,6 +1141,13 @@ wss.on("connection", (twilioWs) => {
       // בפועל (response.done) - מנתקים את השיחה. כך מובטח שתמיד נשמע סיום, בלי "מת" פתאומי.
       if (msg.name === "log_employer_call_outcome") {
         lastCallOutcome = args
+        if (closingSent) {
+          // המודל קרא לכלי פעם נוספת - משפט הסיום כבר נשלח; response.create נוסף רק יגרור
+          // conversation_already_has_active_response וסיום כפול.
+          console.log(`🔁 [employer][${leadId || "-"}] log_employer_call_outcome נקרא שוב - הסיום כבר נשלח, מדלג`)
+          return
+        }
+        closingSent = true
         const closingText =
           args.interested === "no"
             ? "אין בעיה, תודה רבה על הזמן, ויום טוב!"
@@ -1109,12 +1237,25 @@ wss.on("connection", (twilioWs) => {
   twilioWs.on("close", () => {
     console.log("📞 Twilio disconnected")
     clearTimeout(startFallbackTimer)
+    clearTimeout(openingFallbackTimer)
     if (openaiWs.readyState === WebSocket.OPEN) openaiWs.close()
 
     // שליחת סיכום שיחה למגייס/לצוות המכירות אחרי סיום השיחה (לא חוסם את סגירת ה-WS)
+    const wasVoicemail = Boolean(callSid) && voicemailCallSids.delete(callSid)
+    if (wasVoicemail) {
+      console.log(`📼 [employer][${leadId || "-"}] שיחה הסתיימה כתא קולי (AMD) - בלי סיכום/וואטסאפ`)
+      return
+    }
     if (transcriptLog.length > 0) {
       const isEmployer = mode === "employer"
       const transcriptText = transcriptLog.map((t) => `${t.who}: ${t.text}`).join("\n")
+
+      // מצב מעסיק: התמלול המלא נשמר גם על הליד ב-CRM (הערות), כדי שאפשר יהיה לראות מה נאמר בשיחה.
+      if (isEmployer && leadId) {
+        const transcriptNote = `תמלול שיחה:\n${transcriptText}`.slice(0, EMPLOYER_TRANSCRIPT_NOTE_MAX_CHARS)
+        updateClientLead(leadId, { notesAppend: transcriptNote }).catch(() => {})
+      }
+
       summarizeConversation(transcriptText)
         .then((summary) => {
           if (!summary) return

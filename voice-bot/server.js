@@ -331,6 +331,9 @@ async function crmFetch(params) {
   return res.json()
 }
 
+// אורך מרבי לתמלול שיחת מעסיק שנשמר בהערות הליד ב-CRM
+const EMPLOYER_TRANSCRIPT_NOTE_MAX_CHARS = 3000
+
 // מעדכן ליד מעסיק (ClientLead) ב-CRM אחרי שיחת מכירות - סטטוס + הערות מצטברות.
 // לא זורק אם ה-CRM לא זמין - שיחת המכירות לא צריכה להיכשל בגלל זה (יש גם התראת וואטסאפ בגיבוי).
 async function updateClientLead(leadId, { status, notesAppend, interested, callStatus, durationSec } = {}) {
@@ -756,7 +759,10 @@ function outboundTwiml(host, { leadId, companyName, phone }) {
 
 app.all("/outbound-call", (req, res) => {
   const host = PUBLIC_HOST || req.headers.host
-  const src = req.method === "GET" ? req.query : req.body
+  // Twilio שולח POST: פרמטרי השיחה (To/From/CallSid) בגוף, אבל leadId/companyName/phone
+  // שהוספנו ל-Url נשארים ב-query string - לכן ממזגים את שניהם (אחרת ה-stream יוצא בלי leadId
+  // והתוצאה של log_employer_call_outcome לא נרשמת על הליד ב-CRM).
+  const src = { ...(req.query || {}), ...(req.body || {}) }
   res.type("text/xml").send(
     outboundTwiml(host, {
       leadId: src?.leadId,
@@ -979,15 +985,17 @@ wss.on("connection", (twilioWs) => {
     }
 
     // לוג של מה שהבוט עצמו אמר בקול - עוזר לאבחן מה קרה בפועל בשיחה
-    if (msg.type === "response.output_audio_transcript.done") {
-      console.log(`🗣️  bot said: "${msg.transcript}"`)
+    if (msg.type === "response.output_audio_transcript.done" || msg.type === "response.audio_transcript.done") {
+      if (mode === "employer") console.log(`🤖 [employer][${leadId || "-"}] אביגדור: ${msg.transcript}`)
+      else console.log(`🗣️  bot said: "${msg.transcript}"`)
       transcriptLog.push({ who: "אביגדור", text: msg.transcript })
     }
 
     // לוג של מה שהמערכת "שמעה" - עוזר לאבחן טעויות זיהוי דיבור
     if (msg.type === "conversation.item.input_audio_transcription.completed") {
-      console.log(`🎙️  heard: "${msg.transcript}"`)
-      transcriptLog.push({ who: "מועמד", text: msg.transcript })
+      if (mode === "employer") console.log(`🗣️ [employer][${leadId || "-"}] לקוח: ${msg.transcript}`)
+      else console.log(`🎙️  heard: "${msg.transcript}"`)
+      transcriptLog.push({ who: mode === "employer" ? "לקוח" : "מועמד", text: msg.transcript })
     }
 
     // קריאת פונקציה שהמודל ביקש
@@ -1115,6 +1123,13 @@ wss.on("connection", (twilioWs) => {
     if (transcriptLog.length > 0) {
       const isEmployer = mode === "employer"
       const transcriptText = transcriptLog.map((t) => `${t.who}: ${t.text}`).join("\n")
+
+      // מצב מעסיק: התמלול המלא נשמר גם על הליד ב-CRM (הערות), כדי שאפשר יהיה לראות מה נאמר בשיחה.
+      if (isEmployer && leadId) {
+        const transcriptNote = `תמלול שיחה:\n${transcriptText}`.slice(0, EMPLOYER_TRANSCRIPT_NOTE_MAX_CHARS)
+        updateClientLead(leadId, { notesAppend: transcriptNote }).catch(() => {})
+      }
+
       summarizeConversation(transcriptText)
         .then((summary) => {
           if (!summary) return

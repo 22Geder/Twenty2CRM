@@ -17,7 +17,8 @@ const MIN_ANSWERED_DURATION_SEC = 5
 const bodySchema = z.object({
   id: z.string().trim().min(1),
   status: z.enum(["new", "contacted", "responded", "not_relevant"]).optional(),
-  notesAppend: z.string().trim().max(1000).optional(),
+  // עד 4000: כולל תמלול שיחה מלא מהבוט (עד 3000 תווים + כותרת)
+  notesAppend: z.string().trim().max(4000).optional(),
   interested: z.enum(["yes", "no", "maybe"]).optional(),
   callStatus: z.enum(["no-answer", "busy", "failed", "canceled", "completed"]).optional(),
   durationSec: z.number().int().min(0).optional(),

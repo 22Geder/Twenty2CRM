@@ -338,7 +338,7 @@ async function crmFetch(params) {
 // אורך מרבי לתמלול שיחת מעסיק שנשמר בהערות הליד ב-CRM
 const EMPLOYER_TRANSCRIPT_NOTE_MAX_CHARS = 3000
 
-// פרומפט התמלול במצב מעסיק - שמות פרטיים בלבד (ראה הערה ב-session.update).
+// הפרומפט הקצר הקודם של התמלול במצב מעסיק - כבר לא נשלח ל-API (ראה session.update), נשאר רק לסינון הד.
 const EMPLOYER_TRANSCRIPTION_PROMPT = "22JOBS, אביגדור"
 // הגדרת ה-VAD הרגילה של מצב מעסיק (אחרי הפתיחה). server_vad עם silence_duration_ms קצר - תגובה
 // מהירה ומדידה (semantic_vad "high" גרם בעבר לבוט להיקטע באמצע המשפט שלו).
@@ -1010,6 +1010,8 @@ wss.on("connection", (twilioWs) => {
   let forcedReplyDueAt = 0
   let lastBotTranscript = "" // התמלול האחרון של מה שהבוט אמר - לזיהוי האם עדיין ממתינים לתשובת כן/לא
   let lastSpeechStoppedAt = 0 // מתי הצד השני סיים לדבר (speech_stopped) - למדידת זמן התגובה (⚡)
+  let replyLatencyFirstAudioSince = 0 // speech_stopped של התור שעבורו עוד לא נמדד הצ'אנק הראשון של האודיו
+  let replyLatencyResponseId = null
   // מעקב ניגון בפועל ב-Twilio: אחרי הצ'אנק האחרון של כל response נשלח mark בשם resp-<responseId>;
   // Twilio מחזיר mark event באותו שם כשהניגון הגיע אליו (או כשהבופר נוקה ב-clear).
   const marksSent = new Set() // response ids שעבורם נשלח mark
@@ -1150,11 +1152,16 @@ wss.on("connection", (twilioWs) => {
             transcription: {
               model: "gpt-4o-transcribe",
               language: "he",
-              // מצב מעסיק: רק שמות פרטיים קצרים. פרומפט תיאורי ארוך הוחזר ע"י המודל כ"תמלול" על קטעי
-              // שקט (הד של הפרומפט) והמודל פעל לפיו כאילו הלקוח אמר זאת.
-              prompt: isEmployer
-                ? EMPLOYER_TRANSCRIPTION_PROMPT
-                : "שיחת טלפון בעברית על חיפוש עבודה. שמות ערים נפוצים: ראשון לציון, תל אביב, אשדוד, ירושלים, חיפה, פתח תקווה, נתניה, באר שבע, רחובות, הרצליה, רמת גן, בת ים, אשקלון, חולון.",
+              // מצב מעסיק: בלי פרומפט תמלול בכלל. גם הפרומפט הקצר ("22JOBS, אביגדור") הוחזר ע"י מודל
+              // התמלול כ"תמלול" של *כל* אמירה קצרה של הלקוח ("בסדר", "כן", "שניים בסבלות") - נצפה
+              // בשיחה אמיתית (12:54) שכל חמש השורות של הלקוח חזרו כהד מדויק של הפרומפט, והתמלול
+              // שנשמר ב-CRM נשאר בלי אף שורת לקוח. המודל הראשי שומע את האודיו ישירות ולא נפגע.
+              ...(isEmployer
+                ? {}
+                : {
+                    prompt:
+                      "שיחת טלפון בעברית על חיפוש עבודה. שמות ערים נפוצים: ראשון לציון, תל אביב, אשדוד, ירושלים, חיפה, פתח תקווה, נתניה, באר שבע, רחובות, הרצליה, רמת גן, בת ים, אשקלון, חולון.",
+                  }),
             },
           },
           output: {
@@ -1340,6 +1347,13 @@ wss.on("connection", (twilioWs) => {
     }
 
     if (msg.type === "response.output_audio.delta" && msg.delta && streamSid) {
+      if (replyLatencyFirstAudioSince && msg.response_id === replyLatencyResponseId) {
+        console.log(
+          `⚡ [employer][${leadId || "-"}] first audio: ${Date.now() - replyLatencyFirstAudioSince}ms (since speech_stopped)`
+        )
+        replyLatencyFirstAudioSince = 0
+        replyLatencyResponseId = null
+      }
       twilioWs.send(
         JSON.stringify({
           event: "media",
@@ -1359,6 +1373,7 @@ wss.on("connection", (twilioWs) => {
       // מצב מעסיק: הצד השני מדבר אחרי הפתיחה - שעון השקט (וגם דריכתו הממתינה לסוף ניגון) לא רלוונטיים
       // יותר; תור דיבור חדש → מאפסים את מעקב התגובה של רשת הביטחון (התזמון עצמו יקרה ב-committed / תמלול)
       if (mode === "employer") {
+        console.log(`🎤 [employer][${leadId || "-"}] הלקוח התחיל לדבר`)
         userSpokeAfterOpening = true
         clearSilenceWatchdog()
         if (openingDone) {
@@ -1386,6 +1401,8 @@ wss.on("connection", (twilioWs) => {
       clearForcedReplyTimer()
       if (mode === "employer" && openingDone && lastSpeechStoppedAt) {
         console.log(`⚡ [employer][${leadId || "-"}] reply latency: ${Date.now() - lastSpeechStoppedAt}ms (since speech_stopped)`)
+        replyLatencyFirstAudioSince = lastSpeechStoppedAt
+        replyLatencyResponseId = msg.response?.id || null
         lastSpeechStoppedAt = 0
       }
     }
@@ -1410,7 +1427,8 @@ wss.on("connection", (twilioWs) => {
 
     // ברכת הפתיחה של מצב מעסיק הסתיימה - אם שאלת הגיוס נשאלה משחררים את ה-VAD הרגיל ומחכים
     // לתשובה; אם לא (המודל עצר אחרי "מה שלומך?") - כופים המשך מיידי של הפתיחה
-    if (msg.type === "response.done" && openingInProgress) {
+    const wasOpeningResponse = msg.type === "response.done" && openingInProgress
+    if (wasOpeningResponse) {
       handleOpeningResponseDone(msg.response)
     }
 
@@ -1422,6 +1440,7 @@ wss.on("connection", (twilioWs) => {
       }
     } else if (
       msg.type === "response.done" &&
+      !wasOpeningResponse &&
       mode === "employer" &&
       openingDone &&
       !closingSent &&

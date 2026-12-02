@@ -1,5 +1,5 @@
 # TWENTY2CRM — PROJECT MEMORY
-עודכן לאחרונה: 2026-11-25
+עודכן לאחרונה: 2026-12-02
 
 ## פרויקט
 - **Stack:** Next.js 15 (App Router) + Prisma + Railway PostgreSQL + NextAuth
@@ -349,6 +349,11 @@
 1. `65d166f` — נוסף cron `*/10 * * * *` שקורא ל-`${NEXTAUTH_URL}/api/cron/facebook-publish` עם `X-Cron-Secret` (לוג: `📘 Facebook publish: N published, M remaining`). ✅ נרשם בלוג ההפעלה של Railway.
 2. ריצה ראשונה נכשלה ב-2 קבוצות: `getByText(/מה בא לך לכתוב|write something/i)` לא נמצא תוך 15s — הסלקטור לא תואם ל-DOM החי. בנוסף נמצא **באג retry אינסופי**: קבוצות שנכשלו לא הוחרגו, אז התזמון המוקדם ביותר חזר על אותן קבוצות כל 10 דקות וחסם את כל השאר.
 3. `142466b` — `publishPostToGroup` נכתב מחדש: המתנה ל-networkidle + גלילה קטנה; זיהוי `NOT_MEMBER` (כפתור הצטרפות); `COMPOSER_TRIGGER_PATTERN` עם וריאנטים רבים HE/EN ו-3 אסטרטגיות locator; הקלדה דרך `keyboard.insertText` (בטוח ל-Lexical); כפתור פרסום בתוך `[role=dialog]`; הצלחה = הדיאלוג נסגר (אחרת `DIALOG_STILL_OPEN`); כל שגיאה מצרפת `describePageState()` (url ללא query, title, ספירות buttons/textboxes/dialogs/joinButtons — בלי PII). ב-cron: `MAX_ATTEMPTS_PER_GROUP = 2` — קבוצה שנכשלה פעמיים נזנחת, התזמון מסתיים כ-`COMPLETED` / `PARTIALLY_COMPLETED` / `FAILED`, ומנהלים מקבלים התראה.
+4. `b888e73`, `401f020`, `6bd710b` — איטרציות לפי האבחון החי: (א) `dismissOverlays` סוגר פופאפים שאינם הקומפוזר; (ב) **הוסר** fallback שלחץ על textbox כללי — הוא תפס **תיבת תגובה** בפיד (`role=article`), מסוכן; (ג) האבחון חשף שה-placeholder העברי הנוכחי של פייסבוק הוא **"כאן כותבים…"** — נוסף לתבנית; (ד) דיאלוג "התראות" נסתר נשאר ב-DOM, לכן הקומפוזר מזוהה לפי **עורך גלוי** בתוך דיאלוג כלשהו (`:visible`) והדיאלוג = `xpath=ancestor::*[@role="dialog"][1]`; כפתור "פרסם"/קובץ/בדיקת סגירה — כולם בהיקף הדיאלוג הזה. `describeComposerHints` מדפיס טקסטי placeholder (שם אחרי פסיק מוסתר).
+
+**✅ תוצאה חיה (2026-12-02 06:00 UTC):** 3 פרסומים ראשונים `SUCCESS` ברצף (דרושים בחיפה|קריות|עכו, דרושים/דרושות חיפה והקריות, דרושים חיפה והקריות) — הצינור עובד מקצה לקצה.
+
+**⚠️ מלכודת תפעולית:** כל deploy הורג ריצת cron באמצע ומשאיר `isPublishing=true` על החשבון; השחרור האוטומטי רק אחרי `maxRunDurationMinutes(60)+5` דק'. במהלך העבודה שוחרר ידנית 4 פעמים (`updateMany` על נעילה ישנה מה-deploy). שיפור אפשרי: לשחרר נעילה ב-`register()` של instrumentation בעליית התהליך.
 
 **איך לאמת פרסום:** דף "יומן" (`/dashboard/facebook-groups/logs`) מציג SUCCESS/FAILED לכל קבוצה עם `errorMessage` הכולל את מצב הדף. `railway logs | Select-String "Facebook publish"` לריצות ה-cron.
 
@@ -370,3 +375,21 @@
 **בדיקות:** 68/68 vitest, eslint נקי, `next build` עבר ב-worktree. נדחף ל-`main` (`c0e9e80`), Railway מחיל את ה-migration ב-deploy.
 
 **פערים פתוחים:** `imageUrl` עדיין 0/726 (ללא שינוי); פרסום אמיתי ראשון מומלץ לבצע ידנית לקבוצה אחת לפני "בחר הכל"; לוודא `CRON_SECRET` מוגדר ב-Railway.
+
+## ✅ [2026-12-02] בוט קולי (אביגדור מ-22JOBS) + תור חיוג ללידים — סטטוס
+
+**בוט קולי:** `voice-bot/server.js` סופי ומאושר ע"י המשתמש (סקריפט כן/לא, סגירה קצרה, Resend למייל, backstop ניתוק 60ש'). מוזג ל-`main` ב-PR #3.
+
+**Hub גיוס לקוחות (PR #5, ענף `feat/client-recruitment-hub`, workstream אחר) — מוזג ל-main 01.12 20:00:**
+- עמוד `/dashboard/client-outreach` (אדמינים בלבד): ייבוא מספרים (הדבקה/CSV), מעקב "מעוניין/לא" (`voiceCallInterested`).
+- **חייגן אוטומטי רציף** — `crm-app/src/lib/client-lead-calls.ts`: א׳–ה׳ 10:00–19:00, 40/יום, 13 דק' בין שיחות, claim אטומי, cron `/api/cron/call-outreach-queue` כל דקה, השהיה דרך `ClientOutreachSetting.callAutomationPaused`.
+
+**פערים ידועים ב-main:**
+- התור האוטומטי משתמש בכלל "לא חויג מעולם" ולא 450 יום (ה-450 נאכף רק בכפתור הידני).
+- `voiceCallFollowedUp` לא מוצג בטבלת השיחות.
+- אין זיהוי אמיתי של סיום שיחה — רק מרווח זמן 13 דק'.
+- שעות/תקרה/מרווח לא ניתנים לעריכה מה-UI.
+
+**החלטה — ענף `feat/client-outreach-email-leads` לא ימוזג:** מכיל 2 קומיטים לא ממוזגים (`435d24c` עמוד voice-leads, `3d94a75` תור חיוג `client-voice-call-queue.ts`) — **כפילות** ל-PR #5 (היו יוצרים שני חייגנים). הענף 19 מאחורי main, 6 קבצים חופפים. אם רוצים לשחזר משם (one-call-at-a-time עם `markVoiceCallFinished`, 450-יום בתור) — לפורט ידנית ל-`client-lead-calls.ts`.
+
+**אזהרה:** עץ העבודה המקומי מכיל ~40 קבצים לא-committed של סוכן אחר (Facebook groups/WhatsApp) — לא לגעת.

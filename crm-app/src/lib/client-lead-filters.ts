@@ -11,6 +11,8 @@ export const LeadFilterSchema = z.object({
   view: z.string().trim().max(40).optional().nullable(),
   q: z.string().trim().max(100).optional().nullable(),
   jobType: z.string().trim().max(100).optional().nullable(),
+  hasEmail: z.boolean().optional().nullable(),
+  hasPhone: z.boolean().optional().nullable(),
   year: z.coerce.number().int().optional().nullable(),
   month: z.coerce.number().int().optional().nullable(),
   day: z.coerce.number().int().optional().nullable(),
@@ -38,6 +40,8 @@ export function buildLeadFilterConditions(filter: LeadFilter, now: Date = new Da
 
   const jobType = filter.jobType?.trim().slice(0, 100)
   if (jobType) and.push({ jobType })
+  if (filter.hasEmail) and.push({ email: { not: null } })
+  if (filter.hasPhone) and.push({ phone: { not: null } })
 
   const year = filter.year ?? NaN
   const month = filter.month ?? NaN

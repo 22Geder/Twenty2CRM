@@ -59,6 +59,7 @@ type LeadPatch = Partial<{
 
 type View =
   | "all"
+  | "has_email"
   | "followup_today"
   | "needs_handling"
   | "interested"
@@ -72,6 +73,7 @@ type View =
 
 const VIEW_LABELS: Record<View, string> = {
   all: "כל הלידים",
+  has_email: "עם מייל",
   followup_today: "לחזור אליהם היום",
   needs_handling: "מחכים לטיפול",
   interested: "אמרו שמחפשים",
@@ -85,7 +87,7 @@ const VIEW_LABELS: Record<View, string> = {
 }
 
 const VIEWS_BY_MODE: Record<"leads" | "calls", View[]> = {
-  leads: ["all", "followup_today", "needs_handling", "interested", "email_sent", "recruited", "not_relevant"],
+  leads: ["all", "has_email", "followup_today", "needs_handling", "interested", "email_sent", "recruited", "not_relevant"],
   calls: ["called", "call_queue", "answered", "no_answer", "interested", "followup_today"],
 }
 

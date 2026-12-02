@@ -15,7 +15,11 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url)
     const type = searchParams.get('type') || 'both' // 'interviews', 'in-process', 'weekly-process', 'both'
     
-    const results: any = {
+    const results: {
+      interviewReminders: Array<{ id: string; name: string }>
+      inProcessReminders: Array<{ id: string; name: string }>
+      weeklyProcessReminders?: Array<{ id: string; name: string }>
+    } = {
       interviewReminders: [],
       inProcessReminders: [],
     }
@@ -99,7 +103,7 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    // 🔄 תזכורת מועמדים בתהליך (כל 4 שעות)
+    // 🔄 סיכום מועמדים בתהליך (נשלח ב-09:00, 12:00 ו-15:00 שעון ישראל)
     if (type === 'in-process' || type === 'both') {
       const inProcessCandidates = await prisma.candidate.findMany({
         where: {
@@ -110,18 +114,28 @@ export async function GET(request: NextRequest) {
             include: { employer: true }
           }
         },
-        orderBy: { inProcessAt: 'asc' }
+        orderBy: { inProcessAt: 'desc' }
       })
 
       if (inProcessCandidates.length > 0) {
+        const nowIsrael = new Date().toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem' })
+        const todayDateStr = new Date().toLocaleDateString('he-IL', { timeZone: 'Asia/Jerusalem' })
+        const enteredTodayCount = inProcessCandidates.filter(
+          (c) => c.inProcessAt && new Date(c.inProcessAt).toLocaleDateString('he-IL', { timeZone: 'Asia/Jerusalem' }) === todayDateStr
+        ).length
+
         const candidateList = inProcessCandidates.map(c => {
+          const isNewToday =
+            c.inProcessAt &&
+            new Date(c.inProcessAt).toLocaleDateString('he-IL', { timeZone: 'Asia/Jerusalem' }) === todayDateStr
           const daysInProcess = c.inProcessAt 
             ? Math.floor((Date.now() - new Date(c.inProcessAt).getTime()) / (1000 * 60 * 60 * 24))
             : 0
           const interviewInfo = c.interviewDate 
-            ? `📅 ראיון: ${new Date(c.interviewDate).toLocaleDateString('he-IL')}`
+            ? `📅 ראיון: ${new Date(c.interviewDate).toLocaleDateString('he-IL', { timeZone: 'Asia/Jerusalem' })}`
             : '⚠️ אין תאריך ראיון'
-          return `• ${c.name} | ${c.phone || ''} | ${c.inProcessPosition?.title || 'משרה לא ידועה'} | ${daysInProcess} ימים בתהליך | ${interviewInfo}`
+          const badge = isNewToday ? '🆕 נכנס היום | ' : ''
+          return `• ${badge}${c.name} | ${c.phone || ''} | ${c.inProcessPosition?.title || 'משרה לא ידועה'} | ${daysInProcess} ימים בתהליך | ${interviewInfo}`
         }).join('\n')
 
         const emailHtml = `
@@ -131,11 +145,11 @@ export async function GET(request: NextRequest) {
           <body style="font-family: Arial, sans-serif; padding: 20px; background: #f5f5f5;">
             <div style="max-width: 700px; margin: 0 auto; background: white; border-radius: 12px; overflow: hidden; box-shadow: 0 2px 10px rgba(0,0,0,0.1);">
               <div style="background: linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%); color: white; padding: 30px; text-align: center;">
-                <h1 style="margin: 0; font-size: 24px;">🔄 מועמדים בתהליך</h1>
-                <p style="margin: 10px 0 0 0; opacity: 0.9;">עדכון תקופתי - ${new Date().toLocaleString('he-IL')}</p>
+                <h1 style="margin: 0; font-size: 24px;">🔄 סיכום מועמדים בתהליך</h1>
+                <p style="margin: 10px 0 0 0; opacity: 0.9;">סיכום יומי (09:00 / 12:00 / 15:00) - ${nowIsrael}</p>
               </div>
               <div style="padding: 30px;">
-                <h2 style="color: #333; margin-top: 0;">${inProcessCandidates.length} מועמדים בתהליך כרגע:</h2>
+                <h2 style="color: #333; margin-top: 0;">${inProcessCandidates.length} מועמדים בתהליך כרגע${enteredTodayCount > 0 ? ` (${enteredTodayCount} נכנסו היום)` : ''}:</h2>
                 <div style="background: #f0f9ff; padding: 20px; border-radius: 8px; margin: 20px 0; border-right: 4px solid #3b82f6;">
                   <pre style="margin: 0; font-family: Arial; white-space: pre-wrap; line-height: 2; font-size: 14px;">${candidateList}</pre>
                 </div>
@@ -154,7 +168,7 @@ export async function GET(request: NextRequest) {
         await sendEmail({
           from: `"מעקב Twenty2CRM" <${process.env.SMTP_USER || getNotifyEmails()[0]}>`,
           to: getNotifyEmails(),
-          subject: `🔄 ${inProcessCandidates.length} מועמדים בתהליך - עדכון`,
+          subject: `🔄 סיכום מועמדים בתהליך (${inProcessCandidates.length}${enteredTodayCount > 0 ? `, ${enteredTodayCount} חדשים היום` : ''})`,
           html: emailHtml,
         })
 

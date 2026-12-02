@@ -65,14 +65,17 @@ async function sendEmail(options: {
 }
 
 // -----------------------------------------------------------
-// 1️⃣  מייל מיידי - מועמד נכנס לתהליך
+// 1️⃣  כניסה לתהליך - מייל מיידי מבוטל (נשלח רק בסיכומי 09:00 / 12:00 / 15:00)
 // -----------------------------------------------------------
+export const IMMEDIATE_STATUS_EMAIL_STATUSES = ['EMPLOYED', 'HIRED', 'ACCEPTED'] as const
+
+export function shouldSendImmediateStatusEmail(status: string | null | undefined): boolean {
+  if (!status) return false
+  return (IMMEDIATE_STATUS_EMAIL_STATUSES as readonly string[]).includes(status.trim().toUpperCase())
+}
+
 export async function sendProcessEntryEmail({
   candidateName,
-  positionTitle,
-  employerName,
-  phone,
-  recruiterName,
 }: {
   candidateName: string
   positionTitle?: string | null
@@ -80,79 +83,8 @@ export async function sendProcessEntryEmail({
   phone?: string | null
   recruiterName?: string | null
 }) {
-  try {
-    const toEmails = getStatusNotifyEmails()
-
-    const now = new Date().toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem' })
-    const safeName = escapeHtml(candidateName)
-    const safePhone = escapeHtml(phone)
-    const safeRecruiter = escapeHtml(recruiterName)
-    const positionInfo = escapeHtml(
-      [positionTitle, employerName ? `(${employerName})` : null].filter(Boolean).join(' ') ||
-        'משרה לא ידועה'
-    )
-    const baseUrl =
-      process.env.NEXTAUTH_URL || 'https://twenty2crm-production-7997.up.railway.app'
-
-    const html = `
-      <!DOCTYPE html>
-      <html dir="rtl" lang="he">
-      <head><meta charset="UTF-8"></head>
-      <body style="font-family: Arial, sans-serif; padding: 20px; background: #f5f5f5;">
-        <div style="max-width: 600px; margin: 0 auto; background: white; border-radius: 12px; overflow: hidden; box-shadow: 0 2px 10px rgba(0,0,0,0.1);">
-          <div style="background: linear-gradient(135deg, #10b981 0%, #059669 100%); color: white; padding: 30px; text-align: center;">
-            <h1 style="margin: 0; font-size: 26px;">✅ מועמד נכנס לתהליך!</h1>
-            <p style="margin: 10px 0 0 0; opacity: 0.9;">${now}</p>
-          </div>
-          <div style="padding: 30px;">
-            <table style="width: 100%; border-collapse: collapse;">
-              <tr style="border-bottom: 1px solid #e5e7eb;">
-                <td style="padding: 12px 0; color: #6b7280; width: 40%;">שם מועמד:</td>
-                <td style="padding: 12px 0; font-weight: bold; color: #111;">${safeName}</td>
-              </tr>
-              ${
-                safePhone
-                  ? `<tr style="border-bottom: 1px solid #e5e7eb;">
-                <td style="padding: 12px 0; color: #6b7280;">טלפון:</td>
-                <td style="padding: 12px 0; color: #111;">${safePhone}</td>
-              </tr>`
-                  : ''
-              }
-              <tr${safeRecruiter ? ' style="border-bottom: 1px solid #e5e7eb;"' : ''}>
-                <td style="padding: 12px 0; color: #6b7280;">משרה / מעסיק:</td>
-                <td style="padding: 12px 0; color: #111;">${positionInfo}</td>
-              </tr>
-              ${
-                safeRecruiter
-                  ? `<tr>
-                <td style="padding: 12px 0; color: #6b7280;">מגייס/ת:</td>
-                <td style="padding: 12px 0; color: #111; font-weight: bold;">${safeRecruiter}</td>
-              </tr>`
-                  : ''
-              }
-            </table>
-            <div style="margin-top: 24px;">
-              <a href="${baseUrl}/dashboard/monthly-status?filter=in-process"
-                 style="display: inline-block; background: #10b981; color: white; padding: 12px 28px; border-radius: 8px; text-decoration: none; font-size: 15px;">
-                צפה במועמדים בתהליך
-              </a>
-            </div>
-          </div>
-        </div>
-      </body>
-      </html>
-    `
-
-    await sendEmail({
-      from: `"כניסה לתהליך - Twenty2CRM" <${process.env.SMTP_USER || getNotifyEmail()}>`,
-      to: toEmails,
-      subject: `✅ ${candidateName} נכנס/ה לתהליך - ${positionTitle || 'משרה'}`,
-      html,
-    })
-    console.log(`📧 Process-entry email sent for: ${candidateName}`)
-  } catch (err) {
-    console.error('❌ Failed to send process-entry email:', err)
-  }
+  // מייל כניסה לתהליך בוטל לבקשת המשתמש — מועמדים שנכנסו לתהליך מופיעים רק בסיכומי 09:00, 12:00 ו-15:00.
+  console.log(`⏭️ Process-entry immediate email skipped for: ${candidateName} (sent in 09:00/12:00/15:00 summaries)`)
 }
 
 // -----------------------------------------------------------
@@ -286,6 +218,13 @@ export async function sendCandidateStatusChangeEmail({
   rejectionReason?: string | null
   candidateId?: string | null
 }) {
+  // שולחים מייל מיידי רק כשמועמד התקבל לעבודה (EMPLOYED / HIRED / ACCEPTED).
+  // כניסה לתהליך ושלבי ביניים נשלחים בסיכומים היומיים בשעות 09:00, 12:00 ו-15:00.
+  if (!shouldSendImmediateStatusEmail(newStatus)) {
+    console.log(`⏭️ Status-change immediate email skipped: ${candidateName} → ${newStatus}`)
+    return
+  }
+
   try {
     const toEmails = getStatusNotifyEmails()
 

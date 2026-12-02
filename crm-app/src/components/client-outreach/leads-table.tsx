@@ -5,10 +5,12 @@ import Link from "next/link"
 import { useSession } from "next-auth/react"
 import {
   ArrowRight,
+  CheckSquare,
   ChevronLeft,
   ChevronRight,
   Loader2,
   Phone,
+  Play,
   RefreshCw,
   Search,
   ShieldAlert,
@@ -172,6 +174,8 @@ export function ClientLeadsTable({ mode }: { mode: "leads" | "calls" }) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [selected, setSelected] = useState<Set<string>>(new Set())
+  // "בחר את כולם": הפעולה חלה על כל מה שמתאים לסינון, גם מעבר לעמוד המוצג
+  const [allMatching, setAllMatching] = useState(false)
   const [expanded, setExpanded] = useState<string | null>(null)
   const [bulkDate, setBulkDate] = useState("")
   const [busy, setBusy] = useState(false)
@@ -230,9 +234,61 @@ export function ClientLeadsTable({ mode }: { mode: "leads" | "calls" }) {
     loadStats()
   }, [session?.user?.role, loadStats])
 
+  const clearSelection = () => {
+    setSelected(new Set())
+    setAllMatching(false)
+  }
+
   const resetPaging = () => {
     setPage(1)
-    setSelected(new Set())
+    clearSelection()
+  }
+
+  const selectionBody = () =>
+    allMatching
+      ? {
+          filter: {
+            view,
+            q: q || null,
+            jobType: jobType || null,
+            year: year ? Number(year) : null,
+            month: year && month ? Number(month) : null,
+            day: year && month && day ? Number(day) : null,
+          },
+        }
+      : { ids: [...selected] }
+
+  const selectedCount = allMatching ? total : selected.size
+
+  const runSelected = async () => {
+    if (selectedCount === 0) return
+    setBusy(true)
+    setError(null)
+    setNotice(null)
+    try {
+      const res = await fetch("/api/client-leads/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(selectionBody()),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || "הפעלת הרשימה נכשלה")
+      const parts = [
+        `${data.emailQueued} מיילים נכנסו לתור`,
+        `${data.callQueued} לידים נכנסו לתור החיוג`,
+      ]
+      const skipped = data.emailAlreadySent + data.emailAlreadyQueued + data.callAlreadyDone + data.callAlreadyQueued
+      if (skipped > 0) parts.push(`${skipped} כבר טופלו או כבר בתור`)
+      if (data.notRelevant > 0) parts.push(`${data.notRelevant} לא רלוונטיים דולגו`)
+      setNotice(`הרשימה הופעלה (${data.selected} לידים): ${parts.join(", ")}.`)
+      clearSelection()
+      loadLeads()
+      loadStats()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "הפעלת הרשימה נכשלה")
+    } finally {
+      setBusy(false)
+    }
   }
 
   const patchLead = async (id: string, patch: LeadPatch) => {
@@ -253,7 +309,7 @@ export function ClientLeadsTable({ mode }: { mode: "leads" | "calls" }) {
   }
 
   const bulkPatch = async (patch: LeadPatch, label: string) => {
-    if (selected.size === 0) return
+    if (selectedCount === 0) return
     setBusy(true)
     setError(null)
     setNotice(null)
@@ -261,12 +317,12 @@ export function ClientLeadsTable({ mode }: { mode: "leads" | "calls" }) {
       const res = await fetch("/api/client-leads/bulk", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids: [...selected], patch }),
+        body: JSON.stringify({ ...selectionBody(), patch }),
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || "העדכון נכשל")
       setNotice(`${label}: עודכנו ${data.updated} לידים.`)
-      setSelected(new Set())
+      clearSelection()
       loadLeads()
       loadStats()
     } catch (e) {
@@ -497,10 +553,30 @@ export function ClientLeadsTable({ mode }: { mode: "leads" | "calls" }) {
         </CardContent>
       </Card>
 
-      {selected.size > 0 && (
+      {selectedCount === 0 && total > 0 && (
+        <div>
+          <Button size="sm" variant="outline" onClick={() => setAllMatching(true)}>
+            <CheckSquare className="h-4 w-4" />
+            סמן את כל הרשימה ({total})
+          </Button>
+        </div>
+      )}
+
+      {selectedCount > 0 && (
         <Card className="border-sky-200 bg-sky-50">
           <CardContent className="p-3 flex items-center gap-2 flex-wrap text-sm">
-            <span className="font-semibold text-slate-900 tabular-nums">{selected.size} נבחרו</span>
+            <span className="font-semibold text-slate-900 tabular-nums">
+              {allMatching ? `כל ${total} הלידים בתצוגה נבחרו` : `${selected.size} נבחרו`}
+            </span>
+            {!allMatching && total > selected.size && (
+              <Button size="sm" variant="ghost" className="underline" onClick={() => setAllMatching(true)}>
+                סמן את כל {total} הלידים בתצוגה
+              </Button>
+            )}
+            <Button size="sm" disabled={busy} onClick={runSelected}>
+              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
+              הפעל מיילים ושיחות
+            </Button>
             <Button size="sm" variant="outline" disabled={busy} onClick={() => bulkPatch({ handled: true }, "סומנו כטופלו")}>
               סמן טופל
             </Button>
@@ -533,7 +609,7 @@ export function ClientLeadsTable({ mode }: { mode: "leads" | "calls" }) {
                 קבע תאריך חזרה
               </Button>
             </span>
-            <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>
+            <Button size="sm" variant="ghost" onClick={clearSelection}>
               בטל בחירה
             </Button>
           </CardContent>
@@ -556,8 +632,9 @@ export function ClientLeadsTable({ mode }: { mode: "leads" | "calls" }) {
                 <th className="p-3 w-10">
                   <Checkbox
                     aria-label="בחר את כל הלידים בעמוד"
-                    checked={allOnPageSelected}
-                    onCheckedChange={(checked) =>
+                    checked={allMatching || allOnPageSelected}
+                    onCheckedChange={(checked) => {
+                      setAllMatching(false)
                       setSelected((prev) => {
                         const next = new Set(prev)
                         for (const lead of leads) {
@@ -566,7 +643,7 @@ export function ClientLeadsTable({ mode }: { mode: "leads" | "calls" }) {
                         }
                         return next
                       })
-                    }
+                    }}
                   />
                 </th>
                 <th className="p-3">ליד</th>
@@ -614,19 +691,22 @@ export function ClientLeadsTable({ mode }: { mode: "leads" | "calls" }) {
                       call={call}
                       queuedAt={queuedAt}
                       followUpDue={Boolean(followUpDue)}
-                      selected={selected.has(lead.id)}
+                      selected={allMatching || selected.has(lead.id)}
                       expanded={expanded === lead.id}
                       calling={callingId === lead.id}
                       jobTypes={jobTypes}
                       columnCount={columnCount}
-                      onSelect={(checked) =>
+                      onSelect={(checked) => {
+                        // ביטול סימון של ליד אחד אחרי "סמן הכל": נשארים עם שאר הלידים שבעמוד
+                        const base = allMatching ? new Set(leads.map((l) => l.id)) : null
+                        setAllMatching(false)
                         setSelected((prev) => {
-                          const next = new Set(prev)
+                          const next = base || new Set(prev)
                           if (checked) next.add(lead.id)
                           else next.delete(lead.id)
                           return next
                         })
-                      }
+                      }}
                       onToggleExpand={() => setExpanded((prev) => (prev === lead.id ? null : lead.id))}
                       onPatch={(patch) => patchLead(lead.id, patch)}
                       onCall={() => callNow(lead)}

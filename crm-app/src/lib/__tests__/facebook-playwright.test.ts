@@ -71,7 +71,9 @@ function makeMockPage(overrides: Partial<Record<string, unknown>> = {}) {
       scrollIntoViewIfNeeded: vi.fn().mockResolvedValue(undefined),
       setInputFiles: vi.fn().mockResolvedValue(undefined),
       waitFor: vi.fn(async (opts?: { state?: string }) => {
-        if (kind === "dialog" && opts?.state === "hidden" && state.dialogOpen) throw new Error("still open")
+        if (kind !== "dialog") return
+        if (opts?.state === "hidden" && state.dialogOpen) throw new Error("still open")
+        if (opts?.state === "visible" && !state.dialogOpen) throw new Error("not open")
       }),
       click: vi.fn(async () => {
         if (kind === "trigger") state.dialogOpen = true

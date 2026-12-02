@@ -138,7 +138,7 @@ export type PublishResult = { success: boolean; blocked?: boolean; error?: strin
 
 // וריאציות הטקסט שפייסבוק מציג על "פותח תיבת הפוסט" בקבוצה - משתנה לפי שפה, גרסת UI ומגדר המשתמש.
 const COMPOSER_TRIGGER_PATTERN =
-  /מה בא לך לכתוב|כתוב.{0,6}משהו|כתבי משהו|כתבו משהו|על מה את.? חושב|על מה אתה חושב|מה שלומך|צור פוסט|יצירת פוסט|כתיבת פוסט|פוסט ציבורי|פרסם משהו|שתף.{0,3} משהו|write something|what'?s on your mind|public post|create post|start a discussion|share something|הצטרפ.? לשיחה|התחל.? דיון/i
+  /כאן כותבים|מה בא לך לכתוב|כתוב.{0,6}משהו|כתבי משהו|כתבו משהו|על מה את.? חושב|על מה אתה חושב|מה שלומך|צור פוסט|יצירת פוסט|כתיבת פוסט|פוסט ציבורי|פרסם משהו|שתף.{0,3} משהו|write something|write here|what'?s on your mind|public post|create post|start a discussion|share something|הצטרפ.? לשיחה|התחל.? דיון/i
 
 // טריגר קומפוזר גנרי: כפתור קצר שמסתיים ב-"..." או "?" (placeholder) - משמש רק כניסיון אחרון, מחוץ לפוסטים בפיד.
 const COMPOSER_PLACEHOLDER_HINT = /(\.\.\.|…|\?)\s*$/
@@ -159,9 +159,9 @@ async function describePageState(page: import("playwright").Page): Promise<strin
       page.locator('[role="textbox"], [contenteditable="true"]').count(),
       page.locator('[role="dialog"]').count(),
       page.getByRole("button", { name: NOT_MEMBER_PATTERN }).count(),
-      page.locator('[role="dialog"]').first().getAttribute("aria-label", { timeout: 1_000 }).catch(() => null),
+      page.locator('[role="dialog"]').evaluateAll((els) => els.map((el) => el.getAttribute("aria-label") ?? "?").join("|")).catch(() => null),
     ])
-    const label = dialogLabel ? ` dialogLabel="${dialogLabel.slice(0, 40)}"` : ""
+    const label = dialogLabel ? ` dialogLabels="${dialogLabel.slice(0, 80)}"` : ""
     return `url=${url} title="${title}" buttons=${buttons} textboxes=${textboxes} dialogs=${dialogs} joinButtons=${joinButtons}${label}`
   } catch {
     return "state=unavailable"
@@ -236,13 +236,15 @@ export async function publishPostToGroup(
       page.locator('[role="button"]').filter({ hasText: COMPOSER_TRIGGER_PATTERN }).first(),
       mainButtons.filter({ hasText: COMPOSER_PLACEHOLDER_HINT }).first(),
     ]
-    const dialogWithEditor = page.locator('[role="dialog"]').filter({ has: page.locator('[role="textbox"], [contenteditable="true"]') }).last()
+    // דיאלוגים נסתרים (למשל "התראות") נשארים ב-DOM - לכן מזהים את הקומפוזר לפי עורך *גלוי* בתוך דיאלוג כלשהו,
+    // והדיאלוג של הקומפוזר הוא האב הקרוב של העורך הזה.
+    const visibleDialogEditor = page.locator('[role="dialog"] [role="textbox"]:visible, [role="dialog"] [contenteditable="true"]:visible').first()
     let opened = false
     for (const candidate of candidates) {
       if (!(await candidate.isVisible().catch(() => false))) continue
       await candidate.scrollIntoViewIfNeeded().catch(() => {})
       await candidate.click({ timeout: 8_000 }).catch(() => {})
-      if (await dialogWithEditor.isVisible({ timeout: 6_000 }).catch(() => false)) {
+      if (await visibleDialogEditor.waitFor({ state: "visible", timeout: 8_000 }).then(() => true).catch(() => false)) {
         opened = true
         break
       }
@@ -251,23 +253,24 @@ export async function publishPostToGroup(
       return { success: false, error: `COMPOSER_NOT_FOUND: לא נמצאה תיבת כתיבת פוסט. ${await describePageState(page)} ${await describeComposerHints(page)}` }
     }
 
-    const editor = dialogWithEditor.locator('[role="textbox"], [contenteditable="true"]').first()
+    const editor = visibleDialogEditor
+    const composerDialog = editor.locator('xpath=ancestor::*[@role="dialog"][1]')
     await editor.click()
     // העורך של פייסבוק (Lexical) לא תמיד מגיב ל-fill() - insertText מדמה הקלדה אמיתית ועובד יציב יותר.
     await page.keyboard.insertText(content)
     await page.waitForTimeout(800)
 
     if (mediaFilePaths.length > 0) {
-      const fileInput = dialogWithEditor.locator('input[type="file"]').first()
+      const fileInput = composerDialog.locator('input[type="file"]').first()
       await fileInput.setInputFiles(mediaFilePaths)
       await page.waitForTimeout(2_000)
     }
 
-    const postButton = dialogWithEditor.getByRole("button", { name: POST_BUTTON_PATTERN }).last()
+    const postButton = composerDialog.getByRole("button", { name: POST_BUTTON_PATTERN }).last()
     await postButton.waitFor({ state: "visible", timeout: 10_000 })
     await postButton.click({ timeout: 15_000 })
     // הצלחה = דיאלוג הקומפוזר נסגר; אם נשאר פתוח אחרי 15 שנ' - כנראה שגיאת פייסבוק (אישור מנהל/חסימה/שדה חובה).
-    const closed = await dialogWithEditor.waitFor({ state: "hidden", timeout: 15_000 }).then(() => true).catch(() => false)
+    const closed = await composerDialog.waitFor({ state: "hidden", timeout: 15_000 }).then(() => true).catch(() => false)
     await page.waitForTimeout(2_000)
 
     if (isBlockedIndicatorUrl(page.url())) return { success: false, blocked: true, error: "BLOCKED_INDICATOR" }

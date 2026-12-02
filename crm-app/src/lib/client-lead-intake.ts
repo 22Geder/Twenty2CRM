@@ -46,13 +46,23 @@ export async function intakeClientLeads(rows: ParsedLeadRow[], options: IntakeOp
 
   for (const row of rows) {
     const email = row.email && isValidEmail(row.email) ? row.email.toLowerCase() : null
-    const phone = canonicalPhone(row.phone)
+    let phone = canonicalPhone(row.phone)
     const name = row.name?.trim() || null
+    // תחום שנבחר בטופס גובר; אחרת התחום שכתוב בקובץ לאותה שורה
+    const jobType = options.jobType || row.jobType?.trim() || null
     if (!email && !phone) continue
 
-    const existing =
-      (email ? await prisma.clientLead.findUnique({ where: { email } }) : null) ||
-      (phone ? await prisma.clientLead.findFirst({ where: { phone } }) : null)
+    let existing = email ? await prisma.clientLead.findUnique({ where: { email } }) : null
+    if (!existing && phone) {
+      const samePhone = await prisma.clientLead.findFirst({ where: { phone } })
+      if (samePhone && email && samePhone.email && samePhone.email !== email) {
+        // אותו טלפון (מרכזייה של חברה) אבל איש קשר אחר עם מייל אחר: ליד נפרד למייל בלבד,
+        // כדי לא לאבד את המייל וגם לא לחייג לאותו מספר פעמיים.
+        phone = null
+      } else {
+        existing = samePhone
+      }
+    }
 
     // ליד ישן שכבר נוצר איתו קשר שלא דרך מייל מתועד (כנראה שיחה ידנית) לא נכנס לחיוג אוטומטי.
     const legacyContact = Boolean(existing?.lastContactedAt && !existing.emailSentAt)
@@ -68,7 +78,7 @@ export async function intakeClientLeads(rows: ParsedLeadRow[], options: IntakeOp
           phone: existing.phone || phone,
           // מייל נוסף רק אם לליד הקיים אין מייל (email ייחודי - לא דורסים)
           ...(email && !existing.email ? { email } : {}),
-          jobType: existing.jobType || options.jobType,
+          jobType: existing.jobType || jobType,
           ...(wantsCall && existing.status !== 'not_relevant' ? { autoCallEnabled: true } : {}),
         },
       })
@@ -89,7 +99,7 @@ export async function intakeClientLeads(rows: ParsedLeadRow[], options: IntakeOp
           email,
           phone,
           source: options.source,
-          jobType: options.jobType,
+          jobType,
           autoCallEnabled: wantsCall,
         },
       })

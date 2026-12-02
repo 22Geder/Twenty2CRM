@@ -57,6 +57,8 @@ export interface DiscoveryRunResult {
   diagnostics?: {
     rawHitsCount: number
     webCandidatesCount: number
+    sampleDomains?: string[]
+    skipReasons?: Record<string, number>
   }
 }
 
@@ -256,6 +258,30 @@ async function searchViaDuckDuckGoHtml(queries: string[]): Promise<RawSearchHit[
   return hits
 }
 
+async function unwrapGoogleGotoUrl(rawUrl: string): Promise<string> {
+  if (!/^https?:\/\/(?:www\.)?google\.[^/]+\/(?:goto|url)\?/i.test(rawUrl)) {
+    return rawUrl
+  }
+  try {
+    const parsed = new URL(rawUrl)
+    const directQ = parsed.searchParams.get("q") || parsed.searchParams.get("url")
+    if (directQ && isSafePublicHttpUrl(directQ)) return directQ
+    const res = await fetch(rawUrl, {
+      method: "HEAD",
+      redirect: "manual",
+      headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" },
+      signal: AbortSignal.timeout(4000),
+    })
+    const loc = res.headers.get("location")
+    if (loc && isSafePublicHttpUrl(loc) && !/google\./i.test(new URL(loc).hostname)) {
+      return loc
+    }
+  } catch {
+    // ignore unwrap failures
+  }
+  return rawUrl
+}
+
 async function searchViaSerper(queries: string[], apiKey: string, numPerQuery: number): Promise<RawSearchHit[]> {
   const hits: RawSearchHit[] = []
   const seenUrls = new Set<string>()
@@ -282,15 +308,22 @@ async function searchViaSerper(queries: string[], apiKey: string, numPerQuery: n
       }
       const data = await res.json()
       const organic = Array.isArray(data?.organic) ? data.organic : []
-      for (const item of organic) {
-        const link = typeof item?.link === "string" ? item.link.trim() : ""
-        if (!link || seenUrls.has(link)) continue
-        seenUrls.add(link)
-        hits.push({
-          title: typeof item?.title === "string" ? item.title : "",
-          link,
-          snippet: typeof item?.snippet === "string" ? item.snippet : "",
+      const unwrapped = await Promise.all(
+        organic.map(async (item: { link?: string; title?: string; snippet?: string }) => {
+          const rawLink = typeof item?.link === "string" ? item.link.trim() : ""
+          if (!rawLink) return null
+          const link = await unwrapGoogleGotoUrl(rawLink)
+          return {
+            title: typeof item?.title === "string" ? item.title : "",
+            link,
+            snippet: typeof item?.snippet === "string" ? item.snippet : "",
+          }
         })
+      )
+      for (const hit of unwrapped) {
+        if (!hit || seenUrls.has(hit.link)) continue
+        seenUrls.add(hit.link)
+        hits.push(hit)
       }
     } catch (err) {
       console.warn("[client-lead-discovery] Serper fetch error:", err)
@@ -701,12 +734,20 @@ export async function runAutonomousLeadDiscovery(
   // הפרדה בין תוצאות פייסבוק/לינקדאין לאתרי חברות (העשרה מקבילית)
   const webCandidates: Array<{ hit: RawSearchHit; idx: number; domain: string; ai?: GeminiExtractedItem; originChannel?: "facebook" | "linkedin" | "website" }> = []
   const companySiteLookups: Array<{ companyName: string; sourceUrl: string; sectorHint: string; originChannel: "facebook" | "linkedin" }> = []
+  const skipReasons: Record<string, number> = {}
+  const bumpSkip = (reason: string) => {
+    skipReasons[reason] = (skipReasons[reason] || 0) + 1
+  }
+  const sampleDomains = rawHits.slice(0, 5).map((h) => normalizeDomain(h.link) || h.link.slice(0, 40))
 
   for (let idx = 0; idx < rawHits.length; idx += 1) {
     if (leads.length >= limit) break
     const hit = rawHits[idx]
     const ai = geminiMap.get(idx)
-    if (ai?.isStaffingOrGov) continue
+    if (ai?.isStaffingOrGov) {
+      bumpSkip("ai_staffing_or_gov")
+      continue
+    }
 
     const domain = normalizeDomain(hit.link)
     const isFacebookHit = domain === "facebook.com" || domain.endsWith(".facebook.com")
@@ -810,8 +851,18 @@ export async function runAutonomousLeadDiscovery(
     }
 
     // אתר חברה רגיל
-    if (!domain || isExcludedDomain(domain) || existingDomains.has(domain)) continue
-    if (isExcludedText(`${hit.title} ${hit.snippet}`)) continue
+    if (!domain || isExcludedDomain(domain)) {
+      bumpSkip("excluded_domain")
+      continue
+    }
+    if (existingDomains.has(domain)) {
+      bumpSkip("existing_domain")
+      continue
+    }
+    if (isExcludedText(`${hit.title} ${hit.snippet}`)) {
+      bumpSkip("excluded_text")
+      continue
+    }
     webCandidates.push({ hit, idx, domain, ai })
   }
 
@@ -903,6 +954,8 @@ export async function runAutonomousLeadDiscovery(
     diagnostics: {
       rawHitsCount: rawHits.length,
       webCandidatesCount: webCandidates.length,
+      sampleDomains,
+      skipReasons,
     },
   }
 }

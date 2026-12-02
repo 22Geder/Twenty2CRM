@@ -22,7 +22,7 @@ interface ClientLeadDiscoveryCardProps {
 }
 
 export function ClientLeadDiscoveryCard({ onLeadsDiscovered }: ClientLeadDiscoveryCardProps) {
-  const [mode, setMode] = useState<"facebook_hiring" | "company_lookup" | "web_hiring">("facebook_hiring")
+  const [mode, setMode] = useState<"facebook_hiring" | "linkedin_hiring" | "company_lookup" | "web_hiring">("facebook_hiring")
   const [query, setQuery] = useState("")
   const [city, setCity] = useState("")
   const [limit, setLimit] = useState(15)
@@ -121,6 +121,15 @@ export function ClientLeadDiscoveryCard({ onLeadsDiscovered }: ClientLeadDiscove
           >
             <Search className="h-4 w-4" />
             פייסבוק + דרושים
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={mode === "linkedin_hiring" ? "default" : "outline"}
+            onClick={() => setMode("linkedin_hiring")}
+          >
+            <Globe className="h-4 w-4" />
+            לינקדאין (ללא התחברות)
           </Button>
           <Button
             type="button"

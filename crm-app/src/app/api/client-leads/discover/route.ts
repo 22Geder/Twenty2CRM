@@ -14,7 +14,7 @@ import { formatEnrichedLeadNotes } from "@/lib/client-lead-import"
 export const runtime = "nodejs"
 
 const DISCOVER_SCHEMA = z.object({
-  mode: z.enum(["facebook_hiring", "company_lookup", "web_hiring"]).default("facebook_hiring"),
+  mode: z.enum(["facebook_hiring", "linkedin_hiring", "company_lookup", "web_hiring"]).default("facebook_hiring"),
   query: z.string().trim().max(150).optional().default(""),
   city: z.string().trim().max(80).optional().default(""),
   limit: z.number().int().min(5).max(30).optional().default(15),
@@ -151,12 +151,17 @@ export async function POST(request: NextRequest) {
       email: string | null
       phone: string | null
       status: string
-      originChannel: "facebook" | "website"
+      originChannel: "facebook" | "linkedin" | "website"
       sourceUrl: string
       sectorHint: string
     }> = []
 
-    const leadSource = mode === "facebook_hiring" ? "facebook_discovery" : "discovery"
+    const leadSource =
+      mode === "facebook_hiring"
+        ? "facebook_discovery"
+        : mode === "linkedin_hiring"
+          ? "linkedin_discovery"
+          : "discovery"
 
     for (const item of discovery.leads) {
       const email = item.email?.toLowerCase() || null
@@ -190,7 +195,12 @@ export async function POST(request: NextRequest) {
         continue
       }
 
-      const originTag = item.originChannel === "facebook" ? `מקור: פייסבוק (${item.sourceUrl})` : `מקור: אתר (${item.sourceUrl})`
+      const originTag =
+        item.originChannel === "facebook"
+          ? `מקור: פייסבוק (${item.sourceUrl})`
+          : item.originChannel === "linkedin"
+            ? `מקור: לינקדאין (${item.sourceUrl})`
+            : `מקור: אתר (${item.sourceUrl})`
       const notes = formatEnrichedLeadNotes({
         hiringSignal: item.hiringSignal,
         sectorHint: item.sectorHint,

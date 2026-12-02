@@ -22,6 +22,7 @@ import {
   MessageCircle, ExternalLink, Download, Star, TrendingUp, ChevronDown, ChevronUp, X, FileText
 } from "lucide-react"
 import { EmployerLogo, EmployerLogoUploader } from "@/components/employer-logo"
+import { BrandLoader } from "@/components/brand-loader"
 
 interface Employer {
   id: string
@@ -376,10 +377,12 @@ export default function EmployerDetailPage({ params }: PageProps) {
   if (loading) {
     return (
       <div className="p-8 flex items-center justify-center min-h-screen">
-        <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-teal-700 mx-auto mb-4"></div>
-          <p className="text-muted-foreground">טוען פרטי לקוח...</p>
-        </div>
+        <BrandLoader
+          size="md"
+          title="טוען פרטי לקוח..."
+          subtitle="מסנכרן משרות פעילות ומועמדים שנשלחו"
+          rotateTips={false}
+        />
       </div>
     )
   }

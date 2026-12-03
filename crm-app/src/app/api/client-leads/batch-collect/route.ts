@@ -161,6 +161,19 @@ async function fetchSiteContactsFast(
   return { ...contacts, hiringSignal, excluded: false }
 }
 
+export async function GET() {
+  const { session, error, status } = await requireAdminSession()
+  if (!session) {
+    return NextResponse.json({ error }, { status })
+  }
+  const totalLeadsInDb = await prisma.clientLead.count()
+  return NextResponse.json({
+    totalQueries: NATIONWIDE_QUERIES.length,
+    serperConfigured: Boolean(process.env.SERPER_API_KEY?.trim()),
+    totalLeadsInDb,
+  })
+}
+
 /**
  * POST /api/client-leads/batch-collect
  * מריץ עמוד אחד מתוך 50 שאילתות ארציות דרך Serper, מעשיר במקביל עד 20 חברות פרטיות

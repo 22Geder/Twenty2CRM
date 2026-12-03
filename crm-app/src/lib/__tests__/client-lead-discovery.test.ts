@@ -6,7 +6,7 @@ import {
 } from "../client-lead-discovery"
 
 describe("client-lead-discovery", () => {
-  it("בונה שאילתות פייסבוק + דרושים עם תחום/חברה ועיר", () => {
+  it("בונה שאילתות פייסבוק + דרושים עם תחום/חברה ועיר ומחריג בנייה ומנהלי פרויקטים", () => {
     const queries = buildDiscoveryQueries({
       mode: "facebook_hiring",
       query: "מלגזן",
@@ -15,9 +15,16 @@ describe("client-lead-discovery", () => {
     expect(queries.length).toBeGreaterThanOrEqual(2)
     expect(queries[0]).toContain("site:facebook.com")
     expect(queries[0]).toContain('"דרושים"')
-    expect(queries[0]).toContain('"מלגזן"')
-    expect(queries[0]).toContain('"אשדוד"')
+    expect(queries[0]).toContain("מלגזן")
+    expect(queries[0]).toContain("אשדוד")
     expect(queries[0]).toContain("-manpower")
+    expect(queries[0]).toContain("-בנייה")
+    expect(queries[0]).toContain('-"מנהל פרויקטים"')
+
+    const defaultQueries = buildDiscoveryQueries({ mode: "facebook_hiring" })
+    expect(defaultQueries[0]).toContain("נהגי שטח")
+    expect(defaultQueries[0]).toContain("משאבי אנוש")
+    expect(defaultQueries[0]).toContain("-בנייה")
   })
 
   it("בונה שאילתות חיפוש חברה ספציפית גם באתר וגם בפייסבוק", () => {

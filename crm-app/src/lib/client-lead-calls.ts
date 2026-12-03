@@ -9,6 +9,7 @@ import { prisma } from './prisma'
 import { maskPhone } from './client-outreach'
 import { getIsraelParts, isIsraelWorkDay, startOfIsraelDay } from './client-email-outreach-queue'
 import { getOutreachAutomationSettings } from './client-outreach-settings'
+import { evaluateLeadRelevance } from './client-lead-filter'
 
 export const CALL_START_HOUR = 12
 export const CALL_END_HOUR = 19
@@ -334,11 +335,48 @@ export async function processAutoCallQueue(now: Date = new Date()): Promise<{
   })
   if (!decision.allowed) return { ...idle, skippedReason: decision.reason }
 
-  // עדיפות 1: כל הלידים החדשים שעוד לא חויגו מעולם
-  let next = await prisma.clientLead.findFirst({
+  // עדיפות 1: כל הלידים החדשים שעוד לא חויגו מעולם — בוחרים את בעל העדיפות הגבוהה ביותר ומסננים לא רלוונטיים
+  const markLeadNotRelevant = async (
+    lead: { id: string; notes: string | null },
+    reason: string | undefined
+  ) => {
+    const filterNote = `סונן אוטומטית: ${reason || 'לא רלוונטי'}`
+    const updatedNotes = lead.notes
+      ? lead.notes.includes(filterNote)
+        ? lead.notes
+        : `${lead.notes}\n${filterNote}`
+      : filterNote
+    await prisma.clientLead
+      .updateMany({
+        where: { id: lead.id, status: { not: 'not_relevant' } },
+        data: { autoCallEnabled: false, status: 'not_relevant', notes: updatedNotes },
+      })
+      .catch(() => {})
+  }
+
+  const newCandidates = await prisma.clientLead.findMany({
     where: AUTO_CALL_QUEUE_WHERE,
     orderBy: { createdAt: 'asc' },
+    take: 25,
   })
+
+  const relevantNew: Array<{ lead: (typeof newCandidates)[number]; priority: number }> = []
+  for (const candidate of newCandidates) {
+    const rel = evaluateLeadRelevance({
+      name: candidate.name,
+      email: candidate.email,
+      jobType: candidate.jobType,
+      notes: candidate.notes,
+    })
+    if (!rel.relevant) {
+      await markLeadNotRelevant(candidate, rel.reason)
+      continue
+    }
+    relevantNew.push({ lead: candidate, priority: rel.priority })
+  }
+  relevantNew.sort((a, b) => a.priority - b.priority)
+
+  let next = relevantNew[0]?.lead ?? null
   let isRetry = false
   let prevAttemptAt: Date | null = null
   let prevResult: string | null = null
@@ -367,7 +405,24 @@ export async function processAutoCallQueue(now: Date = new Date()): Promise<{
       take: 25,
     })
 
-    const eligible = retryCandidates.find((c) => isEligibleForUnansweredRetry(c, now))
+    const relevantRetries: Array<{ lead: (typeof retryCandidates)[number]; priority: number }> = []
+    for (const candidate of retryCandidates) {
+      if (!isEligibleForUnansweredRetry(candidate, now)) continue
+      const rel = evaluateLeadRelevance({
+        name: candidate.name,
+        email: candidate.email,
+        jobType: candidate.jobType,
+        notes: candidate.notes,
+      })
+      if (!rel.relevant) {
+        await markLeadNotRelevant(candidate, rel.reason)
+        continue
+      }
+      relevantRetries.push({ lead: candidate, priority: rel.priority })
+    }
+    relevantRetries.sort((a, b) => a.priority - b.priority)
+
+    const eligible = relevantRetries[0]?.lead
     if (!eligible) return idle
 
     const retryNum = countUnansweredRetries(eligible.notes) + 1

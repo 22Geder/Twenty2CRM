@@ -11,6 +11,7 @@ import {
 import { enqueueClientEmailOutreachTargets } from './client-email-outreach-queue'
 import { toE164Israel } from './client-lead-calls'
 import { normalizeLeadJobType } from './client-lead-job-types'
+import { evaluateLeadRelevance } from './client-lead-filter'
 import type { ParsedLeadRow } from './client-lead-import'
 
 export interface IntakeOptions {
@@ -43,7 +44,7 @@ export async function intakeClientLeads(rows: ParsedLeadRow[], options: IntakeOp
   let created = 0
   let updated = 0
   let callQueued = 0
-  const emailCandidates: Array<{ email: string; alreadySent: boolean; notRelevant: boolean }> = []
+  const emailCandidates: Array<{ email: string; alreadySent: boolean; notRelevant: boolean; priority: number }> = []
 
   for (const row of rows) {
     const email = row.email && isValidEmail(row.email) ? row.email.toLowerCase() : null
@@ -65,33 +66,62 @@ export async function intakeClientLeads(rows: ParsedLeadRow[], options: IntakeOp
       }
     }
 
+    const effectiveName =
+      existing?.name && /[A-Za-z\u0590-\u05FF]/.test(existing.name) ? existing.name : name || existing?.name || null
+    const effectiveJobType = existing?.jobType || jobType
+    const effectiveEmail = existing?.email || email
+    const relevance = evaluateLeadRelevance({
+      name: effectiveName,
+      email: effectiveEmail,
+      jobType: effectiveJobType,
+      notes: existing?.notes,
+    })
+
     // ליד ישן שכבר נוצר איתו קשר שלא דרך מייל מתועד (כנראה שיחה ידנית) לא נכנס לחיוג אוטומטי.
     const legacyContact = Boolean(existing?.lastContactedAt && !existing.emailSentAt)
     const neverCalled =
       !existing || (!existing.voiceCallAttemptedAt && !existing.voiceCallAt && !legacyContact)
-    const wantsCall = options.autoCall && Boolean(existing?.phone || phone) && neverCalled
+    const wantsCall = relevance.relevant && options.autoCall && Boolean(existing?.phone || phone) && neverCalled
+
+    const filterNote = !relevance.relevant
+      ? `סונן אוטומטית: ${relevance.reason || 'לא רלוונטי'}`
+      : null
+    const appendFilterNote = (prev: string | null | undefined) => {
+      if (!filterNote) return prev ?? undefined
+      if (prev && prev.includes(filterNote)) return prev
+      return prev ? `${prev}\n${filterNote}` : filterNote
+    }
 
     if (existing) {
       const lead = await prisma.clientLead.update({
         where: { id: existing.id },
         data: {
           // שם בלי אותיות (מספר סידורי שנקלט בטעות כשם) מוחלף בשם האמיתי מהקובץ
-          name: existing.name && /[A-Za-z\u0590-\u05FF]/.test(existing.name) ? existing.name : name || existing.name,
+          name: effectiveName,
           phone: existing.phone || phone,
           // מייל נוסף רק אם לליד הקיים אין מייל (email ייחודי - לא דורסים)
           ...(email && !existing.email ? { email } : {}),
-          jobType: existing.jobType || jobType,
-          ...(wantsCall && existing.status !== 'not_relevant' ? { autoCallEnabled: true } : {}),
+          jobType: effectiveJobType,
+          ...(!relevance.relevant
+            ? {
+                status: 'not_relevant',
+                autoCallEnabled: false,
+                notes: appendFilterNote(existing.notes),
+              }
+            : wantsCall && existing.status !== 'not_relevant'
+              ? { autoCallEnabled: true }
+              : {}),
         },
       })
       updated += 1
-      if (wantsCall && lead.autoCallEnabled && !existing.autoCallEnabled) callQueued += 1
+      if (relevance.relevant && wantsCall && lead.autoCallEnabled && !existing.autoCallEnabled) callQueued += 1
       if (lead.email) {
         emailCandidates.push({
           email: lead.email,
           // ליד ישן שנוצר איתו קשר לפני שנוסף תיעוד המייל נחשב כמי שכבר קיבל פנייה
           alreadySent: Boolean(lead.emailSentAt) || legacyContact,
-          notRelevant: lead.status === 'not_relevant',
+          notRelevant: !relevance.relevant || lead.status === 'not_relevant',
+          priority: relevance.priority,
         })
       }
     } else {
@@ -102,12 +132,21 @@ export async function intakeClientLeads(rows: ParsedLeadRow[], options: IntakeOp
           phone,
           source: options.source,
           jobType,
+          status: relevance.relevant ? 'new' : 'not_relevant',
           autoCallEnabled: wantsCall,
+          ...(filterNote ? { notes: filterNote } : {}),
         },
       })
       created += 1
       if (wantsCall) callQueued += 1
-      if (email) emailCandidates.push({ email, alreadySent: false, notRelevant: false })
+      if (email) {
+        emailCandidates.push({
+          email,
+          alreadySent: false,
+          notRelevant: !relevance.relevant,
+          priority: relevance.priority,
+        })
+      }
     }
   }
 
@@ -117,13 +156,15 @@ export async function intakeClientLeads(rows: ParsedLeadRow[], options: IntakeOp
   let lastEmailAt: Date | null = null
 
   if (options.autoEmail && emailCandidates.length > 0) {
-    const emails = [...new Set(emailCandidates.map((c) => c.email))]
+    // ממיינים לפי עדיפות (נהגי שטח + HR ראשונים) כדי שיתוזמנו מוקדם יותר בתור
+    const sortedCandidates = [...emailCandidates].sort((a, b) => a.priority - b.priority)
+    const emails = [...new Set(sortedCandidates.map((c) => c.email))]
     const alreadyInQueue = await prisma.clientEmailOutreachQueueItem.findMany({
       where: { targetEmail: { in: emails }, status: { in: ['QUEUED', 'PROCESSING', 'SENT'] } },
       select: { targetEmail: true },
     })
     const blocked = new Set(alreadyInQueue.map((q) => q.targetEmail))
-    for (const c of emailCandidates) {
+    for (const c of sortedCandidates) {
       if (c.alreadySent || c.notRelevant) blocked.add(c.email)
     }
 

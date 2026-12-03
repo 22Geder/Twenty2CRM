@@ -1,6 +1,6 @@
 /**
  * שיחות מכירה יזומות ללידים דרך הבוט הקולי: פונקציית חיוג משותפת (לכפתור הידני
- * ולהרצה האוטומטית) + התור האוטומטי - עד 200 שיחות ביום, 09:00-16:00 שעון ישראל,
+ * ולהרצה האוטומטית) + התור האוטומטי - עד 200 שיחות ביום, 12:00-19:00 שעון ישראל,
  * ימים א'-ה', ברצף - שיחה אחר שיחה: השיחה הבאה יוצאת ברגע שהקודמת הסתיימה.
  * כל מספר מקבל שיחה אחת בלבד, לעולם.
  */
@@ -9,8 +9,8 @@ import { maskPhone } from './client-outreach'
 import { getIsraelParts, isIsraelWorkDay, startOfIsraelDay } from './client-email-outreach-queue'
 import { getOutreachAutomationSettings } from './client-outreach-settings'
 
-export const CALL_START_HOUR = 9
-export const CALL_END_HOUR = 16
+export const CALL_START_HOUR = 12
+export const CALL_END_HOUR = 19
 export const CALL_DAILY_LIMIT = 200
 /**
  * רצפת המרווח בין חיוגים: ה-cron רץ כל דקה, כך שבפועל השיחה הבאה יוצאת בטיק הבא אחרי

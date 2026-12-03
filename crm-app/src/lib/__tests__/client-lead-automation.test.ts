@@ -13,34 +13,34 @@ import { canonicalPhone } from "../client-lead-intake"
 import { buildLeadUpdateData, isEmptyLeadPatch, LeadPatchSchema } from "../client-lead-update"
 import { endOfIsraelDay, isLeadView, leadViewWhere } from "../client-lead-views"
 
-// 16.6.2026 הוא יום שלישי, שעון קיץ (UTC+3): 10:00 בישראל = 07:00 UTC
-const TUE_10AM = new Date("2026-06-16T07:00:00Z")
-const base = { now: TUE_10AM, paused: false, callsToday: 0, lastAttemptAt: null }
+// 16.6.2026 הוא יום שלישי, שעון קיץ (UTC+3): 13:00 בישראל = 10:00 UTC
+const TUE_13PM = new Date("2026-06-16T10:00:00Z")
+const base = { now: TUE_13PM, paused: false, callsToday: 0, lastAttemptAt: null }
 
 describe("decideAutoCall", () => {
   it("מאשר שיחה בתוך שעות הפעילות", () => {
     expect(decideAutoCall(base)).toEqual({ allowed: true })
   })
 
-  it("לא מחייג לפני 09:00 ולא מ-16:00 והלאה (שעון ישראל)", () => {
-    expect(decideAutoCall({ ...base, now: new Date("2026-06-16T05:59:00Z") })).toEqual({
+  it("לא מחייג לפני 12:00 ולא מ-19:00 והלאה (שעון ישראל)", () => {
+    expect(decideAutoCall({ ...base, now: new Date("2026-06-16T08:59:00Z") })).toEqual({
       allowed: false,
       reason: "outside working hours",
     })
-    expect(decideAutoCall({ ...base, now: new Date("2026-06-16T06:00:00Z") })).toEqual({ allowed: true })
-    expect(decideAutoCall({ ...base, now: new Date("2026-06-16T12:59:00Z") })).toEqual({ allowed: true })
-    expect(decideAutoCall({ ...base, now: new Date("2026-06-16T13:00:00Z") })).toEqual({
+    expect(decideAutoCall({ ...base, now: new Date("2026-06-16T09:00:00Z") })).toEqual({ allowed: true })
+    expect(decideAutoCall({ ...base, now: new Date("2026-06-16T15:59:00Z") })).toEqual({ allowed: true })
+    expect(decideAutoCall({ ...base, now: new Date("2026-06-16T16:00:00Z") })).toEqual({
       allowed: false,
       reason: "outside working hours",
     })
   })
 
   it("לא מחייג בשישי ובשבת", () => {
-    expect(decideAutoCall({ ...base, now: new Date("2026-06-19T08:00:00Z") })).toEqual({
+    expect(decideAutoCall({ ...base, now: new Date("2026-06-19T11:00:00Z") })).toEqual({
       allowed: false,
       reason: "not a work day",
     })
-    expect(decideAutoCall({ ...base, now: new Date("2026-06-20T08:00:00Z") })).toEqual({
+    expect(decideAutoCall({ ...base, now: new Date("2026-06-20T11:00:00Z") })).toEqual({
       allowed: false,
       reason: "not a work day",
     })
@@ -55,23 +55,23 @@ describe("decideAutoCall", () => {
   })
 
   it("רצפת מרווח של דקה אחת בין חיוגים (טיק cron)", () => {
-    const now = new Date("2026-06-16T08:00:00Z")
-    expect(decideAutoCall({ ...base, now, lastAttemptAt: new Date("2026-06-16T07:59:30Z") })).toEqual({
+    const now = new Date("2026-06-16T11:00:00Z")
+    expect(decideAutoCall({ ...base, now, lastAttemptAt: new Date("2026-06-16T10:59:30Z") })).toEqual({
       allowed: false,
       reason: "waiting for interval",
     })
-    expect(decideAutoCall({ ...base, now, lastAttemptAt: new Date("2026-06-16T07:59:00Z") })).toEqual({
+    expect(decideAutoCall({ ...base, now, lastAttemptAt: new Date("2026-06-16T10:59:00Z") })).toEqual({
       allowed: true,
     })
   })
 
   it("לא מחייג כל עוד שיחה קודמת בעיצומה (אין עליה דיווח)", () => {
-    const now = new Date("2026-06-16T08:00:00Z")
+    const now = new Date("2026-06-16T11:00:00Z")
     expect(
-      decideAutoCall({ ...base, now, lastAttemptAt: new Date("2026-06-16T07:58:00Z"), callInProgress: true })
+      decideAutoCall({ ...base, now, lastAttemptAt: new Date("2026-06-16T10:58:00Z"), callInProgress: true })
     ).toEqual({ allowed: false, reason: "call in progress" })
     expect(
-      decideAutoCall({ ...base, now, lastAttemptAt: new Date("2026-06-16T07:58:00Z"), callInProgress: false })
+      decideAutoCall({ ...base, now, lastAttemptAt: new Date("2026-06-16T10:58:00Z"), callInProgress: false })
     ).toEqual({ allowed: true })
   })
 

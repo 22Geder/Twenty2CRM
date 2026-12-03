@@ -1,9 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const sendCrmEmail = vi.fn().mockResolvedValue({ method: 'resend' })
+const sendViaGmailApi = vi.fn().mockResolvedValue({ sentFrom: 'office@hr22group.com' })
 
 vi.mock('../email-sender', () => ({
   sendCrmEmail: (...args: unknown[]) => sendCrmEmail(...args),
+}))
+
+vi.mock('../gmail-send', () => ({
+  sendViaGmailApi: (...args: unknown[]) => sendViaGmailApi(...args),
 }))
 
 import {
@@ -22,6 +27,7 @@ const ORIGINAL_NOTIFY = process.env.CRM_NOTIFY_EMAIL
 describe('notification email recipients', () => {
   beforeEach(() => {
     sendCrmEmail.mockClear()
+    sendViaGmailApi.mockClear()
     process.env.CRM_NOTIFY_EMAIL = '22geder@gmail.com, liel@twenty.com'
   })
 
@@ -175,5 +181,44 @@ describe('notification email recipients', () => {
     const bounds = getStatusDigestPeriodBounds(new Date('2026-12-02T10:00:00Z'))
     expect(bounds.todayStart.toISOString()).toBe('2026-12-01T22:00:00.000Z')
     expect(bounds.monthStart.toISOString()).toBe('2026-11-30T22:00:00.000Z')
+  })
+
+  it('בפרודקשן שולח פעם אחת בלבד דרך Gmail API ולא כופל דרך Resend/SMTP', async () => {
+    const prevVitest = process.env.VITEST
+    delete process.env.VITEST
+    try {
+      await sendCandidateStatusDigestEmail({
+        hired: [],
+        rejected: [],
+        windowLabel: '12:00 – 15:00',
+        reportTimeLabel: '15:00',
+        forceSend: true,
+      })
+
+      expect(sendViaGmailApi).toHaveBeenCalledTimes(1)
+      expect(sendCrmEmail).not.toHaveBeenCalled()
+    } finally {
+      if (prevVitest !== undefined) process.env.VITEST = prevVitest
+    }
+  })
+
+  it('בפרודקשן עובר ל-Resend/SMTP כגיבוי אם Gmail API נכשל', async () => {
+    const prevVitest = process.env.VITEST
+    delete process.env.VITEST
+    sendViaGmailApi.mockRejectedValueOnce(new Error('Gmail not connected'))
+    try {
+      await sendCandidateStatusDigestEmail({
+        hired: [],
+        rejected: [],
+        windowLabel: '12:00 – 15:00',
+        reportTimeLabel: '15:00',
+        forceSend: true,
+      })
+
+      expect(sendViaGmailApi).toHaveBeenCalledTimes(1)
+      expect(sendCrmEmail).toHaveBeenCalledTimes(1)
+    } finally {
+      if (prevVitest !== undefined) process.env.VITEST = prevVitest
+    }
   })
 })

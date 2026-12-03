@@ -11,10 +11,12 @@ import {
 import { runCandidateStatusDigest } from '@/lib/status-digest'
 
 async function sendEmail(options: { from: string, to: string | string[], subject: string, html: string }) {
-  const recipients = Array.isArray(options.to) ? options.to.filter(Boolean) : [options.to]
-  let sentViaGmail = false
+  const recipients = Array.isArray(options.to) ? options.to.filter(Boolean) : [options.to].filter(Boolean)
+  if (recipients.length === 0) {
+    throw new Error('No email recipients')
+  }
 
-  // ניסיון ראשון: שליחה ישירה דרך תיבת ה-Gmail המחוברת (office@hr22group.com) לכל הנמענים
+  // ניסיון ראשון: שליחה ישירה דרך תיבת ה-Gmail המחוברת (office@hr22group.com) - פעם אחת בלבד
   try {
     await sendViaGmailApi({
       to: recipients.join(', '),
@@ -22,17 +24,13 @@ async function sendEmail(options: { from: string, to: string | string[], subject
       html: options.html,
       fromName: 'מעקב Twenty2CRM',
     })
-    sentViaGmail = true
+    return
   } catch (gmailErr) {
     console.warn('⚠️ Gmail API summary send skipped/failed, falling back to sendCrmEmail:', gmailErr instanceof Error ? gmailErr.message : 'unknown')
   }
 
-  // גיבוי / השלמה דרך Resend או SMTP
-  try {
-    await sendCrmEmail(options)
-  } catch (crmErr) {
-    if (!sentViaGmail) throw crmErr
-  }
+  // גיבוי בלבד (אם Gmail API נכשל) דרך Resend או SMTP
+  await sendCrmEmail(options)
 }
 
 // API לשליחת תזכורות ראיונות וסיכום מועמדים מסונכרן (09:00, 12:00, 15:00)

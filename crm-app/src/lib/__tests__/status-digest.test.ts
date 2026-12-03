@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => ({
   activityLogFindMany: vi.fn(),
   employerEmailFindMany: vi.fn(),
   employerEmailCount: vi.fn(),
+  settingCreate: vi.fn(),
+  settingDelete: vi.fn(),
   sendCrmEmail: vi.fn(),
 }))
 
@@ -21,6 +23,10 @@ vi.mock('../prisma', () => ({
     employerEmailHistory: {
       findMany: mocks.employerEmailFindMany,
       count: mocks.employerEmailCount,
+    },
+    clientOutreachSetting: {
+      create: mocks.settingCreate,
+      delete: mocks.settingDelete,
     },
   },
 }))
@@ -42,6 +48,8 @@ describe('status-digest', () => {
     mocks.activityLogFindMany.mockResolvedValue([])
     mocks.employerEmailFindMany.mockResolvedValue([])
     mocks.employerEmailCount.mockResolvedValue(0)
+    mocks.settingCreate.mockResolvedValue({ key: 'status-digest:2026-12-03:15:00', value: '' })
+    mocks.settingDelete.mockResolvedValue({})
   })
 
   it('מאחד מועמדים ומועמדויות ללא כפילויות ומסנן גיוסים ישנים שנצפו היום', async () => {
@@ -307,5 +315,30 @@ describe('status-digest', () => {
         hiredAt: null,
       })
     ).toBe('rejected')
+  })
+
+  it('מונע שליחה כפולה של אותו דוח באותו חלון שעה (idempotency)', async () => {
+    const { Prisma } = await import('@prisma/client')
+    const p2002 = new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+      code: 'P2002',
+      clientVersion: '5.22.0',
+    })
+
+    mocks.candidateCount.mockResolvedValue(5)
+    mocks.settingCreate
+      .mockResolvedValueOnce({ key: 'status-digest:2026-12-03:15:00', value: '' })
+      .mockRejectedValueOnce(p2002)
+
+    const now = new Date('2026-12-03T13:00:05Z') // 15:00 IL
+    const first = await runCandidateStatusDigest(now)
+    const second = await runCandidateStatusDigest(now)
+
+    expect(first.sent).toBe(true)
+    expect(second.sent).toBe(false)
+    expect(second.reason).toBe('already_sent')
+    expect(mocks.sendCrmEmail).toHaveBeenCalledTimes(1)
+    expect(mocks.settingCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({ key: 'status-digest:2026-12-03:15:00' }),
+    })
   })
 })

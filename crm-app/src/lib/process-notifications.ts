@@ -58,7 +58,7 @@ function getNotifyEmail(): string {
 }
 
 // -----------------------------------------------------------
-// פונקציית שליחת מייל פנימית - Gmail API + השלמה/גיבוי דרך Resend / SMTP
+// פונקציית שליחת מייל פנימית - שולחת פעם אחת בלבד (Gmail API, ואם נכשל אז Resend / SMTP)
 // -----------------------------------------------------------
 async function sendEmail(options: {
   from: string
@@ -67,9 +67,11 @@ async function sendEmail(options: {
   html: string
 }) {
   const recipients = Array.isArray(options.to) ? options.to.filter(Boolean) : [options.to].filter(Boolean)
-  let sentViaGmail = false
+  if (recipients.length === 0) {
+    throw new Error('No email recipients')
+  }
 
-  if (!process.env.VITEST && recipients.length > 0) {
+  if (!process.env.VITEST) {
     try {
       const fromName = options.from.match(/"([^"]+)"/)?.[1] || 'Twenty2CRM'
       await sendViaGmailApi({
@@ -78,7 +80,7 @@ async function sendEmail(options: {
         html: options.html,
         fromName,
       })
-      sentViaGmail = true
+      return
     } catch (gmailErr) {
       console.warn(
         '⚠️ Gmail API send skipped/failed, falling back to sendCrmEmail:',
@@ -87,11 +89,7 @@ async function sendEmail(options: {
     }
   }
 
-  try {
-    await sendCrmEmail(options)
-  } catch (crmErr) {
-    if (!sentViaGmail) throw crmErr
-  }
+  await sendCrmEmail(options)
 }
 
 // -----------------------------------------------------------

@@ -150,11 +150,13 @@ export async function GET(request: NextRequest) {
   }
 }
 
-// 🤖 Gemini AI - יצירת 5 נקודות התאמה חכמות
+// 🤖 Gemini AI - יצירת 5 נקודות התאמה חכמות (במודל החכם gemini-2.5-pro)
 async function generateMatchingPointsWithGemini(candidate: any, position: any): Promise<string[] | null> {
   if (!process.env.GEMINI_API_KEY) return null
   try {
-    const model = genAI.getGenerativeModel({ model: (process.env.GEMINI_MODEL || "gemini-2.5-flash") })
+    const model = genAI.getGenerativeModel({
+      model: (process.env.GEMINI_SMART_MODEL || process.env.GEMINI_MODEL || "gemini-2.5-pro"),
+    })
     const candidateTags = candidate.tags?.map((t: any) => t.name).join(', ') || 'לא צוין'
     const positionTags = position.tags?.map((t: any) => t.name).join(', ') || 'לא צוין'
 

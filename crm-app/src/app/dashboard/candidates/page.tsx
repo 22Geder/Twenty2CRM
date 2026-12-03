@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
 import { Checkbox } from '@/components/ui/checkbox'
+import { BrandLoader } from '@/components/brand-loader'
 import { 
   Users, 
   Plus, 
@@ -615,16 +616,13 @@ export default function CandidatesPageModern() {
   if (loading) {
     return (
       <div className="p-4 md:p-8 space-y-5 candidates-light-canvas min-h-screen" style={{ background: '#F1F5F9' }}>
-        {/* Header skeleton */}
-        <div className="t22-card-soft p-6 md:p-7">
-          <div className="flex items-center gap-4">
-            <div className="t22-skeleton w-14 h-14 rounded-2xl" />
-            <div className="space-y-2">
-              <div className="t22-skeleton h-6 w-40 rounded-lg" />
-              <div className="t22-skeleton h-4 w-56 rounded-lg" />
-            </div>
-          </div>
-        </div>
+        <BrandLoader
+          size="md"
+          title="טוען מועמדים ממערכת 22JOBS..."
+          subtitle="מסנכרן כרטיסי מועמדים, תגיות והתאמות משרות"
+          rotateTips={false}
+          className="py-4"
+        />
         {/* Cards skeleton — matches candidate card layout */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {[1, 2, 3, 4, 5, 6].map((i) => (

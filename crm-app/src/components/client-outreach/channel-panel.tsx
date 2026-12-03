@@ -358,8 +358,13 @@ export function ClientOutreachChannelPanel({ scope }: { scope: "email" | "whatsa
         }))
         .filter((item: Target) => Boolean(item.value))
       setPastedText((prev) => mergeUniqueTargetLines(prev, additions))
+      const filterParts: string[] = []
+      if (data.excluded > 0) filterParts.push(`${data.excluded} סוננו (מתחרים/ממשלה/זבל)`)
+      const dupes = (data.duplicateDomain || 0) + (data.duplicatePhone || 0)
+      if (dupes > 0) filterParts.push(`${dupes} כפילויות דומיין/טלפון דולגו`)
+      const filterSuffix = filterParts.length > 0 ? ` | ${filterParts.join(" · ")}` : ""
       setImportMessage(
-        `נמצאו ${data.found} יעדים בקובץ "${data.fileName}" - ${data.created} לידים חדשים נשמרו, ${data.updated} עודכנו.`
+        `נמצאו ${data.found} יעדים בקובץ "${data.fileName}" - ${data.created} לידים חדשים נשמרו, ${data.updated} עודכנו${filterSuffix}.`
       )
       fetchLeads(leadStatusFilter)
     } catch (e) {

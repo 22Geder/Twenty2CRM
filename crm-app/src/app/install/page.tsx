@@ -78,8 +78,8 @@ export default function MobileInstallPage() {
           <div className="already-installed">
             <div className="success-icon">✅</div>
             <h2>האפליקציה מותקנת!</h2>
-            <p>תהנו מהגישה המהירה לשליחת קורות חיים</p>
-            <a href="/app" className="start-btn">
+            <p>תהנו מהגישה המהירה למערכת ה-CRM</p>
+            <a href="/dashboard" className="start-btn">
               <span>🚀</span>
               התחל להשתמש
             </a>

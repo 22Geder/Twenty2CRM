@@ -2,6 +2,8 @@ import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono, Heebo } from "next/font/google";
 import "./globals.css";
 import MobileUploadButton from "@/components/MobileUploadButton";
+import { FoldDesktopViewport } from "@/components/fold-desktop-viewport";
+import { FOLD_VIEWPORT_BOOTSTRAP_SCRIPT } from "@/lib/fold-desktop-viewport";
 import { Providers } from "./providers";
 
 const geistSans = Geist({
@@ -78,8 +80,13 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="he" dir="rtl">
+    <html lang="he" dir="rtl" suppressHydrationWarning>
       <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html: FOLD_VIEWPORT_BOOTSTRAP_SCRIPT,
+          }}
+        />
         <script
           dangerouslySetInnerHTML={{
             __html: `
@@ -102,6 +109,7 @@ export default function RootLayout({
       <body
         className={`${geistSans.variable} ${geistMono.variable} ${heebo.variable} antialiased`}
       >
+        <FoldDesktopViewport />
         <Providers>
           {children}
           <MobileUploadButton />

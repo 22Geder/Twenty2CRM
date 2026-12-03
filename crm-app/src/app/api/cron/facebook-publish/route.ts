@@ -5,7 +5,7 @@ import { prisma } from "@/lib/prisma"
 import { decryptFacebookSession } from "@/lib/facebook-session-crypto"
 import { launchFacebookBrowser, createFacebookContext, publishPostToGroup, randomDelayMs, sleep } from "@/lib/facebook-playwright"
 import { ensureRecruiterPhoneInPost } from "@/lib/facebook-job-post"
-import { clampDailyLimit, clampGroupsPerRun } from "@/lib/facebook-limits"
+import { clampDailyLimit, clampGroupsPerRun, DEFAULT_DELAY_MIN_SECONDS, DEFAULT_DELAY_MAX_SECONDS, CONTINUOUS_PUBLISH_MINUTES, REST_BREAK_MINUTES } from "@/lib/facebook-limits"
 import { runAutopilot } from "@/lib/facebook-publish-board"
 
 // Force Node.js runtime (not Edge) - נדרש ל-Playwright ול-Prisma.
@@ -50,14 +50,21 @@ export async function GET(request: NextRequest) {
   // תקרות קשיחות (facebook-limits.ts): לעולם לא יותר מ-120 פרסומים ביום ולא יותר מ-15 קבוצות לפוסט/ריצה -
   // גם אם מישהו הזין ערך גבוה יותר בהגדרות.
   const dailyLimit = clampDailyLimit(settings?.dailyPublishLimit)
-  const delayMinSeconds = settings?.delayMinSeconds ?? 45
-  const delayMaxSeconds = settings?.delayMaxSeconds ?? 180
+  const delayMinSeconds = settings?.delayMinSeconds ?? DEFAULT_DELAY_MIN_SECONDS
+  const delayMaxSeconds = settings?.delayMaxSeconds ?? DEFAULT_DELAY_MAX_SECONDS
   const maxGroupsPerRun = clampGroupsPerRun(settings?.maxGroupsPerRun)
   const maxRunDurationMs = (settings?.maxRunDurationMinutes ?? 20) * 60 * 1000
+  const continuousPublishMs = CONTINUOUS_PUBLISH_MINUTES * 60 * 1000
+  const restBreakMs = REST_BREAK_MINUTES * 60 * 1000
 
   const account = await prisma.facebookAccount.findFirst()
   if (!account || account.status !== "CONNECTED" || !account.encryptedSession) {
     return NextResponse.json({ skipped: true, reason: "NOT_CONNECTED" }, { headers })
+  }
+
+  // מנוחה מינימלית בין ריצות - אחרי פרסום אחרון החשבון "נח" לפחות REST_BREAK_MINUTES דקות (נראה אנושי, לא מכונה).
+  if (!account.isPublishing && account.lastUsedAt && Date.now() - new Date(account.lastUsedAt).getTime() < restBreakMs) {
+    return NextResponse.json({ skipped: true, reason: "REST_BREAK" }, { headers })
   }
 
   // שחרור כפוי של נעילה שנתקעה (timeout) - 5 דקות נוספות מעבר למגבלת זמן הריצה.
@@ -142,9 +149,20 @@ export async function GET(request: NextRequest) {
     browser = await launchFacebookBrowser()
     const storageStateJson = decryptFacebookSession(account.encryptedSession)
     const context = await createFacebookContext(browser, storageStateJson)
+    let publishingSince = Date.now() // תחילת רצף הפרסום הנוכחי (מתאפס אחרי כל הפסקה)
+    let pausedMs = 0 // זמן הפסקות - לא נספר במגבלת זמן הריצה
 
     for (const group of groups) {
-      if (Date.now() - startedAt > maxRunDurationMs) break // תקרת זמן ריצה - הקבוצות שנותרו ימתינו לריצה הבאה
+      if (Date.now() - startedAt - pausedMs > maxRunDurationMs) break // תקרת זמן ריצה - הקבוצות שנותרו ימתינו לריצה הבאה
+
+      // אחרי CONTINUOUS_PUBLISH_MINUTES דקות פרסום רצוף - הפסקה של REST_BREAK_MINUTES דקות (דפוס אנושי).
+      if (Date.now() - publishingSince >= continuousPublishMs) {
+        console.log(`📘 Facebook publish: ${CONTINUOUS_PUBLISH_MINUTES} דק' רצוף - הפסקה של ${REST_BREAK_MINUTES} דק'`)
+        await prisma.facebookAccount.update({ where: { id: account.id }, data: { publishingLockedAt: new Date() } }).catch(() => {})
+        await sleep(restBreakMs)
+        pausedMs += restBreakMs
+        publishingSince = Date.now()
+      }
 
       await prisma.facebookPublishLog.create({
         data: { postId: schedule.postId, groupId: group.id, scheduleId: schedule.id, runId, status: "PENDING", attemptedAt: new Date() },

@@ -1,3 +1,5 @@
+import { looksUnreadable } from "@/lib/job-text-extractors"
+
 export const EMAIL_ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024
 export const MANUAL_UPLOAD_MAX_BYTES = 25 * 1024 * 1024
 
@@ -6,12 +8,24 @@ const JOB_FILE_EXTENSIONS = ["pdf", "docx", "doc", "xlsx", "xls", "txt", "text",
 const MIME_BY_EXT: Record<string, string[]> = {
   pdf: ["application/pdf"],
   docx: ["application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
-  doc: ["application/msword"],
+  doc: ["application/msword", "application/vnd.ms-word"],
   xlsx: ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
   xls: ["application/vnd.ms-excel"],
   txt: ["text/plain"],
   text: ["text/plain"],
-  csv: ["text/csv", "text/plain"],
+  csv: ["text/csv", "text/plain", "application/vnd.ms-excel"],
+}
+
+type WordExtractorDocument = {
+  getBody(): string
+  getHeaders(): string
+  getFootnotes(): string
+  getEndnotes(): string
+  getTextboxes(): string
+}
+
+type WordExtractorConstructor = new () => {
+  extract(buffer: Buffer): Promise<WordExtractorDocument>
 }
 
 export type SupportedJobFileExt = (typeof JOB_FILE_EXTENSIONS)[number]
@@ -35,10 +49,17 @@ export function isAttachmentTooLarge(size?: number | null, maxBytes = EMAIL_ATTA
 }
 
 export function sanitizeExtractedText(text: string) {
+  if (!text || typeof text !== "string") return ""
   return text
     .replace(/<script[\s\S]*?<\/script>|<iframe[\s\S]*?<\/iframe>/gi, " ")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/\s+/g, " ")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(?:p|div|tr|li|h[1-6]|section|article)>/gi, "\n")
+    .replace(/<\/?[a-z][^>]*>/gi, " ")
+    .replace(/\r\n?/g, "\n")
+    .replace(/[\u2028\u2029\u000B\u000C]/g, "\n")
+    .replace(/[ \t\f\v\u00A0\u2007\u202F]+/g, " ")
+    .replace(/^ +| +$/gm, "")
+    .replace(/\n{3,}/g, "\n\n")
     .trim()
 }
 
@@ -70,15 +91,41 @@ async function extractDocx(buffer: Buffer): Promise<string> {
 }
 
 async function extractDoc(buffer: Buffer): Promise<string> {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const mammoth = require("mammoth")
   try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const WordExtractor = require("word-extractor") as WordExtractorConstructor
+    const extractor = new WordExtractor()
+    const doc = await extractor.extract(buffer)
+    const parts = [
+      doc.getBody?.(),
+      doc.getTextboxes?.(),
+      doc.getHeaders?.(),
+      doc.getFootnotes?.(),
+      doc.getEndnotes?.(),
+    ]
+      .map((part) => (typeof part === "string" ? part.trim() : ""))
+      .filter(Boolean)
+    const combined = parts.join("\n\n").trim()
+    if (combined.length >= 5 && !looksUnreadable(combined)) {
+      return combined
+    }
+  } catch {
+    // ממשיכים לניסיון הבא אם הקובץ אינו OLE .doc תקני
+  }
+
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mammoth = require("mammoth")
     const result = await mammoth.extractRawText({ buffer })
-    if (result.value?.trim()) return result.value
+    if (result.value?.trim() && !looksUnreadable(result.value)) {
+      return result.value
+    }
   } catch {
     // mammoth לא תמיד עובד עם .doc ישן
   }
-  return buffer.toString("utf-8").replace(/[^\x20-\x7E\u0080-\u05FF\n\r\t]/g, " ")
+
+  const fallback = buffer.toString("utf-8").replace(/[^\x20-\x7E\u0080-\u05FF\n\r\t]/g, " ")
+  return looksUnreadable(fallback) ? "" : fallback
 }
 
 async function extractExcel(buffer: Buffer): Promise<string> {

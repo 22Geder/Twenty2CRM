@@ -613,17 +613,25 @@ export default function EmployerDetailPage({ params }: PageProps) {
         <div className="col-span-1">
           <Card className="border border-slate-200 shadow-sm overflow-hidden">
             <CardHeader className="bg-slate-50 border-b border-slate-200 text-slate-900">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <CardTitle className="flex items-center gap-2">
                   <Briefcase className="h-5 w-5" />
                   משרות ({totalPositions})
                 </CardTitle>
-                <Link href={`/dashboard/positions/new?employerId=${employer.id}`}>
-                  <Button size="sm" variant="secondary" className="bg-white hover:bg-slate-100 text-slate-700 border border-slate-200">
-                    <Plus className="h-4 w-4 ml-1" />
-                    חדשה
-                  </Button>
-                </Link>
+                <div className="flex items-center gap-1.5">
+                  <Link href={`/dashboard/positions/bulk-upload?employerId=${employer.id}`}>
+                    <Button size="sm" variant="secondary" className="bg-white hover:bg-slate-100 text-teal-800 border border-teal-200">
+                      <FileText className="h-3.5 w-3.5 ml-1" />
+                      עדכון מקובץ
+                    </Button>
+                  </Link>
+                  <Link href={`/dashboard/positions/new?employerId=${employer.id}`}>
+                    <Button size="sm" variant="secondary" className="bg-white hover:bg-slate-100 text-slate-700 border border-slate-200">
+                      <Plus className="h-4 w-4 ml-1" />
+                      חדשה
+                    </Button>
+                  </Link>
+                </div>
               </div>
             </CardHeader>
             <CardContent className="p-0">

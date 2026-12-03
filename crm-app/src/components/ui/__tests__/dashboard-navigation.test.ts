@@ -61,7 +61,7 @@ describe("getDashboardBreadcrumbs", () => {
     expect(getDashboardBreadcrumbs("/dashboard/positions/bulk-upload/")).toEqual([
       { label: "לוח בקרה", href: "/dashboard", isLast: false },
       { label: "משרות", href: "/dashboard/positions", isLast: false },
-      { label: "העלאה המונית", href: "/dashboard/positions/bulk-upload", isLast: true },
+      { label: "עדכון משרות", href: "/dashboard/positions/bulk-upload", isLast: true },
     ])
   })
 

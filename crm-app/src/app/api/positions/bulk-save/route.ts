@@ -2,52 +2,25 @@ import { NextRequest, NextResponse } from "next/server"
 import { getServerSession } from "next-auth"
 import { authOptions } from "@/app/api/auth/[...nextauth]/route"
 import { prisma } from "@/lib/prisma"
+import type { ParsedJob } from "@/lib/job-import-parser"
+import { saveParsedJob, type DuplicateHandlingMode } from "@/lib/job-position-save"
 import { syncPositionToWebsite } from "@/lib/twenty2jobs-sync"
 
-function generateKeywords(input: string, max = 30): string[] {
-  const stopwords = new Set([
-    'של', 'עם', 'על', 'אל', 'את', 'הוא', 'היא', 'זה', 'זו', 'גם', 'או', 'אם', 'כי',
-    'אבל', 'ניסיון', 'שנים', 'שנה', 'תפקיד', 'עבודה', 'משרה', 'דרישות', 'אחריות',
-    'יתרון', 'חובה', 'כולל', 'כוללת', 'and', 'or', 'the', 'a', 'an', 'to', 'in',
-    'for', 'with', 'on', 'of', 'experience', 'years', 'requirements',
-  ])
-
-  const tokens = (input || "")
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/u)
-    .map(t => t.trim())
-    .filter(t => t.length >= 3 && !stopwords.has(t))
-
-  const counts = new Map<string, number>()
-  for (const tok of tokens) counts.set(tok, (counts.get(tok) || 0) + 1)
-
-  return [...counts.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .map(([t]) => t)
-    .slice(0, max)
+interface JobSavePayload extends Partial<ParsedJob> {
+  title: string
+  duplicateAction?: DuplicateHandlingMode
 }
 
-interface JobToSave {
+export interface BulkSaveItemResult {
+  id: string
   title: string
-  location?: string
-  description?: string
-  requirements?: string
-  employmentType?: string
-  salaryRange?: string
-  workHours?: string
-  benefits?: string
-  transportation?: string
-  contactName?: string
-  tags?: string[]
-  openings?: number
-  employerId: string
-  recruiterId?: string
-  active?: boolean
+  status: "saved" | "updated" | "duplicate" | "error"
+  error?: string
 }
 
 // ═══════════════════════════════════════════════════════
 //  POST /api/positions/bulk-save
-//  מקבל מערך של משרות ושומר הכל ל-DB
+//  מקבל מערך של משרות ושומר / מעדכן אותן ב-DB תחת הלקוח הנבחר
 // ═══════════════════════════════════════════════════════
 export async function POST(request: NextRequest) {
   try {
@@ -57,7 +30,19 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json()
-    const { jobs, employerId, recruiterId, active = false } = body
+    const {
+      jobs,
+      employerId,
+      recruiterId,
+      active = false,
+      onDuplicate = "update",
+    }: {
+      jobs?: JobSavePayload[]
+      employerId?: string
+      recruiterId?: string
+      active?: boolean
+      onDuplicate?: DuplicateHandlingMode
+    } = body ?? {}
 
     if (!Array.isArray(jobs) || jobs.length === 0) {
       return NextResponse.json({ error: "יש לספק מערך משרות" }, { status: 400 })
@@ -67,94 +52,113 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "מקסימום 50 משרות בפעם אחת" }, { status: 400 })
     }
 
-    if (!employerId) {
-      return NextResponse.json({ error: "חובה לבחור מעסיק" }, { status: 400 })
+    if (!employerId || typeof employerId !== "string") {
+      return NextResponse.json({ error: "חובה לבחור לקוח / מעסיק" }, { status: 400 })
     }
 
-    // וודא שהמעסיק קיים
     const employer = await prisma.employer.findUnique({ where: { id: employerId } })
     if (!employer) {
-      return NextResponse.json({ error: "המעסיק לא נמצא" }, { status: 404 })
+      return NextResponse.json({ error: "הלקוח לא נמצא במערכת" }, { status: 404 })
     }
 
-    // שמור כל משרה + תגיות
-    const results: { id: string; title: string; status: "saved" | "error"; error?: string }[] = []
+    let resolvedRecruiterId: string | null = typeof recruiterId === "string" && recruiterId.trim()
+      ? recruiterId.trim()
+      : typeof session.user?.id === "string" && session.user.id.trim()
+        ? session.user.id.trim()
+        : null
 
-    for (const job of jobs as JobToSave[]) {
-      try {
-        if (!job.title?.trim()) {
-          results.push({ id: "", title: job.title || "(ללא שם)", status: "error", error: "חסר שם משרה" })
-          continue
-        }
+    if (!resolvedRecruiterId && session.user?.email) {
+      const sessionUser = await prisma.user.findUnique({
+        where: { email: session.user.email },
+        select: { id: true },
+      }).catch(() => null)
+      resolvedRecruiterId = sessionUser?.id ?? null
+    }
 
-        const fullText = [job.title, job.description, job.requirements].filter(Boolean).join(" ")
-        const keywords = generateKeywords(fullText)
+    const defaultDupMode: DuplicateHandlingMode =
+      onDuplicate === "skip" || onDuplicate === "create" || onDuplicate === "update"
+        ? onDuplicate
+        : "update"
 
-        // מצא או צור תגיות
-        const tagConnects: { id: string }[] = []
-        if (job.tags && job.tags.length > 0) {
-          for (const tagName of job.tags.slice(0, 15)) {
-            const cleanTag = tagName.trim().slice(0, 50)
-            if (!cleanTag) continue
-            try {
-              const tag = await prisma.tag.upsert({
-                where: { name: cleanTag },
-                update: {},
-                create: { name: cleanTag, type: "SKILL" },
-              })
-              tagConnects.push({ id: tag.id })
-            } catch {
-              // אם upsert נכשל, המשך
-            }
-          }
-        }
+    const results: BulkSaveItemResult[] = []
 
-        const position = await prisma.position.create({
-          data: {
-            title: job.title.trim(),
-            description: job.description?.trim() || null,
-            requirements: job.requirements?.trim() || null,
-            location: job.location?.trim() || null,
-            salaryRange: job.salaryRange?.trim() || null,
-            employmentType: job.employmentType || null,
-            workHours: job.workHours?.trim() || null,
-            benefits: job.benefits?.trim() || null,
-            transportation: job.transportation?.trim() || null,
-            contactName: job.contactName?.trim() || null,
-            keywords: keywords.length ? JSON.stringify(keywords) : null,
-            employerId,
-            recruiterId: recruiterId || null,
-            active: active ?? false,
-            openings: typeof job.openings === "number" && job.openings > 0 ? job.openings : 1,
-            tags: tagConnects.length > 0 ? { connect: tagConnects } : undefined,
-          },
-        })
+    for (const rawJob of jobs) {
+      const title = typeof rawJob?.title === "string" ? rawJob.title.trim() : ""
+      if (!title) {
+        results.push({ id: "", title: "(ללא שם)", status: "error", error: "חסר שם משרה" })
+        continue
+      }
 
-        // סנכרון לאתר אם פעיל
-        if (process.env.TWENTY2JOBS_AUTO_SYNC === "true" && position.active) {
-          syncPositionToWebsite(position.id).catch(err =>
-            console.log("Sync warning:", err.message)
-          )
-        }
+      const duplicateAction: DuplicateHandlingMode =
+        rawJob.duplicateAction === "skip" || rawJob.duplicateAction === "create" || rawJob.duplicateAction === "update"
+          ? rawJob.duplicateAction
+          : defaultDupMode
 
-        results.push({ id: position.id, title: position.title, status: "saved" })
-      } catch (err) {
-        console.error("Error saving job:", job.title, err)
+      const parsedJob: ParsedJob = {
+        title,
+        location: typeof rawJob.location === "string" ? rawJob.location : "",
+        description: typeof rawJob.description === "string" ? rawJob.description : "",
+        requirements: typeof rawJob.requirements === "string" ? rawJob.requirements : "",
+        employmentType: typeof rawJob.employmentType === "string" ? rawJob.employmentType : "לא צוין",
+        salaryRange: typeof rawJob.salaryRange === "string" ? rawJob.salaryRange : "",
+        workHours: typeof rawJob.workHours === "string" ? rawJob.workHours : "",
+        benefits: typeof rawJob.benefits === "string" ? rawJob.benefits : "",
+        transportation: typeof rawJob.transportation === "string" ? rawJob.transportation : "",
+        contactName: typeof rawJob.contactName === "string" ? rawJob.contactName : "",
+        contactEmail: typeof rawJob.contactEmail === "string" ? rawJob.contactEmail : "",
+        tags: Array.isArray(rawJob.tags) ? rawJob.tags.filter((t): t is string => typeof t === "string") : [],
+        suggestedTags: Array.isArray(rawJob.suggestedTags)
+          ? rawJob.suggestedTags.filter((t): t is string => typeof t === "string")
+          : [],
+        openings: typeof rawJob.openings === "number" && rawJob.openings > 0 ? rawJob.openings : 1,
+        originalText: typeof rawJob.originalText === "string" ? rawJob.originalText : "",
+        confidence: typeof rawJob.confidence === "number" ? rawJob.confidence : 80,
+      }
+
+      const saveResult = await saveParsedJob(parsedJob, {
+        employerId,
+        recruiterId: resolvedRecruiterId,
+        active: Boolean(active),
+        onDuplicate: duplicateAction,
+      })
+
+      if (saveResult.status === "error") {
         results.push({
           id: "",
-          title: job.title || "(ללא שם)",
+          title,
           status: "error",
-          error: err instanceof Error ? err.message : "שגיאה לא ידועה",
+          error: saveResult.error,
+        })
+        continue
+      }
+
+      if (
+        (saveResult.status === "saved" || saveResult.status === "updated") &&
+        process.env.TWENTY2JOBS_AUTO_SYNC === "true" &&
+        Boolean(active)
+      ) {
+        syncPositionToWebsite(saveResult.id).catch((err: unknown) => {
+          console.log("Sync warning:", err instanceof Error ? err.message : "unknown")
         })
       }
+
+      results.push({
+        id: saveResult.id,
+        title: saveResult.title,
+        status: saveResult.status,
+      })
     }
 
-    const saved = results.filter(r => r.status === "saved").length
-    const failed = results.filter(r => r.status === "error").length
+    const saved = results.filter((r) => r.status === "saved").length
+    const updated = results.filter((r) => r.status === "updated").length
+    const duplicates = results.filter((r) => r.status === "duplicate").length
+    const failed = results.filter((r) => r.status === "error").length
 
     return NextResponse.json({
       success: true,
       saved,
+      updated,
+      duplicates,
       failed,
       results,
     })

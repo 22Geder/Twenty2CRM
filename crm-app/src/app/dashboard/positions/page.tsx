@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma"
 import { Button } from "@/components/ui/button"
-import { Plus, Briefcase } from "lucide-react"
+import { Plus, Briefcase, Upload } from "lucide-react"
 import Link from "next/link"
 import { PositionsClient } from "@/components/positions-client"
 
@@ -46,12 +46,20 @@ export default async function PositionsPage() {
               <p className="t22-sub mt-1">נהל את כל המשרות הפתוחות בארגון</p>
             </div>
           </div>
-          <Link href="/dashboard/positions/new">
-            <Button className="t22-btn-primary gap-2">
-              <Plus className="h-4 w-4" />
-              <span className="hidden sm:inline">הוסף משרה</span>
-            </Button>
-          </Link>
+          <div className="flex items-center gap-2 flex-wrap">
+            <Link href="/dashboard/positions/bulk-upload">
+              <Button variant="outline" className="border-slate-300 bg-white text-slate-700 hover:bg-slate-50 gap-2">
+                <Upload className="h-4 w-4 text-teal-700" />
+                <span>עדכון משרות (Word / קבצים)</span>
+              </Button>
+            </Link>
+            <Link href="/dashboard/positions/new">
+              <Button className="t22-btn-primary gap-2">
+                <Plus className="h-4 w-4" />
+                <span className="hidden sm:inline">הוסף משרה</span>
+              </Button>
+            </Link>
+          </div>
         </div>
       </div>
 

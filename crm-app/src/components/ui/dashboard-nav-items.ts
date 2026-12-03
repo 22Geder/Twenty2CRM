@@ -38,7 +38,7 @@ export const dashboardNavGroups: DashboardNavGroup[] = [
     items: [
       { name: "הכנסת מועמד", href: "/dashboard/recruitment-board", icon: Sparkles, badge: "AI", color: "#F97316", commandGroup: "פעולות", shortcut: "N C" },
       { name: "העלאה המונית", href: "/dashboard/upload", icon: Upload, color: "#06B6D4", commandGroup: "פעולות" },
-      { name: "משרות המוניות", href: "/dashboard/positions/bulk-upload", icon: Briefcase, badge: "AI", color: "#F97316", commandGroup: "פעולות" },
+      { name: "עדכון משרות", href: "/dashboard/positions/bulk-upload", icon: Briefcase, badge: "AI", color: "#F97316", commandGroup: "פעולות" },
       { name: "שליחת מועמד", href: "/dashboard/send-candidate", icon: UserPlus, color: "#22D3EE", commandGroup: "פעולות" },
       { name: "שליחה המונית", href: "/dashboard/bulk-broadcast", icon: Send, color: "#F59E0B", commandGroup: "פעולות" },
       { name: "סטטוס חודשי / שנתי", href: "/dashboard/monthly-status", icon: TrendingUp, badge: "NEW", color: "#10B981", commandGroup: "ניווט" },

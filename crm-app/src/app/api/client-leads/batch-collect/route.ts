@@ -217,19 +217,23 @@ export async function POST(request: NextRequest) {
 
     const { sector, q } = NATIONWIDE_QUERIES[queryIndex]
 
+    const serperBody: Record<string, unknown> = { q, gl: "il", hl: "he", num: 10 }
+    if (page > 1) serperBody.page = page
+
     const serperRes = await fetch("https://google.serper.dev/search", {
       method: "POST",
       headers: {
         "X-API-KEY": serperKey,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ q, gl: "il", hl: "he", num: 20, page }),
+      body: JSON.stringify(serperBody),
       signal: AbortSignal.timeout(15000),
     })
 
     if (!serperRes.ok) {
+      const errText = (await serperRes.text().catch(() => "")).slice(0, 200)
       return NextResponse.json(
-        { error: `שגיאת Serper (HTTP ${serperRes.status})` },
+        { error: `שגיאת Serper (HTTP ${serperRes.status})`, detail: errText },
         { status: 502 }
       )
     }
@@ -387,7 +391,7 @@ export async function POST(request: NextRequest) {
     }
 
     const totalLeadsInDb = await prisma.clientLead.count()
-    const hasMorePages = organic.length >= 10 && page < 8
+    const hasMorePages = organic.length >= 6 && page < 10
 
     return NextResponse.json({
       done: false,

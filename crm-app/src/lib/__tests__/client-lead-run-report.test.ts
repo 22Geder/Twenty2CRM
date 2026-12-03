@@ -25,8 +25,8 @@ function lead(overrides: Partial<RunLead>): RunLead {
 
 describe("הפעלת רשימת לידים", () => {
   it("ליד חדש עם מייל וטלפון נכנס לשני התורים", () => {
-    const plan = planOutreachRun([lead({ email: "HR@Example.com", phone: "972501234567" })], { email: true, call: true })
-    expect(plan.emailTargets).toEqual(["hr@example.com"])
+    const plan = planOutreachRun([lead({ email: "HR@Acme.co.il", phone: "972501234567" })], { email: true, call: true })
+    expect(plan.emailTargets).toEqual(["hr@acme.co.il"])
     expect(plan.callIds).toEqual(["l1"])
   })
 
@@ -34,7 +34,7 @@ describe("הפעלת רשימת לידים", () => {
     const sent = new Date("2026-12-01T10:00:00Z")
     const plan = planOutreachRun(
       [
-        lead({ id: "a", email: "a@example.com", emailSentAt: sent, lastContactedAt: sent }),
+        lead({ id: "a", email: "a@acme.co.il", emailSentAt: sent, lastContactedAt: sent }),
         lead({ id: "b", phone: "972501111111", voiceCallAttemptedAt: sent }),
         lead({ id: "c", phone: "972502222222", voiceCallAt: sent }),
         lead({ id: "d", phone: "972503333333", autoCallEnabled: true }),
@@ -51,7 +51,7 @@ describe("הפעלת רשימת לידים", () => {
   it("ליד שקיבל מייל עדיין יכול להיכנס לתור החיוג", () => {
     const sent = new Date("2026-12-01T10:00:00Z")
     const plan = planOutreachRun(
-      [lead({ email: "a@example.com", phone: "972501234567", emailSentAt: sent, lastContactedAt: sent })],
+      [lead({ email: "a@acme.co.il", phone: "972501234567", emailSentAt: sent, lastContactedAt: sent })],
       { email: true, call: true }
     )
     expect(plan.emailTargets).toEqual([])
@@ -61,8 +61,8 @@ describe("הפעלת רשימת לידים", () => {
   it("ליד לא רלוונטי וליד ישן שטופל ידנית מדולגים", () => {
     const plan = planOutreachRun(
       [
-        lead({ id: "a", email: "a@example.com", phone: "972501234567", status: "not_relevant" }),
-        lead({ id: "b", email: "b@example.com", phone: "972502222222", lastContactedAt: new Date() }),
+        lead({ id: "a", email: "a@acme.co.il", phone: "972501234567", status: "not_relevant" }),
+        lead({ id: "b", email: "b@acme.co.il", phone: "972502222222", lastContactedAt: new Date() }),
       ],
       { email: true, call: true }
     )
@@ -73,15 +73,31 @@ describe("הפעלת רשימת לידים", () => {
 
   it("אפשר להפעיל ערוץ אחד בלבד, ומייל כפול נכנס פעם אחת", () => {
     const leads = [
-      lead({ id: "a", email: "a@example.com", phone: "972501234567" }),
-      lead({ id: "b", email: "A@example.com" }),
+      lead({ id: "a", email: "a@acme.co.il", phone: "972501234567" }),
+      lead({ id: "b", email: "A@acme.co.il" }),
       lead({ id: "c", email: "לא מייל" }),
     ]
     expect(planOutreachRun(leads, { email: true, call: false })).toMatchObject({
-      emailTargets: ["a@example.com"],
+      emailTargets: ["a@acme.co.il"],
       callIds: [],
     })
     expect(planOutreachRun(leads, { email: false, call: true })).toMatchObject({ emailTargets: [], callIds: ["a"] })
+  })
+
+  it("מסנן לידים לא רלוונטיים (בנייה/מנהל פרויקט/Mobileye) ומתעדף נהגי שטח ו-HR ראשונים", () => {
+    const plan = planOutreachRun(
+      [
+        lead({ id: "pm", name: "ולדימיר - מנהל פרויקט", email: "pm@build.co.il", phone: "972501111111" }),
+        lead({ id: "mob", name: "Mobileye", email: "x@mobileye.com", jobType: "הייטק וטכנולוגיה" }),
+        lead({ id: "gen", name: "מפעל כללי", email: "gen@acme.co.il" }),
+        lead({ id: "log", name: "מרלו״ג צפון", email: "log@north-log.co.il", jobType: "לוגיסטיקה ושילוח" }),
+        lead({ id: "drv", name: "הובלות הדרום - מנהלת גיוס", email: "hr@drivers.co.il", jobType: "רכב ותחבורה" }),
+      ],
+      { email: true, call: true }
+    )
+    expect(plan.notRelevant).toBe(2)
+    expect(plan.callIds).toEqual([])
+    expect(plan.emailTargets).toEqual(["hr@drivers.co.il", "log@north-log.co.il", "gen@acme.co.il"])
   })
 })
 
@@ -153,7 +169,7 @@ describe("דוח התקדמות למייל", () => {
     expect(email.text).toContain("נשלחו היום: 23 מתוך 90")
     expect(email.text).toContain("ממתינים בתור: 374")
     expect(email.text).toContain("המייל הבא: 02.12.2026 12:04")
-    expect(email.text).toContain("חויגו היום: 7 מתוך 200")
+    expect(email.text).toContain("חויגו היום: 7 מתוך 420")
     expect(email.text).toContain("היה מענה / לא היה מענה (סה״כ): 3 / 4")
     expect(email.text).not.toContain("לתשומת לב")
     expect(email.html).toContain("https://crm.example/dashboard/client-outreach")

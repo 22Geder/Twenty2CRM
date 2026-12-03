@@ -7,11 +7,15 @@ import type { Prisma } from '@prisma/client'
 import { prisma } from './prisma'
 import { buildClientOutreachEmailBody, buildClientOutreachEmailSubject, isValidEmail } from './client-outreach'
 import { enqueueClientEmailOutreachTargets } from './client-email-outreach-queue'
+import { evaluateLeadRelevance } from './client-lead-filter'
 
 export const MAX_RUN_LEADS = 5000
 
 export interface RunLead {
   id: string
+  name?: string | null
+  jobType?: string | null
+  notes?: string | null
   email: string | null
   phone: string | null
   status: string
@@ -44,9 +48,20 @@ export function planOutreachRun(leads: RunLead[], options: { email: boolean; cal
     notRelevant: 0,
   }
   const seenEmails = new Set<string>()
+  const prioritizedEmails: Array<{ email: string; priority: number }> = []
 
   for (const lead of leads) {
     if (lead.status === 'not_relevant') {
+      plan.notRelevant += 1
+      continue
+    }
+    const relevance = evaluateLeadRelevance({
+      name: lead.name,
+      email: lead.email,
+      jobType: lead.jobType,
+      notes: lead.notes,
+    })
+    if (!relevance.relevant) {
       plan.notRelevant += 1
       continue
     }
@@ -58,7 +73,7 @@ export function planOutreachRun(leads: RunLead[], options: { email: boolean; cal
       if (lead.emailSentAt || legacyContact) plan.alreadyEmailed += 1
       else if (!seenEmails.has(email)) {
         seenEmails.add(email)
-        plan.emailTargets.push(email)
+        prioritizedEmails.push({ email, priority: relevance.priority })
       }
     }
 
@@ -68,6 +83,9 @@ export function planOutreachRun(leads: RunLead[], options: { email: boolean; cal
       else plan.callIds.push(lead.id)
     }
   }
+
+  prioritizedEmails.sort((a, b) => a.priority - b.priority)
+  plan.emailTargets = prioritizedEmails.map((item) => item.email)
 
   return plan
 }
@@ -96,6 +114,9 @@ export async function startOutreachForLeads(
     take: MAX_RUN_LEADS + 1,
     select: {
       id: true,
+      name: true,
+      jobType: true,
+      notes: true,
       email: true,
       phone: true,
       status: true,

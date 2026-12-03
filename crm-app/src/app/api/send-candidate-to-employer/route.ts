@@ -1024,6 +1024,23 @@ ${candidate.phone ? `טלפון: ${candidate.phone}` : ''}
               })
               console.log(`✅ SMTP fallback sent email to ${recipient.email}`)
               sendResults.push({ email: recipient.email, success: true })
+              try {
+                await prisma.employerEmailHistory.create({
+                  data: {
+                    candidateId,
+                    candidateName: candidate.name,
+                    positionId,
+                    positionTitle: position.title,
+                    employerId: position.employer?.id || '',
+                    employerName: recipient.name || position.employer?.name || '',
+                    employerEmail: recipient.email,
+                    subject: emailSubject,
+                    matchingPoints: JSON.stringify(matchingPoints),
+                  },
+                })
+              } catch (historyErr: any) {
+                console.warn('⚠️ Failed to save email history on SMTP fallback (non-critical):', historyErr.message)
+              }
               return
             } catch (smtpErr: any) {
               console.error('❌ SMTP fallback failed:', smtpErr?.message || smtpErr)

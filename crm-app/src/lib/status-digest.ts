@@ -293,11 +293,21 @@ export async function collectDailySentAndInProcess(
   const { todayStart } = getStatusDigestPeriodBounds(now)
   const windowStart = recentSince ?? todayStart
 
-  const [sentRowsToday, activeInProcessRows] = await Promise.all([
+  const [sentRowsToday, appliedRowsToday, activeInProcessRows] = await Promise.all([
     prisma.employerEmailHistory?.findMany
       ? prisma.employerEmailHistory.findMany({
           where: { sentAt: { gte: todayStart, lte: now } },
           orderBy: { sentAt: 'desc' },
+        })
+      : Promise.resolve([]),
+    prisma.application?.findMany
+      ? prisma.application.findMany({
+          where: { appliedAt: { gte: todayStart, lte: now } },
+          include: {
+            candidate: { select: { id: true, name: true, phone: true } },
+            position: { select: { id: true, title: true, employer: { select: { name: true } } } },
+          },
+          orderBy: { appliedAt: 'desc' },
         })
       : Promise.resolve([]),
     prisma.candidate.findMany({
@@ -325,12 +335,23 @@ export async function collectDailySentAndInProcess(
   ])
 
   const sentCandidateIds = [
-    ...new Set(sentRowsToday.map((r) => r.candidateId).filter((id): id is string => Boolean(id))),
+    ...new Set([
+      ...sentRowsToday.map((r) => r.candidateId).filter((id): id is string => Boolean(id)),
+      ...(appliedRowsToday || [])
+        .map((a) => a.candidate?.id)
+        .filter((id): id is string => Boolean(id)),
+    ]),
   ]
   const phoneByCandidateId = new Map<string, string | null>()
-  if (sentCandidateIds.length > 0 && prisma.candidate?.findMany) {
+  for (const app of appliedRowsToday || []) {
+    if (app.candidate?.id) {
+      phoneByCandidateId.set(app.candidate.id, app.candidate.phone ?? null)
+    }
+  }
+  const missingPhoneIds = sentCandidateIds.filter((id) => !phoneByCandidateId.has(id))
+  if (missingPhoneIds.length > 0 && prisma.candidate?.findMany) {
     const phoneRows = await prisma.candidate.findMany({
-      where: { id: { in: sentCandidateIds } },
+      where: { id: { in: missingPhoneIds } },
       select: { id: true, phone: true },
     })
     for (const row of phoneRows || []) {
@@ -366,6 +387,54 @@ export async function collectDailySentAndInProcess(
     } else {
       if (posLabel) existing.positions.add(posLabel)
       if (row.sentAt > existing.latestSentAt) existing.latestSentAt = row.sentAt
+    }
+  }
+
+  for (const app of appliedRowsToday || []) {
+    if (!app.candidate || !app.appliedAt) continue
+    const key = `id:${app.candidate.id}`
+    const posLabel = [
+      app.position?.title,
+      app.position?.employer?.name ? `(${app.position.employer.name})` : null,
+    ]
+      .filter(Boolean)
+      .join(' ')
+    const existing = sentByCandidate.get(key)
+    if (!existing) {
+      sentByCandidate.set(key, {
+        candidateId: app.candidate.id,
+        candidateName: app.candidate.name,
+        phone: app.candidate.phone ?? null,
+        positions: new Set(posLabel ? [posLabel] : []),
+        latestSentAt: app.appliedAt,
+      })
+    } else {
+      if (posLabel) existing.positions.add(posLabel)
+      if (app.appliedAt > existing.latestSentAt) existing.latestSentAt = app.appliedAt
+    }
+  }
+
+  // השלמה: מועמדים שנכנסו לתהליך היום עם משרה משויכת (גם אם לא נוצרה רשומת מייל)
+  for (const c of activeInProcessRows || []) {
+    if (!c.inProcessAt || c.inProcessAt < todayStart || c.inProcessAt > now) continue
+    const key = `id:${c.id}`
+    const fallbackApp = c.applications?.[0]
+    const posTitle = c.inProcessPosition?.title || fallbackApp?.position?.title || null
+    const empName = c.inProcessPosition?.employer?.name || fallbackApp?.position?.employer?.name || null
+    const posLabel = [posTitle, empName ? `(${empName})` : null].filter(Boolean).join(' ')
+    if (!posLabel && sentByCandidate.has(key)) continue
+    const existing = sentByCandidate.get(key)
+    if (!existing) {
+      sentByCandidate.set(key, {
+        candidateId: c.id,
+        candidateName: c.name,
+        phone: c.phone ?? null,
+        positions: new Set(posLabel ? [posLabel] : []),
+        latestSentAt: c.inProcessAt,
+      })
+      sentCandidateIds.push(c.id)
+    } else if (posLabel) {
+      existing.positions.add(posLabel)
     }
   }
 
@@ -449,6 +518,10 @@ export async function collectStatusDigestStats(now: Date = new Date()): Promise<
     sentPrevMonthRows,
     totalEmployerEmailSends,
     distinctSentRowsAllTime,
+    appliedMonthRows,
+    appliedPrevMonthRows,
+    totalApplicationsCount,
+    distinctAppliedCandidatesAllTime,
   ] = await Promise.all([
     prisma.candidate.count({ where: { createdAt: { gte: todayStart, lte: now } } }),
     prisma.candidate.count({ where: { createdAt: { gte: monthStart, lte: now } } }),
@@ -539,7 +612,7 @@ export async function collectStatusDigestStats(now: Date = new Date()): Promise<
     prisma.employerEmailHistory?.findMany
       ? prisma.employerEmailHistory.findMany({
           where: { sentAt: { gte: monthStart, lte: now } },
-          select: { candidateId: true, candidateName: true, sentAt: true },
+          select: { candidateId: true, candidateName: true, positionId: true, sentAt: true },
         })
       : Promise.resolve([]),
     prisma.employerEmailHistory?.findMany
@@ -553,6 +626,25 @@ export async function collectStatusDigestStats(now: Date = new Date()): Promise<
       ? prisma.employerEmailHistory.findMany({
           select: { candidateId: true, candidateName: true },
           distinct: ['candidateId', 'candidateName'],
+        })
+      : Promise.resolve([]),
+    prisma.application?.findMany
+      ? prisma.application.findMany({
+          where: { appliedAt: { gte: monthStart, lte: now } },
+          select: { candidateId: true, positionId: true, appliedAt: true },
+        })
+      : Promise.resolve([]),
+    prisma.application?.findMany
+      ? prisma.application.findMany({
+          where: { appliedAt: { gte: prevMonthStart, lte: prevMonthSamePoint } },
+          select: { candidateId: true },
+        })
+      : Promise.resolve([]),
+    prisma.application?.count ? prisma.application.count() : Promise.resolve(0),
+    prisma.application?.findMany
+      ? prisma.application.findMany({
+          select: { candidateId: true },
+          distinct: ['candidateId'],
         })
       : Promise.resolve([]),
   ])
@@ -620,27 +712,63 @@ export async function collectStatusDigestStats(now: Date = new Date()): Promise<
 
   const sentTodayCandidateKeys = new Set<string>()
   const sentMonthCandidateKeys = new Set<string>()
-  let sentTodaySends = 0
-  const sentMonthSends = (sentMonthRows || []).length
+  const sentTodayPairKeys = new Set<string>()
+  const sentMonthPairKeys = new Set<string>()
 
-  for (const row of sentMonthRows || []) {
+  for (const row of (sentMonthRows || []) as Array<{
+    candidateId?: string | null
+    candidateName: string
+    positionId?: string
+    sentAt: Date
+  }>) {
     const key = distinctSentKey(row)
+    const pairKey = `${key}|pos:${row.positionId || key}`
     sentMonthCandidateKeys.add(key)
+    sentMonthPairKeys.add(pairKey)
     if (row.sentAt >= todayStart && row.sentAt <= now) {
       sentTodayCandidateKeys.add(key)
-      sentTodaySends++
+      sentTodayPairKeys.add(pairKey)
     }
   }
+
+  for (const app of (appliedMonthRows || []) as Array<{
+    candidateId?: string
+    positionId?: string
+    appliedAt?: Date
+  }>) {
+    if (!app.candidateId || !app.appliedAt) continue
+    const key = `id:${app.candidateId}`
+    const pairKey = `${key}|pos:${app.positionId || ''}`
+    sentMonthCandidateKeys.add(key)
+    sentMonthPairKeys.add(pairKey)
+    if (app.appliedAt >= todayStart && app.appliedAt <= now) {
+      sentTodayCandidateKeys.add(key)
+      sentTodayPairKeys.add(pairKey)
+    }
+  }
+
+  const sentTodaySends = Math.max(
+    sentTodayPairKeys.size,
+    (sentMonthRows || []).filter((r) => r.sentAt >= todayStart && r.sentAt <= now).length
+  )
+  const sentMonthSends = Math.max(sentMonthPairKeys.size, (sentMonthRows || []).length)
 
   const sentPrevMonthCandidateKeys = new Set<string>()
   for (const row of sentPrevMonthRows || []) {
     sentPrevMonthCandidateKeys.add(distinctSentKey(row))
+  }
+  for (const app of (appliedPrevMonthRows || []) as Array<{ candidateId?: string }>) {
+    if (app.candidateId) sentPrevMonthCandidateKeys.add(`id:${app.candidateId}`)
   }
 
   const allTimeSentKeys = new Set<string>()
   for (const row of distinctSentRowsAllTime || []) {
     allTimeSentKeys.add(distinctSentKey(row))
   }
+  for (const app of (distinctAppliedCandidatesAllTime || []) as Array<{ candidateId?: string }>) {
+    if (app.candidateId) allTimeSentKeys.add(`id:${app.candidateId}`)
+  }
+  const totalReferralSends = Math.max(totalEmployerEmailSends || 0, totalApplicationsCount || 0)
 
   const droppedFromHiredTotal = Math.max(
     endedTotalCount || 0,
@@ -685,7 +813,7 @@ export async function collectStatusDigestStats(now: Date = new Date()): Promise<
     totals: {
       totalCandidates: totalCandidates || 0,
       totalSentCandidates: allTimeSentKeys.size,
-      totalEmployerEmailSends: totalEmployerEmailSends || 0,
+      totalEmployerEmailSends: totalReferralSends,
       sentTodaySends,
       sentMonthSends,
       activeHiredTotal: activeHiredTotal || 0,
@@ -710,6 +838,17 @@ export async function runCandidateStatusDigest(
       collectStatusDigestStats(now),
     ])
 
+  if (sentToday.length > (stats.sentToEmployers?.today ?? 0) && stats.sentToEmployers) {
+    stats.sentToEmployers = computeDigestMetric(
+      stats.sentToEmployers.label,
+      sentToday.length,
+      Math.max(stats.sentToEmployers.thisMonth, sentToday.length),
+      stats.sentToEmployers.prevMonthToDate
+    )
+    if (stats.totals && stats.totals.sentTodaySends < sentToday.length) {
+      stats.totals.sentTodaySends = sentToday.length
+    }
+  }
   if (hired.length > stats.hired.today && entriesSince >= todayStart) {
     stats.hired = computeDigestMetric(
       stats.hired.label,

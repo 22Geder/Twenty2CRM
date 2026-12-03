@@ -100,6 +100,80 @@ export async function regenerateAllReadyPosts(): Promise<{ updated: number; skip
   return { updated, skippedNoPosition }
 }
 
+/**
+ * מסנכרן את כל המשרות הפעילות מול לוח הפרסום לקבוצות פייסבוק:
+ * - לכל משרה פעילה שאין לה עדיין פוסט מוכן (AUTO_POSITION) — יוצר פוסט מוכן עם תוכן המשרה ועיר היעד.
+ * - לפוסט אוטומטי קיים שעדיין בסטטוס DRAFT ולא שודרג ב-AI — מעדכן את התוכן ועיר היעד לפי פרטי המשרה העדכניים.
+ * - מחזיר כמה משרות פעילות יש, כמה פוסטים נוצרו/רועננו, וכמה משרות משויכות לקבוצות דרושים פעילות.
+ */
+export async function syncPositionPostsWithActivePositions(userId?: string): Promise<{
+  activePositions: number
+  createdPosts: number
+  refreshedPosts: number
+  readyWithGroups: number
+}> {
+  const resolvedUserId =
+    userId ??
+    (await prisma.facebookAccount.findFirst({ select: { connectedById: true } }))?.connectedById ??
+    (await prisma.user.findFirst({ where: { role: "ADMIN", active: true }, select: { id: true }, orderBy: { createdAt: "asc" } }))?.id ??
+    null
+
+  if (!resolvedUserId) {
+    return { activePositions: 0, createdPosts: 0, refreshedPosts: 0, readyWithGroups: 0 }
+  }
+
+  const { positions, groups, posts } = await loadBoardInputs(resolvedUserId)
+  const postByPositionId = new Map<string, BoardPostInput>()
+  for (const post of posts) {
+    if (post.positionId && !postByPositionId.has(post.positionId)) {
+      postByPositionId.set(post.positionId, post)
+    }
+  }
+
+  let createdPosts = 0
+  let refreshedPosts = 0
+
+  for (const position of positions) {
+    const city = detectIsraeliCityInText(position.location)
+    const freshContent = buildContent(position)
+    const label = city ? `${position.title} · ${city}` : position.title
+    const existing = postByPositionId.get(position.id)
+
+    if (!existing) {
+      await prisma.facebookPost.create({
+        data: {
+          label,
+          originalContent: freshContent,
+          status: "DRAFT",
+          source: "AUTO_POSITION",
+          positionId: position.id,
+          targetCity: city,
+          createdById: resolvedUserId,
+        },
+      })
+      createdPosts += 1
+    } else if (existing.status === "DRAFT" && !existing.useEnhanced && existing.originalContent !== freshContent) {
+      await prisma.facebookPost.update({
+        where: { id: existing.id },
+        data: { label, originalContent: freshContent, targetCity: city },
+      })
+      refreshedPosts += 1
+    }
+  }
+
+  const board = computeBoard(positions, groups, posts)
+  const readyWithGroups = board.employers
+    .flatMap((e) => e.positions)
+    .filter((p) => p.groups.length > 0).length
+
+  return {
+    activePositions: positions.length,
+    createdPosts,
+    refreshedPosts,
+    readyWithGroups,
+  }
+}
+
 /** עריכת הפוסט המוכן של משרה: תוכן ו/או קבוצות יעד ידניות (מערך ריק = חזרה לבחירה אוטומטית). */
 export async function updateReadyPost(
   userId: string,

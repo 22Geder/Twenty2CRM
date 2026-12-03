@@ -475,6 +475,11 @@ export default async function CiviDashboardPage() {
                         <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${outreachStats.calls.paused || !outreachStats.calls.configured ? 'bg-amber-100 text-amber-800' : 'bg-emerald-50 text-emerald-700'}`}>
                           שיחות: {outreachStats.calls.paused ? 'מושהה' : outreachStats.calls.configured ? 'פעיל' : 'לא מוגדר'}
                         </span>
+                        {outreachStats.facebook && (
+                          <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${!outreachStats.facebook.connected ? 'bg-amber-100 text-amber-800' : outreachStats.facebook.moduleActive && outreachStats.facebook.autopilotEnabled ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-700'}`}>
+                            משרות ↔ קבוצות: {!outreachStats.facebook.connected ? 'לא מחובר' : outreachStats.facebook.moduleActive && outreachStats.facebook.autopilotEnabled ? `סנכרון בוקר (${outreachStats.facebook.morningSyncTime})` : 'ידני בלבד'}
+                          </span>
+                        )}
                       </div>
                       <p className="text-xs text-slate-500 mt-1">
                         מסונכרן בזמן אמת עם לוח גיוס הלקוחות · {outreachStats.email.senderAddress}

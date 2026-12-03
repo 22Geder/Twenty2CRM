@@ -75,7 +75,7 @@ function headerRole(cell: string): ColumnRole | null {
   if (/לינקדאין|linkedin|אתר|website|קישור|url|סטטוס|status|הערות|notes|מקור/.test(header)) return 'ignore'
   if (/טלפון|נייד|פלאפון|phone|mobile/.test(header)) return 'phone'
   if (/אימייל|מייל|דוא"ל|דואל|e-?mail/.test(header)) return 'email'
-  if (/תחום|ענף|industry|סוג עבודה/.test(header)) return 'jobType'
+  if (/תחום|ענף|industry|סוג עבודה|sector/.test(header)) return 'jobType'
   if (/שם פרטי|first name/.test(header)) return 'first'
   if (/שם משפחה|last name/.test(header)) return 'last'
   if (/חברה|company|ארגון|עסק/.test(header)) return 'company'
@@ -181,12 +181,41 @@ function dedupeRows(rows: ParsedLeadRow[]): ParsedLeadRow[] {
   })
 }
 
+export function formatEnrichedLeadNotes(
+  row: {
+    hiringSignal?: boolean
+    sectorHint?: string
+    website?: string
+    domain?: string
+    secondaryPhone?: string
+    notes?: string
+  },
+  existingNotes?: string | null
+): string | null {
+  const parts: string[] = []
+  if (row.hiringSignal) parts.push('[גיוס פעיל]')
+  if (row.sectorHint) parts.push(`תחום: ${row.sectorHint.slice(0, 80)}`)
+  if (row.website) parts.push(`אתר: ${row.website}`)
+  else if (row.domain) parts.push(`אתר: https://${row.domain}`)
+  if (row.secondaryPhone) parts.push(`טלפון נוסף: ${row.secondaryPhone}`)
+  if (row.notes) parts.push(row.notes)
+
+  if (parts.length === 0) return existingNotes?.trim() || null
+
+  const summary = parts.join(' | ')
+  const prev = existingNotes?.trim() || ''
+  if (!prev) return summary
+  if (prev.includes(summary)) return prev
+  return `${prev}\n${summary}`
+}
+
 /**
  * מפרסר רשימה מודבקת: שורה לכל יעד, בפורמט "שם, מייל/טלפון" או רק "מייל/טלפון".
  * תומך גם בפסיק וגם בטאב כמפריד (נוח להדבקה מ-Excel/CSV).
  */
 export function extractLeadsFromText(raw: string): ParsedLeadRow[] {
   const grid = raw
+    .replace(/^\uFEFF/, '')
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean)

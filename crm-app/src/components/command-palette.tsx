@@ -23,7 +23,7 @@ const commands = [
     shortcut: item.shortcut,
   })),
   { group: "אדמין", label: "ניהול אדמין", href: "/dashboard/admin", icon: Shield, shortcut: undefined },
-  { group: "אדמין", label: "דוח שעות להדפסה", href: "/dashboard/admin/hours-report", icon: Printer, shortcut: undefined },
+  { group: "אדמין", label: "שעון נוכחות ודוח שעות להדפסה", href: "/dashboard/admin/hours-report", icon: Printer, shortcut: undefined },
   { group: "אדמין", label: "מחשבון שכר ודוח רו״ח", href: "/dashboard/admin/payroll", icon: Calculator, shortcut: undefined },
 ]
 

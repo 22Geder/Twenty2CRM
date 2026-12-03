@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Badge } from "@/components/ui/badge"
+import { BrandLoader } from "@/components/brand-loader"
 import { 
   Save, 
   X, 
@@ -683,11 +684,13 @@ export default function CandidateDetailsPage() {
 
   if (loading) {
     return (
-      <div className="p-8 candidates-light-canvas min-h-screen" style={{ background: '#F1F5F9' }}>
-        <div className="animate-pulse space-y-4">
-          <div className="h-8 bg-gray-200 rounded w-1/4"></div>
-          <div className="h-64 bg-gray-200 rounded"></div>
-        </div>
+      <div className="p-8 candidates-light-canvas min-h-screen flex items-center justify-center" style={{ background: '#F1F5F9' }}>
+        <BrandLoader
+          size="md"
+          title="טוען כרטיס מועמד..."
+          subtitle="שולף קורות חיים, היסטוריית פניות והתאמות משרות"
+          rotateTips={false}
+        />
       </div>
     )
   }

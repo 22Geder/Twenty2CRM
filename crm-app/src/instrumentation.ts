@@ -31,7 +31,8 @@ export async function register() {
     
     console.log('🕐 Starting cron scheduler for reminders...');
     
-    const baseUrl = process.env.NEXTAUTH_URL || 'https://twenty2crm-production-7997.up.railway.app';
+    const port = process.env['PORT'] || '3000';
+    const baseUrl = `http://127.0.0.1:${port}`;
     
     // 📅 ראיונות - כל יום ב-7:00 בבוקר (שעון ישראל זה 5:00 UTC)
     cron.schedule('0 5 * * *', async () => {
@@ -50,18 +51,18 @@ export async function register() {
       timezone: 'Asia/Jerusalem'
     });
 
-    // 🔄 מועמדים בתהליך - כל 4 שעות (8:00, 12:00, 16:00, 20:00)
-    cron.schedule('0 6,10,14,18 * * *', async () => {
-      console.log('🔄 Running in-process candidates update...');
+    // 🔄 סיכום מועמדים בתהליך - בשעות 09:00, 12:00 ו-15:00 שעון ישראל
+    cron.schedule('0 9,12,15 * * *', async () => {
+      console.log('🔄 Running in-process candidates summary (09:00 / 12:00 / 15:00)...');
       try {
         const response = await fetch(`${baseUrl}/api/interview-reminders?type=in-process`, {
           method: 'GET',
           headers: { 'Content-Type': 'application/json' },
         });
         const result = await response.json();
-        console.log('✅ In-process update sent:', result.message);
+        console.log('✅ In-process summary sent:', result.message);
       } catch (error) {
-        console.error('❌ Failed to send in-process update:', error);
+        console.error('❌ Failed to send in-process summary:', error);
       }
     }, {
       timezone: 'Asia/Jerusalem'
@@ -143,8 +144,8 @@ export async function register() {
       }
     });
 
-    // 📊 דוח התקדמות גיוס לקוחות למייל - 12:00 ו-18:00 שעון ישראל (בימי פעילות א'-ה')
-    cron.schedule('0 12,18 * * *', async () => {
+    // 📊 דוח התקדמות גיוס לקוחות למייל - 09:00, 12:00 ו-15:00 שעון ישראל (בימי פעילות א'-ה')
+    cron.schedule('0 9,12,15 * * *', async () => {
       try {
         const response = await fetch(`${baseUrl}/api/cron/client-outreach-report`, {
           method: 'GET',
@@ -181,6 +182,29 @@ export async function register() {
       }
     });
 
+    // 🌅 סנכרון בוקר קבוע (משרות ↔ קבוצות פייסבוק) - كل בוקר ב-07:30 שעון ישראל (א'-ה')
+    cron.schedule('30 7 * * 0-4', async () => {
+      try {
+        const response = await fetch(`${baseUrl}/api/cron/facebook-morning-sync`, {
+          method: 'GET',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(process.env.CRON_SECRET ? { 'X-Cron-Secret': process.env.CRON_SECRET } : {}),
+          },
+        });
+        const result = await response.json();
+        if (result.syncedCount !== undefined) {
+          console.log(`🌅 Facebook morning sync: ${result.syncedCount} groups, ${result.positionsSynced?.readyWithGroups ?? 0} positions ready`);
+        } else if (result.error && !result.skipped) {
+          console.error(`❌ Facebook morning sync failed: ${result.error}`);
+        }
+      } catch (error) {
+        console.error('❌ Failed to run Facebook morning sync cron:', error);
+      }
+    }, {
+      timezone: 'Asia/Jerusalem'
+    });
+
     // 📘 פרסום אוטומטי בקבוצות פייסבוק - כל 10 דקות, ריצה אחת מטפלת ב-schedule אחד שהגיע זמנו
     // (עד 15 קבוצות לריצה, עד 120 פוסטים ביום, השהיה אנושית בין קבוצות - ראה api/cron/facebook-publish)
     cron.schedule('*/10 * * * *', async () => {
@@ -205,7 +229,8 @@ export async function register() {
 
     console.log('✅ Cron jobs scheduled:');
     console.log('   📅 Interview reminders: Every day at 7:00 AM (Israel time)');
-    console.log('   🔄 In-process updates: Every 4 hours (8:00, 12:00, 16:00, 20:00)');
+    console.log('   🌅 Facebook morning sync (groups + positions): Sun-Thu at 7:30 AM (Israel time)');
+    console.log('   🔄 In-process summaries: Every day at 09:00, 12:00, 15:00 (Israel time)');
     console.log('   ⏰ Weekly process check: Every Monday at 9:00 AM (Israel time)');
     console.log('   📣 WhatsApp outreach queue: Every 5 minutes');
     console.log('   📧 Email outreach queue: Every minute (8:00-19:00 work/break schedule)');

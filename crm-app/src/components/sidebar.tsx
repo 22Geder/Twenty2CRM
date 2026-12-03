@@ -94,8 +94,8 @@ export function Sidebar() {
       items: [
         ...(isAdmin ? [
           { name: "ניהול אדמין", href: "/dashboard/admin", icon: Shield, color: "#EF4444" } as NavItem,
-          { name: "דוח שעות", href: "/dashboard/admin/hours-report", icon: Clock, color: "#6366F1" } as NavItem,
         ] : []),
+        { name: "שעון נוכחות ודוח שעות", href: "/dashboard/admin/hours-report", icon: Clock, color: "#6366F1" } as NavItem,
         { name: "מחשבון שכר", href: "/dashboard/admin/payroll", icon: Calculator, color: "#0F766E" } as NavItem,
       ]
     }] : [])

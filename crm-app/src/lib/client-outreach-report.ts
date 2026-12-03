@@ -15,7 +15,7 @@ import { leadViewWhere } from './client-lead-views'
 import { getOutreachAutomationSettings } from './client-outreach-settings'
 import { isValidEmail } from './client-outreach'
 
-export type ReportSlot = '12:00' | '18:00' | 'manual'
+export type ReportSlot = '09:00' | '12:00' | '15:00' | '18:00' | 'manual'
 
 export interface OutreachReportData {
   dateLabel: string
@@ -59,9 +59,18 @@ export function getReportRecipient(): string {
   return configured && isValidEmail(configured) ? configured : getOutreachSenderEmail()
 }
 
-/** איזה דוח מתאים לשעה הנוכחית בישראל (הדוח של הצהריים או של הערב). */
+export function getReportRecipients(): string[] {
+  const primary = getReportRecipient()
+  return [...new Set([primary, '22geder@gmail.com'].map((e) => e.trim().toLowerCase()).filter(Boolean))]
+}
+
+/** איזה דוח מתאים לשעה הנוכחית בישראל (09:00 / 12:00 / 15:00 / 18:00). */
 export function reportSlotForTime(now: Date): Exclude<ReportSlot, 'manual'> {
-  return getIsraelParts(now).hour < 15 ? '12:00' : '18:00'
+  const hour = getIsraelParts(now).hour
+  if (hour < 11) return '09:00'
+  if (hour < 14) return '12:00'
+  if (hour < 17) return '15:00'
+  return '18:00'
 }
 
 export async function collectOutreachReport(now: Date = new Date()): Promise<OutreachReportData> {
@@ -272,7 +281,8 @@ export type SendReportResult =
  */
 export async function sendOutreachReport(slot: ReportSlot, now: Date = new Date()): Promise<SendReportResult> {
   const data = await collectOutreachReport(now)
-  const to = getReportRecipient()
+  const recipients = getReportRecipients()
+  const to = recipients.join(', ')
   const markerKey = slot === 'manual' ? null : `report:${data.dateLabel}:${slot}`
 
   if (markerKey) {

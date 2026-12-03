@@ -5,6 +5,7 @@ import Link from "next/link"
 import { useSession } from "next-auth/react"
 import {
   AlertTriangle,
+  Briefcase,
   CalendarClock,
   CheckCircle2,
   ClipboardList,
@@ -15,7 +16,9 @@ import {
   Phone,
   PhoneCall,
   Play,
+  RefreshCw,
   ShieldAlert,
+  ShieldCheck,
   Table2,
   Upload,
   Users,
@@ -57,6 +60,21 @@ interface Stats {
     intervalMinutes: number
     paused: boolean
     configured: boolean
+  }
+  facebook?: {
+    connected: boolean
+    status: string | null
+    moduleActive: boolean
+    autopilotEnabled: boolean
+    republishAfterDays: number
+    publishesToday: number
+    dailyLimit: number
+    maxGroupsPerPost: number
+    groupsTotal: number
+    jobGroupsTotal: number
+    activePositions: number
+    lastSyncedGroupsAt: string | null
+    morningSyncTime: string
   }
   jobTypes: string[]
   report?: { recipient: string }
@@ -114,17 +132,35 @@ function StatCube({
   return (
     <Link
       href={href}
-      className={`group rounded-2xl border bg-white p-4 transition-colors duration-150 hover:border-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+      className={`group flex flex-col justify-between rounded-2xl border bg-white p-5 transition-[border-color,transform] duration-150 hover:-translate-y-px hover:border-slate-300 motion-reduce:transition-none motion-reduce:hover:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
         highlight ? "border-amber-300" : "border-slate-200"
       }`}
     >
       <div className="flex items-center justify-between gap-2">
         <span className="text-sm font-semibold text-slate-600">{label}</span>
-        <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-50 text-slate-500">{icon}</span>
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-50 text-slate-600">
+          {icon}
+        </span>
       </div>
-      <p className="mt-2 text-3xl font-bold text-slate-900 tabular-nums">{value}</p>
-      {hint && <p className="mt-1 text-xs text-slate-500">{hint}</p>}
+      <div className="mt-3">
+        <p className="text-3xl font-semibold text-slate-900 tabular-nums">{value}</p>
+        {hint && <p className="mt-1 text-xs text-slate-500">{hint}</p>}
+      </div>
     </Link>
+  )
+}
+
+function StatusPill({ tone, children }: { tone: "green" | "amber" | "slate" | "red"; children: React.ReactNode }) {
+  const tones = {
+    green: "border-emerald-200 bg-emerald-50 text-emerald-700",
+    amber: "border-amber-200 bg-amber-50 text-amber-800",
+    slate: "border-slate-200 bg-slate-100 text-slate-700",
+    red: "border-rose-200 bg-rose-50 text-rose-700",
+  }
+  return (
+    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${tones[tone]}`}>
+      {children}
+    </span>
   )
 }
 
@@ -151,6 +187,8 @@ export default function ClientOutreachHubPage() {
   const [runMessage, setRunMessage] = useState<{ ok: boolean; text: string } | null>(null)
   const [sendingReport, setSendingReport] = useState(false)
   const [reportMessage, setReportMessage] = useState<{ ok: boolean; text: string } | null>(null)
+  const [syncingFacebook, setSyncingFacebook] = useState(false)
+  const [facebookSyncMessage, setFacebookSyncMessage] = useState<{ ok: boolean; text: string } | null>(null)
 
   const loadStats = useCallback(() => {
     fetch("/api/client-leads/stats")
@@ -253,6 +291,26 @@ export default function ClientOutreachHubPage() {
     }
   }
 
+  const syncFacebookNow = async () => {
+    setSyncingFacebook(true)
+    setFacebookSyncMessage(null)
+    try {
+      const res = await fetch("/api/facebook/groups/sync", { method: "POST" })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || "הסנכרון נכשל")
+      const readyPositions = data.positionsSynced?.readyWithGroups ?? 0
+      setFacebookSyncMessage({
+        ok: true,
+        text: `סונכרנו ${data.syncedCount} קבוצות פייסבוק${readyPositions > 0 ? ` · ${readyPositions} משרות מוכנות לפרסום` : ""}.`,
+      })
+      loadStats()
+    } catch (e) {
+      setFacebookSyncMessage({ ok: false, text: e instanceof Error ? e.message : "הסנכרון נכשל" })
+    } finally {
+      setSyncingFacebook(false)
+    }
+  }
+
   const toggleAutomation = async (channel: "email" | "calls", paused: boolean) => {
     setToggling(channel)
     try {
@@ -279,24 +337,103 @@ export default function ClientOutreachHubPage() {
     return (
       <div className="p-6 max-w-md mx-auto text-center space-y-3" dir="rtl">
         <ShieldAlert className="h-10 w-10 text-amber-500 mx-auto" />
-        <h1 className="text-xl font-bold text-slate-900">אין הרשאה</h1>
+        <h1 className="text-xl font-semibold text-slate-900">אין הרשאה</h1>
         <p className="text-slate-500">לוח גיוס הלקוחות זמין לאדמינים בלבד.</p>
       </div>
     )
   }
 
   const views = stats?.views || {}
+  const fb = stats?.facebook
   const leadsHref = (view: string) => `/dashboard/client-outreach/leads?view=${view}`
   const callsHref = (view: string) => `/dashboard/client-outreach/calls?view=${view}`
 
   return (
-    <div className="p-6 max-w-6xl mx-auto space-y-6" dir="rtl">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900">לוח גיוס לקוחות</h1>
-        <p className="text-slate-500 mt-1">
-          מזינים רשימת לידים פעם אחת. המערכת שולחת מיילים ומחייגת לבד לפי הכללים, וכל התוצאות נאספות בטבלה.
-        </p>
-      </div>
+    <div className="p-4 md:p-6 max-w-6xl mx-auto space-y-6" dir="rtl">
+      {/* סרגל פתיחה וסטטוס סנכרון קבוע */}
+      <header className="rounded-3xl border border-slate-200 bg-white p-5 md:p-6">
+        <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-2xl font-semibold tracking-tight text-slate-900">לוח גיוס לקוחות</h1>
+              {stats && (
+                <StatusPill tone={stats.cronConfigured ? "green" : "red"}>
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  {stats.cronConfigured ? "מסונכרן קבוע" : "מתזמן לא מוגדר"}
+                </StatusPill>
+              )}
+            </div>
+            <p className="text-sm text-slate-600 max-w-2xl">
+              מזינים רשימת לידים פעם אחת — המערכת שולחת מיילים, סורקת תשובות, מחייגת לבד ומסנכרנת משרות לקבוצות כל בוקר לפי הכללים.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={loadStats}>
+              <RefreshCw className="h-3.5 w-3.5" />
+              רענן נתונים
+            </Button>
+            <Link href="/dashboard/client-outreach/leads">
+              <Button type="button" size="sm">
+                <Table2 className="h-3.5 w-3.5" />
+                טבלת הלידים
+              </Button>
+            </Link>
+          </div>
+        </div>
+
+        {stats && (
+          <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-4">
+            <StatusPill tone={!stats.email.senderConnected ? "red" : stats.email.paused ? "amber" : "green"}>
+              <GmailLogo className="h-3.5 w-3.5" />
+              מיילים: {!stats.email.senderConnected ? "לא מחובר" : stats.email.paused ? "מושהה" : "פעיל"} ·{" "}
+              <span className="tabular-nums">
+                {stats.today.emailsSent}/{stats.email.dailyLimit}
+              </span>{" "}
+              היום
+            </StatusPill>
+
+            <StatusPill tone={!stats.calls.configured ? "red" : stats.calls.paused ? "amber" : "green"}>
+              <PhoneCall className="h-3.5 w-3.5" />
+              שיחות בוט: {!stats.calls.configured ? "לא מוגדר" : stats.calls.paused ? "מושהה" : "פעיל"} ·{" "}
+              <span className="tabular-nums">
+                {stats.today.calls}/{stats.calls.dailyLimit}
+              </span>{" "}
+              היום
+            </StatusPill>
+
+            {fb && (
+              <StatusPill
+                tone={
+                  !fb.connected
+                    ? "amber"
+                    : fb.moduleActive && fb.autopilotEnabled
+                      ? "green"
+                      : "slate"
+                }
+              >
+                <FacebookLogo className="h-3.5 w-3.5" />
+                משרות ↔ קבוצות:{" "}
+                {!fb.connected
+                  ? "לא מחובר"
+                  : fb.moduleActive && fb.autopilotEnabled
+                    ? `סנכרון בוקר (${fb.morningSyncTime}) + פרסום פעיל`
+                    : "מחובר (אוטומטי כבוי)"}{" "}
+                ·{" "}
+                <span className="tabular-nums">
+                  {fb.publishesToday}/{fb.dailyLimit}
+                </span>{" "}
+                היום
+              </StatusPill>
+            )}
+
+            <StatusPill tone="slate">
+              <Briefcase className="h-3.5 w-3.5" />
+              <span className="tabular-nums">{fb?.activePositions ?? 0}</span> משרות פעילות
+            </StatusPill>
+          </div>
+        )}
+      </header>
 
       {statsError && (
         <div className="text-sm text-red-600 flex items-center gap-2">
@@ -314,11 +451,13 @@ export default function ClientOutreachHubPage() {
         </div>
       )}
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+      {/* 8 קוביות המדדים */}
+      <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
         <StatCube
           href={leadsHref("all")}
           label="סה״כ לידים"
           value={stats ? String(views.all ?? 0) : "…"}
+          hint={stats ? `${views.has_email ?? 0} עם כתובת מייל` : undefined}
           icon={<Users className="h-4 w-4" />}
         />
         <StatCube
@@ -375,11 +514,11 @@ export default function ClientOutreachHubPage() {
         />
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
-        <Card>
+      <div className="grid gap-6 lg:grid-cols-[1.25fr_1fr] items-start">
+        <Card className="rounded-2xl border-slate-200">
           <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Upload className="h-5 w-5" />
+            <CardTitle className="flex items-center gap-2 text-lg font-semibold">
+              <Upload className="h-5 w-5 text-slate-600" />
               הזנת לידים
             </CardTitle>
             <CardDescription>
@@ -426,7 +565,7 @@ export default function ClientOutreachHubPage() {
               <Label htmlFor="intake-job-type">תחום / סוג עבודה (לא חובה)</Label>
               <select
                 id="intake-job-type"
-                className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-ring"
                 value={customJobType ? CUSTOM_JOB_TYPE : jobType}
                 onChange={(e) => {
                   const isCustom = e.target.value === CUSTOM_JOB_TYPE
@@ -457,7 +596,7 @@ export default function ClientOutreachHubPage() {
               </p>
             </div>
 
-            <div className="space-y-2">
+            <div className="space-y-2 rounded-xl border border-slate-100 bg-slate-50/60 p-3">
               <label className="flex items-center gap-2 text-sm text-slate-800">
                 <Checkbox checked={autoEmail} onCheckedChange={(v) => setAutoEmail(Boolean(v))} />
                 <GmailLogo className="h-4 w-4" />
@@ -503,16 +642,25 @@ export default function ClientOutreachHubPage() {
         </Card>
 
         <div className="space-y-4">
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <GmailLogo className="h-5 w-5" />
-                מיילים אוטומטיים
-              </CardTitle>
+          {/* כרטיס 1: מיילים אוטומטיים */}
+          <Card className="rounded-2xl border-slate-200">
+            <CardHeader className="pb-3">
+              <div className="flex items-center justify-between gap-2">
+                <CardTitle className="flex items-center gap-2 text-base font-semibold">
+                  <GmailLogo className="h-5 w-5" />
+                  מיילים אוטומטיים
+                </CardTitle>
+                {stats && (
+                  <StatusPill tone={!stats.email.senderConnected ? "red" : stats.email.paused ? "amber" : "green"}>
+                    {!stats.email.senderConnected ? "לא מחובר" : stats.email.paused ? "מושהה" : "פעיל"}
+                  </StatusPill>
+                )}
+              </div>
               {stats && (
                 <CardDescription>
                   עד {stats.email.dailyLimit} ביום, מייל כל 3–5 דקות (כולל הפסקות והפסקת צהריים 12:00–13:00), א׳-ה׳{" "}
-                  {hours(stats.email.startHour, stats.email.endHour)}, מהתיבה {stats.email.senderAddress}.
+                  {hours(stats.email.startHour, stats.email.endHour)}, מהתיבה{" "}
+                  <span dir="ltr">{stats.email.senderAddress}</span>. סריקת תשובות אוטומטית כל 5 דקות.
                 </CardDescription>
               )}
             </CardHeader>
@@ -556,12 +704,20 @@ export default function ClientOutreachHubPage() {
             </CardContent>
           </Card>
 
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <PhoneCall className="h-5 w-5" />
-                שיחות אוטומטיות
-              </CardTitle>
+          {/* כרטיס 2: שיחות אוטומטיות */}
+          <Card className="rounded-2xl border-slate-200">
+            <CardHeader className="pb-3">
+              <div className="flex items-center justify-between gap-2">
+                <CardTitle className="flex items-center gap-2 text-base font-semibold">
+                  <PhoneCall className="h-5 w-5 text-slate-600" />
+                  שיחות אוטומטיות
+                </CardTitle>
+                {stats && (
+                  <StatusPill tone={!stats.calls.configured ? "red" : stats.calls.paused ? "amber" : "green"}>
+                    {!stats.calls.configured ? "לא מוגדר" : stats.calls.paused ? "מושהה" : "פעיל"}
+                  </StatusPill>
+                )}
+              </div>
               {stats && (
                 <CardDescription>
                   עד {stats.calls.dailyLimit} ביום, ברצף — שיחה אחר שיחה, א׳-ה׳{" "}
@@ -603,10 +759,84 @@ export default function ClientOutreachHubPage() {
             </CardContent>
           </Card>
 
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Play className="h-5 w-5" />
+          {/* כרטיס 3: סנכרון משרות לקבוצות פייסבוק */}
+          <Card className="rounded-2xl border-slate-200">
+            <CardHeader className="pb-3">
+              <div className="flex items-center justify-between gap-2">
+                <CardTitle className="flex items-center gap-2 text-base font-semibold">
+                  <FacebookLogo className="h-5 w-5" />
+                  סנכרון משרות לקבוצות פייסבוק
+                </CardTitle>
+                {fb && (
+                  <StatusPill
+                    tone={
+                      !fb.connected
+                        ? "amber"
+                        : fb.moduleActive && fb.autopilotEnabled
+                          ? "green"
+                          : "slate"
+                    }
+                  >
+                    {!fb.connected
+                      ? "לא מחובר"
+                      : fb.moduleActive && fb.autopilotEnabled
+                        ? "סנכרון בוקר פעיל"
+                        : "ידני בלבד"}
+                  </StatusPill>
+                )}
+              </div>
+              <CardDescription>
+                סנכרון אוטומטי כל בוקר ב-{fb?.morningSyncTime ?? "07:30"} (א׳–ה׳): מתאים את כל המשרות הפעילות לקבוצות
+                הדרושים של אותה עיר ותחום, ומפרסם לפי הכללים — עד {fb?.maxGroupsPerPost ?? 15} קבוצות לפוסט ועד{" "}
+                {fb?.dailyLimit ?? 120} פרסומים ביום (משרות חדשות קודם, ריענון אחרי {fb?.republishAfterDays ?? 3} ימים).
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3 text-sm">
+              {fb && (
+                <>
+                  <p className="text-slate-700">
+                    משרות פעילות: <span className="font-semibold tabular-nums">{fb.activePositions}</span> · קבוצות
+                    דרושים: <span className="font-semibold tabular-nums">{fb.jobGroupsTotal}</span> · פורסמו היום:{" "}
+                    <span className="font-semibold tabular-nums">
+                      {fb.publishesToday}/{fb.dailyLimit}
+                    </span>{" "}
+                    · סנכרון אחרון: <span className="tabular-nums">{formatDateTime(fb.lastSyncedGroupsAt)}</span>
+                  </p>
+                  <div className="flex gap-2 flex-wrap">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={syncingFacebook || !fb.connected}
+                      onClick={syncFacebookNow}
+                    >
+                      {syncingFacebook ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <RefreshCw className="h-4 w-4" />
+                      )}
+                      סנכרן משרות וקבוצות עכשיו
+                    </Button>
+                    <Link href="/dashboard/facebook-groups/board">
+                      <Button size="sm" variant="ghost">
+                        ללוח הפרסום
+                      </Button>
+                    </Link>
+                  </div>
+                  {facebookSyncMessage && (
+                    <p className={facebookSyncMessage.ok ? "text-emerald-700" : "text-red-600"}>
+                      {facebookSyncMessage.text}
+                    </p>
+                  )}
+                </>
+              )}
+            </CardContent>
+          </Card>
+
+          {/* כרטיס 4: הפעלת כל הרשימה ודוח למייל */}
+          <Card className="rounded-2xl border-slate-200">
+            <CardHeader className="pb-3">
+              <CardTitle className="flex items-center gap-2 text-base font-semibold">
+                <Play className="h-5 w-5 text-slate-600" />
                 הפעלת כל הרשימה ודוח למייל
               </CardTitle>
               <CardDescription>
@@ -623,7 +853,7 @@ export default function ClientOutreachHubPage() {
               )}
               <div className="border-t border-slate-200 pt-3 space-y-2">
                 <p className="text-slate-700">
-                  דוח התקדמות נשלח למייל בכל יום פעילות ב-12:00 וב-18:00
+                  דוח התקדמות נשלח למייל בכל יום פעילות ב-09:00, 12:00 ו-15:00
                   {stats?.report ? ` אל ${stats.report.recipient}` : ""}: כמה מיילים ושיחות יצאו ומה נשאר.
                 </p>
                 <Button size="sm" variant="outline" disabled={sendingReport} onClick={sendReportNow}>
@@ -650,7 +880,7 @@ export default function ClientOutreachHubPage() {
           <Link
             key={item.href}
             href={item.href}
-            className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4 text-sm font-semibold text-slate-800 transition-colors duration-150 hover:border-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4 text-sm font-semibold text-slate-800 transition-colors duration-150 hover:border-slate-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {item.icon}
             {item.label}

@@ -80,6 +80,26 @@ export async function ensureReadyPost(userId: string, position: PositionRow): Pr
   })
 }
 
+/**
+ * בונה מחדש את התוכן של כל הפוסטים המוכנים (AUTO_POSITION) מתוך המשרה העדכנית, לפי התבנית הנוכחית.
+ * משמש אחרי שינוי תבנית/כללי פרטיות - תוכן שנערך ידנית נדרס בכוונה (הכללים החדשים גוברים).
+ * מבטל גרסאות AI משודרגות (עלולות להכיל פרטים שנוקו) - אפשר לשדרג שוב מהלוח.
+ */
+export async function regenerateAllReadyPosts(): Promise<{ updated: number; skippedNoPosition: number }> {
+  const posts = await prisma.facebookPost.findMany({ where: { source: "AUTO_POSITION", positionId: { not: null } }, select: { id: true, positionId: true } })
+  const positions = await prisma.position.findMany({ where: { id: { in: posts.map((p) => p.positionId!) } }, select: positionSelect })
+  const byId = new Map(positions.map((p) => [p.id, p as PositionRow]))
+  let updated = 0
+  let skippedNoPosition = 0
+  for (const post of posts) {
+    const position = byId.get(post.positionId!)
+    if (!position) { skippedNoPosition++; continue }
+    await prisma.facebookPost.update({ where: { id: post.id }, data: { originalContent: buildContent(position), enhancedContent: null, useEnhanced: false } })
+    updated++
+  }
+  return { updated, skippedNoPosition }
+}
+
 /** עריכת הפוסט המוכן של משרה: תוכן ו/או קבוצות יעד ידניות (מערך ריק = חזרה לבחירה אוטומטית). */
 export async function updateReadyPost(
   userId: string,

@@ -698,13 +698,17 @@ export async function enhanceFacebookPostWithGemini(
   if (!originalContent || !originalContent.trim()) return fallback
 
   try {
-    const model = genAI.getGenerativeModel({ model: (process.env.GEMINI_MODEL || "gemini-2.5-flash") })
+    const model = genAI.getGenerativeModel({
+      model: (process.env.GEMINI_SMART_MODEL || process.env.GEMINI_MODEL || "gemini-2.5-pro"),
+    })
 
     const prompt = `שדרג את הפוסט הבא לפרסום בקבוצות פייסבוק, בעברית${tone ? ` בטון ${tone}` : ""}.
 הפוך את הניסוח לשיווקי ומזמין יותר, אפשר להוסיף אייקונים/אימוג'ים שמדגישים נקודות מרכזיות, ולשפר מבנה (שורות/בולטים).
 
 חוקים מחייבים:
+- הפוסט חייב להישאר קצר: עד 10 שורות ועד 500 תווים. בלי פירוט דרישות ארוך - רק 3-4 נקודות עיקריות על המשרה.
 - אסור בהחלט להוסיף מספר טלפון, כתובת מייל, או סכום כספי (שכר) שלא מופיעים כבר בטקסט המקורי.
+- אסור לכלול כתובת מייל או שם של איש קשר בכלל. פרטי הקשר היחידים: טלפון/וואטסאפ שמופיע במקור - שמור אותו כמו שהוא בסוף הפוסט.
 - אסור להמציא פרטים עובדתיים חדשים שלא נמצאים במקור.
 - החזר רק את הטקסט המשודרג עצמו, בפורמט JSON תקין בלבד.
 

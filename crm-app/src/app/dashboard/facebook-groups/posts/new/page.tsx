@@ -105,8 +105,6 @@ export default function NewFacebookPostPage() {
           workHours: position.workHours,
           benefits: position.benefits,
           transportation: position.transportation,
-          contactName: position.contactName,
-          contactEmail: position.contactEmail,
           employerName: position.employer?.name,
         })
       )

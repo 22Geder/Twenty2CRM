@@ -1,12 +1,13 @@
 "use client"
 
 import { useState, useEffect, useCallback } from "react"
+import Link from "next/link"
 import { useSession } from "next-auth/react"
 import { useRouter } from "next/navigation"
 import {
   Shield, Users, Plus, Key, Trash2, UserCheck, UserX,
   Lock, Unlock, ChevronDown, X, Check, AlertTriangle,
-  RefreshCw, Search, Crown
+  RefreshCw, Search, Crown, Clock
 } from "lucide-react"
 
 const ADMIN_EMAIL = 'office@hr22group.com'
@@ -319,6 +320,16 @@ export default function AdminPage() {
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-1">
+                      {/* Attendance & Hours Report */}
+                      <Link
+                        href={`/dashboard/admin/hours-report?userId=${encodeURIComponent(user.id)}`}
+                        className="p-1.5 rounded-lg text-gray-400 hover:text-teal-700 hover:bg-teal-50 transition-all"
+                        title="שעון נוכחות ודוח שעות"
+                        aria-label={`שעון נוכחות ודוח שעות עבור ${user.name}`}
+                      >
+                        <Clock className="h-4 w-4" />
+                      </Link>
+
                       {/* Reset password */}
                       <button
                         onClick={() => { setModal({ type: 'resetPassword', user }); setNewPassword('') }}

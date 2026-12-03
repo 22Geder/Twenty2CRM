@@ -207,6 +207,7 @@ export interface HoursReportDay {
 export interface HoursReport {
   days: HoursReportDay[]
   totalNetHours: string // מפורמט, סכום כל הימים בחודש
+  totalNetMinutes: number
   daysWorked: number
   openShifts: number
 }
@@ -263,6 +264,7 @@ export function buildHoursReport(attendances: AttendanceRecordInput[]): HoursRep
   return {
     days,
     totalNetHours: formatMinutes(totalNetMinutes),
+    totalNetMinutes,
     daysWorked,
     openShifts,
   }

@@ -8,7 +8,7 @@ export const runtime = 'nodejs'
 
 const ADMIN_EMAIL = 'office@hr22group.com'
 
-async function requireAdmin() {
+async function requirePrimaryAdmin() {
   const session = await getServerSession(authOptions)
   if (!session?.user?.email || session.user.email !== ADMIN_EMAIL) {
     return null
@@ -16,9 +16,18 @@ async function requireAdmin() {
   return session
 }
 
+async function requireAdminRead() {
+  const session = await getServerSession(authOptions)
+  const role = (session?.user as { role?: string } | undefined)?.role
+  if (!session?.user || (session.user.email !== ADMIN_EMAIL && role !== 'ADMIN')) {
+    return null
+  }
+  return session
+}
+
 // GET - רשימת כל המשתמשים
 export async function GET() {
-  const session = await requireAdmin()
+  const session = await requireAdminRead()
   if (!session) {
     return NextResponse.json({ error: 'אין הרשאה - מותר רק לאדמין' }, { status: 403 })
   }
@@ -48,7 +57,7 @@ export async function GET() {
 
 // POST - יצירת משתמש חדש
 export async function POST(request: NextRequest) {
-  const session = await requireAdmin()
+  const session = await requirePrimaryAdmin()
   if (!session) {
     return NextResponse.json({ error: 'אין הרשאה' }, { status: 403 })
   }
@@ -97,7 +106,7 @@ export async function POST(request: NextRequest) {
 
 // PATCH - עדכון משתמש (סיסמה, תפקיד, סטטוס, שחרור נעילה)
 export async function PATCH(request: NextRequest) {
-  const session = await requireAdmin()
+  const session = await requirePrimaryAdmin()
   if (!session) {
     return NextResponse.json({ error: 'אין הרשאה' }, { status: 403 })
   }
@@ -176,7 +185,7 @@ export async function PATCH(request: NextRequest) {
 
 // DELETE - מחיקת משתמש
 export async function DELETE(request: NextRequest) {
-  const session = await requireAdmin()
+  const session = await requirePrimaryAdmin()
   if (!session) {
     return NextResponse.json({ error: 'אין הרשאה' }, { status: 403 })
   }

@@ -5,21 +5,41 @@ import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { useDropzone } from 'react-dropzone'
 import {
-  Upload, FileText, CheckCircle2, XCircle, Loader2,
-  MapPin, Briefcase, Building2, AlertCircle,
-  ChevronDown, ChevronUp, Edit3, Trash2, Plus,
-  Sparkles, SkipForward, Save, RefreshCw, FileSpreadsheet,
-  FileType, FileType2, Inbox, Merge, Check, ExternalLink
+  Upload,
+  FileText,
+  CheckCircle2,
+  XCircle,
+  Loader2,
+  MapPin,
+  Briefcase,
+  Building2,
+  AlertCircle,
+  ChevronDown,
+  ChevronUp,
+  ChevronLeft,
+  Trash2,
+  Plus,
+  Sparkles,
+  SkipForward,
+  Save,
+  Inbox,
+  Merge,
+  Check,
+  ExternalLink,
+  Search,
+  X,
+  Circle,
+  ChevronsUpDown,
+  Wallet,
 } from 'lucide-react'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
 import { EmployerPickerCreate, type EmployerOption } from '@/components/employer-picker-create'
 import { assessMatchingReadiness } from '@/lib/matching-engine'
 
 // ── Types ────────────────────────────────────────────────
 type DuplicateHandlingMode = 'update' | 'create' | 'skip'
+type ReviewFilter = 'all' | 'new' | 'existing' | 'needs_attention' | 'skipped'
 
 interface JobReadinessSummary {
   ready: boolean
@@ -113,10 +133,25 @@ interface EmployerPositionBrief {
   active: boolean
 }
 
+interface EnrichedJobEntry {
+  job: JobCard
+  realIdx: number
+  data: ParsedJob
+  readiness: JobReadinessSummary
+  isSkipped: boolean
+  isConfirmed: boolean
+  hasDuplicate: boolean
+  isExistingToUpdate: boolean
+  isNewToCreate: boolean
+  needsAttention: boolean
+}
+
 // ── Constants ────────────────────────────────────────────
 const EMPLOYMENT_TYPES = [
   'משרה מלאה', 'משרה חלקית', 'חוזה', 'זמני', 'לא צוין'
 ]
+
+const FORMAT_LABELS = ['Word .docx/.doc', 'PDF', 'Excel', 'TXT/CSV']
 
 function computeJobReadiness(job: ParsedJob): JobReadinessSummary {
   const r = assessMatchingReadiness({
@@ -174,9 +209,22 @@ export default function BulkPositionsPage() {
   return (
     <Suspense
       fallback={
-        <div dir="rtl" className="min-h-screen p-8 flex items-center justify-center text-slate-500 gap-2">
-          <Loader2 className="w-5 h-5 animate-spin text-teal-700" />
-          <span>טוען מסך עדכון משרות...</span>
+        <div dir="rtl" className="max-w-6xl mx-auto p-4 md:p-8 space-y-6">
+          <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700 p-6 space-y-4">
+            <div className="h-7 w-64 rounded-lg t22-skeleton" />
+            <div className="h-4 w-96 max-w-full rounded-lg t22-skeleton" />
+          </div>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div className="lg:col-span-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700 p-6 space-y-4">
+              <div className="h-12 w-full rounded-xl t22-skeleton" />
+              <div className="h-24 w-full rounded-xl t22-skeleton" />
+              <div className="h-12 w-full rounded-xl t22-skeleton" />
+            </div>
+            <div className="lg:col-span-7 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700 p-6 space-y-4">
+              <div className="h-40 w-full rounded-2xl t22-skeleton" />
+              <div className="h-52 w-full rounded-xl t22-skeleton" />
+            </div>
+          </div>
         </div>
       }
     >
@@ -194,6 +242,7 @@ function BulkPositionsContent() {
   // Step 1 state
   const [inputText, setInputText] = useState('')
   const [employers, setEmployers] = useState<EmployerOption[]>([])
+  const [isLoadingEmployers, setIsLoadingEmployers] = useState(true)
   const [selectedEmployerId, setSelectedEmployerId] = useState(initialEmployerParam)
   const [activeMode, setActiveMode] = useState(true)
   const [singleBlock, setSingleBlock] = useState(false)
@@ -206,13 +255,17 @@ function BulkPositionsContent() {
 
   // Step 2 state
   const [jobs, setJobs] = useState<JobCard[]>([])
-  const [expandedId, setExpandedId] = useState<string | null>(null)
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set())
+  const [reviewFilter, setReviewFilter] = useState<ReviewFilter>('all')
+  const [reviewSearch, setReviewSearch] = useState('')
   const [showStep2EmployerPicker, setShowStep2EmployerPicker] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
+  const [saveError, setSaveError] = useState('')
   const [saveResults, setSaveResults] = useState<SaveSummary | null>(null)
 
   // ── טעינת לקוחות + בחירה מ-URL ─────────────────────────
   useEffect(() => {
+    setIsLoadingEmployers(true)
     fetch('/api/employers?limit=500', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : []))
       .then((data) => {
@@ -232,6 +285,9 @@ function BulkPositionsContent() {
         }
       })
       .catch(() => {})
+      .finally(() => {
+        setIsLoadingEmployers(false)
+      })
   }, [initialEmployerParam])
 
   const selectedEmployer = useMemo(
@@ -250,6 +306,7 @@ function BulkPositionsContent() {
   const handleSelectEmployerInReview = useCallback(async (newEmployerId: string) => {
     setSelectedEmployerId(newEmployerId)
     setShowStep2EmployerPicker(false)
+    setSaveError('')
     if (!newEmployerId) return
 
     try {
@@ -394,6 +451,7 @@ function BulkPositionsContent() {
 
     setParseError('')
     setParseWarnings([])
+    setSaveError('')
     setIsParsing(true)
 
     try {
@@ -425,11 +483,13 @@ function BulkPositionsContent() {
       }))
 
       if (cards.length === 1) {
-        setExpandedId(cards[0].id)
+        setExpandedIds(new Set([cards[0].id]))
       } else {
-        setExpandedId(null)
+        setExpandedIds(new Set())
       }
 
+      setReviewFilter('all')
+      setReviewSearch('')
       setJobs(cards)
       setStep('review')
     } catch {
@@ -437,6 +497,28 @@ function BulkPositionsContent() {
     } finally {
       setIsParsing(false)
     }
+  }
+
+  // ── פתיחה / סגירה של כרטיס משרה ─────────────────────────
+  const toggleExpanded = (id: string) => {
+    setExpandedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) {
+        next.delete(id)
+      } else {
+        next.add(id)
+      }
+      return next
+    })
+  }
+
+  const closeExpanded = (id: string) => {
+    setExpandedIds((prev) => {
+      if (!prev.has(id)) return prev
+      const next = new Set(prev)
+      next.delete(id)
+      return next
+    })
   }
 
   // ── עדכון שדה במשרה ─────────────────────────────────────
@@ -464,12 +546,12 @@ function BulkPositionsContent() {
     )
   }
 
-  // מיזוג שתי משרות סמוכות אם פוצלו בטעות
-  const mergeWithNext = (index: number) => {
+  // מיזוג שתי משרות סמוכות לפי האינדקס המקורי במערך jobs
+  const mergeWithNext = (realIdx: number) => {
     setJobs((prev) => {
-      if (index < 0 || index >= prev.length - 1) return prev
-      const first = prev[index]
-      const second = prev[index + 1]
+      if (realIdx < 0 || realIdx >= prev.length - 1) return prev
+      const first = prev[realIdx]
+      const second = prev[realIdx + 1]
       const d1 = { ...first.parsed, ...(first.editData || {}) }
       const d2 = { ...second.parsed, ...(second.editData || {}) }
 
@@ -500,7 +582,7 @@ function BulkPositionsContent() {
       }
 
       const nextList = [...prev]
-      nextList.splice(index, 2, {
+      nextList.splice(realIdx, 2, {
         ...first,
         parsed: mergedJob,
         editData: undefined,
@@ -512,16 +594,17 @@ function BulkPositionsContent() {
   // ── אישור / דילוג ────────────────────────────────────────
   const confirmJob = (id: string) => {
     setJobs((prev) => prev.map((j) => (j.id === id ? { ...j, status: 'confirmed' } : j)))
-    setExpandedId(null)
+    closeExpanded(id)
   }
 
   const skipJob = (id: string) => {
     setJobs((prev) => prev.map((j) => (j.id === id ? { ...j, status: 'skipped' } : j)))
-    setExpandedId(null)
+    closeExpanded(id)
   }
 
   const removeJob = (id: string) => {
     setJobs((prev) => prev.filter((j) => j.id !== id))
+    closeExpanded(id)
   }
 
   const confirmAll = () => {
@@ -532,10 +615,25 @@ function BulkPositionsContent() {
     )
   }
 
+  const resetForMoreUploads = () => {
+    setStep('input')
+    setJobs([])
+    setExpandedIds(new Set())
+    setReviewFilter('all')
+    setReviewSearch('')
+    setInputText('')
+    setUploadedFiles([])
+    setSaveResults(null)
+    setSaveError('')
+    setParseError('')
+    setParseWarnings([])
+  }
+
   // ── שמירה / עדכון ב-DB ──────────────────────────────────
   const handleSave = async () => {
+    setSaveError('')
     if (!selectedEmployerId) {
-      alert('יש לבחור לקוח לשיוך המשרות')
+      setSaveError('יש לבחור לקוח לשיוך המשרות לפני השמירה')
       return
     }
 
@@ -543,7 +641,7 @@ function BulkPositionsContent() {
       (j) => (j.status === 'confirmed' || j.status === 'pending') && j.duplicateAction !== 'skip'
     )
     if (toSave.length === 0) {
-      alert('אין משרות לשמירה — יש לאשר לפחות משרה אחת שלא סומנה לדילוג')
+      setSaveError('אין משרות פעילות לשמירה — אשרו או שחזרו לפחות משרה אחת שאינה בדילוג')
       return
     }
 
@@ -570,7 +668,7 @@ function BulkPositionsContent() {
       const data = await res.json().catch(() => ({}))
 
       if (!res.ok) {
-        alert(data.error || 'שגיאה בשמירת המשרות')
+        setSaveError(data.error || 'שגיאה בשמירת המשרות')
         return
       }
 
@@ -601,153 +699,474 @@ function BulkPositionsContent() {
       })
       setStep('done')
     } catch {
-      alert('שגיאת רשת בשמירת המשרות — נסו שוב')
+      setSaveError('שגיאת רשת בשמירת המשרות — נסו שוב')
     } finally {
       setIsSaving(false)
     }
   }
 
-  // ── ספירות וחיוויים ──────────────────────────────────────
-  const actionableJobs = jobs.filter(
-    (j) => (j.status === 'confirmed' || j.status === 'pending') && j.duplicateAction !== 'skip'
+  // ── עיבוד מאוחד לספירות, מוכנות וסינון (Single Source of Truth) ──
+  const enrichedJobs = useMemo<EnrichedJobEntry[]>(() => {
+    return jobs.map((job, realIdx) => {
+      const data: ParsedJob = { ...job.parsed, ...(job.editData || {}) }
+      const readiness = computeJobReadiness(data)
+      const isSkipped = job.status === 'skipped' || job.duplicateAction === 'skip'
+      const isConfirmed = job.status === 'confirmed' && !isSkipped
+      const hasDuplicate = Boolean(job.parsed.duplicate)
+      const isExistingToUpdate = !isSkipped && hasDuplicate && job.duplicateAction === 'update'
+      const isNewToCreate = !isSkipped && (!hasDuplicate || job.duplicateAction === 'create')
+      const needsAttention =
+        !isSkipped && (!readiness.role.ok || !readiness.geography.ok || !readiness.requirements.ok)
+
+      return {
+        job,
+        realIdx,
+        data,
+        readiness,
+        isSkipped,
+        isConfirmed,
+        hasDuplicate,
+        isExistingToUpdate,
+        isNewToCreate,
+        needsAttention,
+      }
+    })
+  }, [jobs])
+
+  const newToCreateCount = useMemo(
+    () => enrichedJobs.filter((item) => item.isNewToCreate).length,
+    [enrichedJobs]
   )
-  const confirmedCount = actionableJobs.length
-  const existingToUpdateCount = actionableJobs.filter(
-    (j) => Boolean(j.parsed.duplicate) && j.duplicateAction === 'update'
-  ).length
-  const newToCreateCount = confirmedCount - existingToUpdateCount
-  const skippedCount = jobs.filter((j) => j.status === 'skipped' || j.duplicateAction === 'skip').length
+  const existingToUpdateCount = useMemo(
+    () => enrichedJobs.filter((item) => item.isExistingToUpdate).length,
+    [enrichedJobs]
+  )
+  const needsAttentionCount = useMemo(
+    () => enrichedJobs.filter((item) => item.needsAttention).length,
+    [enrichedJobs]
+  )
+  const skippedCount = useMemo(
+    () => enrichedJobs.filter((item) => item.isSkipped).length,
+    [enrichedJobs]
+  )
+  const confirmedCount = newToCreateCount + existingToUpdateCount
+  const pendingApprovalCount = useMemo(
+    () => enrichedJobs.filter((item) => !item.isSkipped && item.job.status === 'pending').length,
+    [enrichedJobs]
+  )
 
-  const confidenceColor = (n: number) =>
-    n >= 80 ? 'text-emerald-700 bg-emerald-50 border-emerald-200' :
-    n >= 50 ? 'text-amber-700 bg-amber-50 border-amber-200' :
-    'text-red-700 bg-red-50 border-red-200'
+  const filteredJobs = useMemo(() => {
+    const q = reviewSearch.trim().toLowerCase()
+    return enrichedJobs.filter((entry) => {
+      if (reviewFilter === 'new' && !entry.isNewToCreate) return false
+      if (reviewFilter === 'existing' && !entry.isExistingToUpdate) return false
+      if (reviewFilter === 'needs_attention' && !entry.needsAttention) return false
+      if (reviewFilter === 'skipped' && !entry.isSkipped) return false
+
+      if (!q) return true
+      const titleMatch = entry.data.title?.toLowerCase().includes(q)
+      const locMatch = entry.data.location?.toLowerCase().includes(q)
+      const tagMatch = entry.data.tags?.some((t) => t.toLowerCase().includes(q))
+      return Boolean(titleMatch || locMatch || tagMatch)
+    })
+  }, [enrichedJobs, reviewFilter, reviewSearch])
+
+  const allVisibleExpanded =
+    filteredJobs.length > 0 && filteredJobs.every((entry) => expandedIds.has(entry.job.id))
+
+  const toggleExpandAllVisible = () => {
+    if (filteredJobs.length === 0) return
+    setExpandedIds((prev) => {
+      const next = new Set(prev)
+      if (allVisibleExpanded) {
+        for (const entry of filteredJobs) {
+          next.delete(entry.job.id)
+        }
+      } else {
+        for (const entry of filteredJobs) {
+          next.add(entry.job.id)
+        }
+      }
+      return next
+    })
+  }
+
+  const confidenceTone = (n: number) =>
+    n >= 80
+      ? 'text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800'
+      : n >= 50
+        ? 'text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800'
+        : 'text-rose-800 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800'
+
+  const savedCount = saveResults?.saved ?? 0
+  const updatedCount = saveResults?.updated ?? 0
+  const duplicateSkippedCount = saveResults?.duplicates ?? 0
+  const failedCount = saveResults?.failed ?? 0
+
+  const stepIndex = step === 'input' ? 1 : step === 'review' ? 2 : 3
 
   // ═══════════════════════════════════════════════════════
-  //  STEP 1 — INPUT (בחירת/יצירת לקוח + קבצים / טקסט)
+  //  UNIFIED PAGE SHELL (Header + Stepper + Active Step)
   // ═══════════════════════════════════════════════════════
-  if (step === 'input') {
-    return (
-      <div dir="rtl" className="min-h-screen p-4 md:p-6 space-y-6 max-w-4xl mx-auto">
-        {/* כותרת עליונה */}
-        <div className="rounded-xl border border-slate-200 bg-white p-5 flex items-center justify-between gap-4 flex-wrap">
-          <div className="flex items-center gap-3.5">
-            <div className="w-11 h-11 bg-teal-50 border border-teal-100 rounded-xl flex items-center justify-center shrink-0">
-              <Briefcase className="w-5 h-5 text-teal-700" />
+  return (
+    <div dir="rtl" className="max-w-6xl mx-auto p-4 md:p-8 space-y-6">
+      {/* Header + Stepper */}
+      <header className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700 p-5 md:p-6 space-y-5 shadow-xs">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex items-start gap-3.5 min-w-0">
+            <div className="w-11 h-11 rounded-2xl bg-teal-50 dark:bg-teal-950/60 border border-teal-200/70 dark:border-teal-800 flex items-center justify-center shrink-0">
+              <Briefcase className="w-5 h-5 text-teal-700 dark:text-teal-400" />
             </div>
-            <div>
-              <h1 className="text-xl md:text-2xl font-bold text-slate-900">עדכון והעלאת משרות ללקוח</h1>
-              <p className="text-sm text-slate-600 mt-0.5">
-                העלו קבצי Word, PDF או Excel — המערכת תחלץ את המשרות, תעדכן קיימות ותכין להתאמת מועמדים
+            <div className="space-y-1">
+              <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+                עדכון והעלאת משרות ללקוח
+              </h1>
+              <p className="text-sm text-slate-600 dark:text-slate-400">
+                חילוץ משרות מקבצי Word, PDF ו-Excel או מטקסט חופשי, עדכון משרות קיימות והכנה להתאמת מועמדים
               </p>
             </div>
           </div>
+
           <Link href="/dashboard/positions/email-imports">
-            <Button variant="outline" size="sm" className="border-slate-300 bg-white text-slate-700 hover:bg-slate-50 gap-1.5">
-              <Inbox className="w-4 h-4 text-teal-700" />
+            <Button
+              variant="outline"
+              className="min-h-11 rounded-xl border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 text-xs font-semibold gap-2 px-4 motion-reduce:transition-none"
+            >
+              <Inbox className="w-4 h-4 text-teal-700 dark:text-teal-400" />
               ייבוא משרות ממייל
             </Button>
           </Link>
         </div>
 
-        {/* שלב א׳: בחירת לקוח קיים או יצירת לקוח חדש */}
-        <Card className="rounded-xl border border-slate-200 bg-white shadow-xs">
-          <CardContent className="p-5 space-y-4">
+        {/* Stepper + Live Context Pills */}
+        <div className="border-t border-slate-100 dark:border-slate-800 pt-4 flex flex-wrap items-center justify-between gap-3">
+          <nav aria-label="שלבי עדכון משרות" className="flex items-center gap-2 flex-wrap">
+            {/* Step 1 */}
+            {step === 'review' ? (
+              <button
+                type="button"
+                onClick={() => setStep('input')}
+                className="inline-flex items-center gap-2 rounded-full border border-teal-200 dark:border-teal-800 bg-teal-50/70 dark:bg-teal-950/40 px-3.5 py-1.5 text-xs font-semibold text-teal-900 dark:text-teal-200 hover:bg-teal-100/80 transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600/40"
+                title="חזרה לעריכת לקוח וקבצים"
+              >
+                <Check className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400" />
+                <span className="tabular-nums">1. לקוח וקבצים</span>
+              </button>
+            ) : (
+              <span
+                aria-current={stepIndex === 1 ? 'step' : undefined}
+                className={`inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-semibold tabular-nums ${
+                  stepIndex === 1
+                    ? 'bg-teal-700 text-white'
+                    : 'border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200'
+                }`}
+              >
+                {stepIndex > 1 && <Check className="w-3.5 h-3.5" />}
+                <span>1. לקוח וקבצים</span>
+              </span>
+            )}
+
+            <ChevronLeft className="w-4 h-4 text-slate-300 dark:text-slate-600 shrink-0" />
+
+            {/* Step 2 */}
+            <span
+              aria-current={stepIndex === 2 ? 'step' : undefined}
+              className={`inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-semibold tabular-nums ${
+                stepIndex === 2
+                  ? 'bg-teal-700 text-white'
+                  : stepIndex > 2
+                    ? 'border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              {stepIndex > 2 && <Check className="w-3.5 h-3.5" />}
+              <span>2. סקירה ושיוך</span>
+            </span>
+
+            <ChevronLeft className="w-4 h-4 text-slate-300 dark:text-slate-600 shrink-0" />
+
+            {/* Step 3 */}
+            <span
+              aria-current={stepIndex === 3 ? 'step' : undefined}
+              className={`inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-semibold tabular-nums ${
+                stepIndex === 3
+                  ? 'bg-teal-700 text-white'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              <span>3. סיום</span>
+            </span>
+          </nav>
+
+          {/* תגיות הקשר חיות כשנבחר לקוח */}
+          {selectedEmployer && (
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 px-3 py-1 text-xs font-semibold text-slate-800 dark:text-slate-200">
+                <Building2 className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400 shrink-0" />
+                <span className="truncate max-w-[200px]">{selectedEmployer.name}</span>
+              </span>
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${
+                  activeMode
+                    ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+                    : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200'
+                }`}
+              >
+                {activeMode ? 'פעילות להתאמה' : 'טיוטה'}
+              </span>
+            </div>
+          )}
+        </div>
+      </header>
+
+      {/* ═══════════════════════════════════════════════════ */}
+      {/*  STEP 1 — INPUT (פריסה דו-טורית מאוזנת)           */}
+      {/* ═══════════════════════════════════════════════════ */}
+      {step === 'input' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* עמודה ימנית: הגדרת לקוח, אפשרויות קליטה ו-CTA ראשי */}
+          <section className="lg:col-span-5 lg:sticky lg:top-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700 p-5 md:p-6 space-y-5 shadow-xs">
             <EmployerPickerCreate
               employers={employers}
               selectedEmployerId={selectedEmployerId}
               onSelect={setSelectedEmployerId}
               onEmployerCreated={handleEmployerCreated}
-              label="1. בחירת לקוח קיים או פתיחת לקוח חדש (חובה)"
+              loading={isLoadingEmployers}
+              label="לקוח לשיוך המשרות"
             />
 
-            <div className="border-t border-slate-100 pt-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <label className="flex items-center gap-2.5 text-sm text-slate-700 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={activeMode}
-                  onChange={(e) => setActiveMode(e.target.checked)}
-                  className="accent-teal-700 w-4 h-4"
-                />
-                <span>
-                  שמור כמשרות <span className="text-teal-800 font-semibold">פעילות במערכת</span> להתאמת מועמדים מיד עם השמירה
+            <div className="border-t border-slate-100 dark:border-slate-800 pt-5 space-y-4">
+              {/* Segmented: סטטוס שמירה */}
+              <div className="space-y-2">
+                <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  סטטוס המשרות עם השמירה
                 </span>
-              </label>
-              {!activeMode && (
-                <span className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1">
-                  יישמר כטיוטה לא פעילה
-                </span>
-              )}
-            </div>
-          </CardContent>
-        </Card>
+                <div
+                  role="radiogroup"
+                  aria-label="סטטוס המשרות עם השמירה"
+                  className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 p-1"
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={activeMode}
+                    onClick={() => setActiveMode(true)}
+                    className={`min-h-11 rounded-lg px-3 text-xs font-semibold transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600/40 ${
+                      activeMode
+                        ? 'bg-white dark:bg-slate-900 text-teal-900 dark:text-teal-200 shadow-xs border border-slate-200/80 dark:border-slate-700'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    פעילות להתאמה
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={!activeMode}
+                    onClick={() => setActiveMode(false)}
+                    className={`min-h-11 rounded-lg px-3 text-xs font-semibold transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600/40 ${
+                      !activeMode
+                        ? 'bg-white dark:bg-slate-900 text-amber-900 dark:text-amber-200 shadow-xs border border-slate-200/80 dark:border-slate-700'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    טיוטה לא פעילה
+                  </button>
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {activeMode
+                    ? 'המשרות ייפתחו להתאמת מועמדים מיד לאחר השמירה.'
+                    : 'המשרות יישמרו כטיוטה פנימית ללא הפעלה במנוע ההתאמות.'}
+                </p>
+              </div>
 
-        {/* שלב ב׳: העלאת קבצי Word / PDF / Excel או הדבקת טקסט */}
-        <Card className="rounded-xl border border-slate-200 bg-white shadow-xs">
-          <CardHeader className="pb-2 px-5 pt-5">
-            <CardTitle className="text-slate-900 text-sm font-semibold flex items-center justify-between gap-2 flex-wrap">
-              <span className="flex items-center gap-2">
-                <FileText className="w-4 h-4 text-teal-700" />
-                2. העלאת קבצי משרות (Word / PDF / Excel) או הזנת טקסט
+              {/* Segmented: אופן קריאת המסמך */}
+              <div className="space-y-2">
+                <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  אופן קריאת המסמך / הטקסט
+                </span>
+                <div
+                  role="radiogroup"
+                  aria-label="אופן קריאת המסמך"
+                  className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 p-1"
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={!singleBlock}
+                    onClick={() => setSingleBlock(false)}
+                    className={`min-h-11 rounded-lg px-3 text-xs font-semibold transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600/40 ${
+                      !singleBlock
+                        ? 'bg-white dark:bg-slate-900 text-teal-900 dark:text-teal-200 shadow-xs border border-slate-200/80 dark:border-slate-700'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    מספר משרות במסמך
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={singleBlock}
+                    onClick={() => setSingleBlock(true)}
+                    className={`min-h-11 rounded-lg px-3 text-xs font-semibold transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600/40 ${
+                      singleBlock
+                        ? 'bg-white dark:bg-slate-900 text-teal-900 dark:text-teal-200 shadow-xs border border-slate-200/80 dark:border-slate-700'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    משרה אחת בלבד
+                  </button>
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {singleBlock
+                    ? 'מתאים לקובץ Word ארוך של משרה בודדת הכולל מספר כותרות משנה.'
+                    : 'המערכת תזהה ותפצל אוטומטית מספר משרות מתוך הקבצים והטקסט.'}
+                </p>
+              </div>
+            </div>
+
+            {/* חיווי מוכנות לניתוח + CTA */}
+            <div className="border-t border-slate-100 dark:border-slate-800 pt-5 space-y-4">
+              <div className="rounded-xl border border-slate-200/80 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/50 p-3.5 space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-2 text-slate-700 dark:text-slate-300">
+                    {selectedEmployerId ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    ) : (
+                      <Circle className="w-4 h-4 text-slate-300 dark:text-slate-600 shrink-0" />
+                    )}
+                    <span className={selectedEmployerId ? 'font-semibold text-slate-900 dark:text-slate-100' : ''}>
+                      {selectedEmployer ? `לקוח: ${selectedEmployer.name}` : 'בחירת לקוח לשיוך'}
+                    </span>
+                  </span>
+                  <span className={selectedEmployerId ? 'text-emerald-700 dark:text-emerald-400 font-semibold' : 'text-slate-400'}>
+                    {selectedEmployerId ? 'מוכן' : 'חובה'}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-2 text-slate-700 dark:text-slate-300">
+                    {inputText.trim() ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    ) : (
+                      <Circle className="w-4 h-4 text-slate-300 dark:text-slate-600 shrink-0" />
+                    )}
+                    <span className={inputText.trim() ? 'font-semibold text-slate-900 dark:text-slate-100' : ''}>
+                      {inputText.trim() ? 'תוכן משרות הוזן' : 'קובץ משרות או טקסט'}
+                    </span>
+                  </span>
+                  <span className="tabular-nums text-slate-500 dark:text-slate-400">
+                    {inputText.trim()
+                      ? `${inputText.length.toLocaleString('he-IL')} תווים`
+                      : 'חובה'}
+                  </span>
+                </div>
+              </div>
+
+              {parseError && (
+                <div className="flex items-start gap-2 text-rose-800 dark:text-rose-200 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 rounded-xl px-3.5 py-3 text-xs font-semibold">
+                  <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                  <span>{parseError}</span>
+                </div>
+              )}
+
+              <Button
+                type="button"
+                onClick={handleParse}
+                disabled={isParsing || isExtracting || !inputText.trim() || !selectedEmployerId}
+                className="w-full min-h-12 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-semibold text-sm shadow-xs gap-2 motion-reduce:transition-none disabled:opacity-50"
+              >
+                {isParsing ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    מחלץ משרות ובודק מוכנות להתאמה...
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-4 h-4" />
+                    נתח משרות והמשך לסקירה
+                  </>
+                )}
+              </Button>
+            </div>
+          </section>
+
+          {/* עמודה שמאלית: קבצים ותוכן משרות */}
+          <section className="lg:col-span-7 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700 p-5 md:p-6 space-y-5 shadow-xs">
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <div className="flex items-center gap-2">
+                <FileText className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0" />
+                <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
+                  קבצים ותוכן המשרות
+                </h2>
+              </div>
+              <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                עד 20 קבצים במקביל · עד 25MB לקובץ
               </span>
-              <span className="text-xs font-normal text-slate-500">
-                ניתן לבחור או לגרור מספר קבצים במקביל (עד 20 קבצים)
-              </span>
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="px-5 pb-5 space-y-4">
-            {/* אזור גרירה והעלאה */}
+            </div>
+
+            {/* אזור גרירה והעלאה רגוע ונקי */}
             <div
               {...getRootProps()}
-              className={`relative border-2 border-dashed rounded-xl transition-colors ${
+              className={`rounded-2xl border border-dashed p-6 transition-colors motion-reduce:transition-none ${
                 isDragActive
-                  ? 'border-teal-500 bg-teal-50/50'
-                  : 'border-slate-300 bg-slate-50/70 hover:border-teal-400 hover:bg-slate-50'
+                  ? 'border-teal-600 bg-teal-50/50 dark:bg-teal-950/30'
+                  : 'border-slate-300 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/40 hover:border-teal-500/70 hover:bg-slate-50'
               }`}
             >
               <input {...getInputProps()} />
 
               {isExtracting ? (
-                <div className="flex flex-col items-center justify-center py-8 gap-2">
-                  <Loader2 className="w-7 h-7 text-teal-700 animate-spin" />
-                  <span className="text-sm font-medium text-slate-700">מחלץ טקסט מקבצי המשרות...</span>
+                <div className="flex flex-col items-center justify-center py-6 gap-2.5 text-center">
+                  <Loader2 className="w-6 h-6 text-teal-700 dark:text-teal-400 animate-spin" />
+                  <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+                    מחלץ טקסט מקבצי המשרות...
+                  </p>
                 </div>
               ) : isDragActive ? (
-                <div className="flex flex-col items-center justify-center py-8 gap-2">
-                  <Upload className="w-7 h-7 text-teal-700" />
-                  <span className="text-sm font-semibold text-teal-800">שחררו את הקבצים כאן לחילוץ אוטומטי</span>
+                <div className="flex flex-col items-center justify-center py-6 gap-2 text-center">
+                  <Upload className="w-6 h-6 text-teal-700 dark:text-teal-400" />
+                  <p className="text-sm font-semibold text-teal-900 dark:text-teal-200">
+                    שחררו כאן את הקבצים לחילוץ אוטומטי
+                  </p>
                 </div>
               ) : (
-                <div className="flex flex-col items-center justify-center py-6 px-4 gap-3">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-10 h-10 bg-blue-50 border border-blue-100 rounded-xl flex items-center justify-center" title="Word (.docx / .doc)">
-                      <FileType2 className="w-5 h-5 text-blue-600" />
-                    </div>
-                    <div className="w-10 h-10 bg-red-50 border border-red-100 rounded-xl flex items-center justify-center" title="PDF">
-                      <FileType className="w-5 h-5 text-red-600" />
-                    </div>
-                    <div className="w-10 h-10 bg-emerald-50 border border-emerald-100 rounded-xl flex items-center justify-center" title="Excel / CSV">
-                      <FileSpreadsheet className="w-5 h-5 text-emerald-600" />
-                    </div>
+                <div className="flex flex-col items-center justify-center text-center gap-3.5">
+                  <div className="w-12 h-12 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex items-center justify-center text-teal-700 dark:text-teal-400 shadow-xs">
+                    <Upload className="w-5 h-5" />
                   </div>
-                  <div className="text-center">
-                    <p className="text-sm font-semibold text-slate-800">
-                      גררו לכאן קבצי Word (DOCX / DOC), PDF, Excel או TXT
+
+                  <div className="space-y-1">
+                    <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      גררו לכאן קבצי משרות או בחרו מהמחשב
                     </p>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      כל קובץ נוסף יצטרף אוטומטית לרשימה בלי לדרוס קבצים קודמים · עד 25MB לקובץ
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      כל קובץ נוסף מתווסף לרשימה מבלי לדרוס קבצים קודמים
                     </p>
                   </div>
+
+                  <div className="flex items-center justify-center gap-1.5 flex-wrap">
+                    {FORMAT_LABELS.map((fmt) => (
+                      <span
+                        key={fmt}
+                        className="rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-2.5 py-0.5 text-xs text-slate-600 dark:text-slate-300"
+                        dir="ltr"
+                      >
+                        {fmt}
+                      </span>
+                    ))}
+                  </div>
+
                   <Button
                     type="button"
                     variant="outline"
-                    size="sm"
                     onClick={() => fileInputRef.current?.click()}
-                    className="border-slate-300 bg-white text-slate-700 hover:border-teal-600 hover:text-teal-800 gap-1.5"
+                    className="min-h-11 rounded-xl border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 hover:border-teal-600 hover:text-teal-800 text-xs font-semibold gap-2 px-5 motion-reduce:transition-none"
                   >
-                    <Upload className="w-4 h-4" />
-                    {uploadedFiles.length > 0 ? 'הוסף קבצים נוספים' : 'בחר קבצים מהמחשב'}
+                    <Upload className="w-4 h-4 text-teal-700 dark:text-teal-400" />
+                    {uploadedFiles.length > 0 ? 'הוספת קבצים נוספים' : 'בחירת קבצים מהמחשב'}
                   </Button>
+
                   <input
                     ref={fileInputRef}
                     type="file"
@@ -762,52 +1181,59 @@ function BulkPositionsContent() {
 
             {/* רשימת הקבצים שנטענו */}
             {uploadedFiles.length > 0 && (
-              <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 space-y-2">
-                <div className="flex items-center justify-between text-xs text-slate-600">
-                  <span className="font-semibold text-slate-700">
-                    קבצים שחולצו ({uploadedFiles.length}):
+              <div className="rounded-2xl border border-slate-200/80 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/40 p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-semibold text-slate-800 dark:text-slate-200 tabular-nums">
+                    קבצים שנטענו ({uploadedFiles.length})
                   </span>
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="text-teal-700 hover:underline font-medium flex items-center gap-1"
+                    className="inline-flex items-center gap-1 text-teal-700 dark:text-teal-400 hover:underline font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600/30 rounded-lg px-1.5 py-0.5"
                   >
-                    <Plus className="w-3 h-3" />
-                    הוסף קובץ נוסף
+                    <Plus className="w-3.5 h-3.5" />
+                    הוסף קובץ
                   </button>
                 </div>
-                <div className="space-y-1.5">
+
+                <div className="space-y-2">
                   {uploadedFiles.map((file) => (
                     <div
                       key={file.id}
-                      className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs ${
+                      className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-xs ${
                         file.error
-                          ? 'border-red-200 bg-red-50 text-red-800'
-                          : 'border-slate-200 bg-white text-slate-700'
+                          ? 'border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-900 dark:text-rose-200'
+                          : 'border-slate-200/90 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200'
                       }`}
                     >
-                      <div className="flex items-center gap-2 min-w-0">
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
                         {file.error ? (
-                          <AlertCircle className="w-4 h-4 text-red-500 shrink-0" />
+                          <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
                         ) : (
-                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                         )}
-                        <span className="font-medium truncate">{file.fileName}</span>
-                        {file.error ? (
-                          <span className="text-red-600">({file.error})</span>
-                        ) : (
-                          <span className="text-slate-400 shrink-0">
-                            {file.chars.toLocaleString()} תווים
-                          </span>
-                        )}
+                        <div className="min-w-0 flex items-center gap-2 flex-wrap">
+                          <span className="font-semibold truncate">{file.fileName}</span>
+                          {file.error ? (
+                            <span className="text-rose-700 dark:text-rose-300">שגיאת חילוץ: {file.error}</span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1.5 text-slate-500 dark:text-slate-400 tabular-nums">
+                              <span>חולץ</span>
+                              <span>·</span>
+                              <span>{file.chars.toLocaleString('he-IL')} תווים</span>
+                            </span>
+                          )}
+                        </div>
                       </div>
+
                       <button
                         type="button"
                         onClick={() => removeUploadedFile(file.id)}
-                        className="text-slate-400 hover:text-red-600 p-1 rounded transition-colors shrink-0"
+                        className="min-h-9 min-w-9 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors motion-reduce:transition-none shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/30"
+                        aria-label={`הסר קובץ ${file.fileName}`}
                         title="הסר קובץ זה"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
                   ))}
@@ -815,31 +1241,19 @@ function BulkPositionsContent() {
               </div>
             )}
 
-            {/* מתג משרה בודדת */}
-            <div className="flex items-center justify-between gap-3 flex-wrap rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
-              <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={singleBlock}
-                  onChange={(e) => setSingleBlock(e.target.checked)}
-                  className="accent-teal-700 w-3.5 h-3.5"
-                />
-                <span className="font-medium">הקובץ / הטקסט מכיל משרה אחת בלבד</span>
-                <span className="text-slate-500 hidden sm:inline">
-                  (מומלץ למסמך Word ארוך של משרה בודדת עם תתי-כותרות)
-                </span>
-              </label>
-              <span className="text-[11px] text-slate-500">
-                להפרדה ידנית בין מספר משרות: שורת <code className="text-teal-700 font-semibold">---</code>
-              </span>
-            </div>
-
-            {/* תיבת טקסט לעריכה או הדבקה ישירה */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between text-xs text-slate-500">
-                <span>תוכן המשרות (ניתן גם להדביק או לערוך ישירות):</span>
+            {/* אזור עריכת / הדבקת טקסט */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
+                <label
+                  htmlFor="bulk-jobs-textarea"
+                  className="font-semibold text-slate-700 dark:text-slate-300"
+                >
+                  תוכן המשרות לעיבוד (ניתן להדביק או לערוך ישירות)
+                </label>
                 <div className="flex items-center gap-3">
-                  <span>{inputText.length.toLocaleString()} תווים</span>
+                  <span className="text-slate-500 dark:text-slate-400 tabular-nums">
+                    {inputText.length.toLocaleString('he-IL')} תווים
+                  </span>
                   {(inputText || uploadedFiles.length > 0) && (
                     <button
                       type="button"
@@ -848,9 +1262,9 @@ function BulkPositionsContent() {
                         setUploadedFiles([])
                         setParseError('')
                       }}
-                      className="text-slate-500 hover:text-red-600 flex items-center gap-1"
+                      className="inline-flex items-center gap-1 text-slate-500 hover:text-rose-600 font-semibold rounded-lg px-2 py-1 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/30"
                     >
-                      <Trash2 className="w-3 h-3" />
+                      <Trash2 className="w-3.5 h-3.5" />
                       נקה הכל
                     </button>
                   )}
@@ -858,845 +1272,1100 @@ function BulkPositionsContent() {
               </div>
 
               <textarea
+                id="bulk-jobs-textarea"
                 value={inputText}
                 onChange={(e) => setInputText(e.target.value)}
-                placeholder={`העלו קובץ Word / PDF / Excel למעלה, או הדביקו כאן תיאור משרה אחד או יותר:
-
-מחסנאי ממוחשב
-מיקום: אשדוד | שכר: 10,000-12,000 ₪
-דרישות:
-• רישיון מלגזה בתוקף - חובה
-• ניסיון במחסן ממוחשב - יתרון
----
-נציג/ת שירות לקוחות
-מיקום: ראשון לציון | משרה מלאה
-...`}
-                rows={9}
-                className="w-full bg-white text-slate-800 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-600/15 resize-y leading-relaxed"
+                placeholder={`העלו קבצים למעלה או הדביקו כאן תיאור של משרה אחת או יותר:\n\nמחסנאי ממוחשב\nמיקום: אשדוד | שכר: 10,000-12,000 ₪\nדרישות:\n• רישיון מלגזה בתוקף - חובה\n• ניסיון במחסן ממוחשב - יתרון\n---\nנציג/ת שירות לקוחות\nמיקום: ראשון לציון | משרה מלאה`}
+                rows={10}
+                className="w-full bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-xl p-4 text-sm focus-visible:outline-none focus-visible:border-teal-600 focus-visible:ring-2 focus-visible:ring-teal-600/20 resize-y leading-relaxed"
                 dir="auto"
               />
-            </div>
-          </CardContent>
-        </Card>
 
-        {parseError && (
-          <div className="flex items-center gap-2 text-red-700 bg-red-50 border border-red-200 rounded-xl px-4 py-3 text-sm">
-            <AlertCircle className="w-4 h-4 shrink-0" />
-            <span>{parseError}</span>
-          </div>
-        )}
-
-        <Button
-          onClick={handleParse}
-          disabled={isParsing || !inputText.trim() || !selectedEmployerId}
-          className="w-full bg-teal-700 hover:bg-teal-800 text-white font-semibold py-3 h-12 rounded-xl shadow-xs disabled:opacity-50 disabled:cursor-not-allowed text-base"
-        >
-          {isParsing ? (
-            <>
-              <Loader2 className="w-5 h-5 ml-2 animate-spin" />
-              מחלץ משרות ובודק מוכנות להתאמת מועמדים...
-            </>
-          ) : (
-            <>
-              <Sparkles className="w-5 h-5 ml-2" />
-              נתח משרות והמשך לסקירה ועדכון
-            </>
-          )}
-        </Button>
-      </div>
-    )
-  }
-
-  // ═══════════════════════════════════════════════════════
-  //  STEP 2 — REVIEW (סקירה, שיוך ללקוח, עדכון קיימות, מוכנות)
-  // ═══════════════════════════════════════════════════════
-  if (step === 'review') {
-    return (
-      <div dir="rtl" className="min-h-screen p-4 md:p-6 space-y-4 max-w-4xl mx-auto">
-        {/* כותרת עליונה */}
-        <div className="rounded-xl border border-slate-200 bg-white p-4 flex items-center justify-between flex-wrap gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-teal-50 border border-teal-100 rounded-xl flex items-center justify-center">
-              <Edit3 className="w-5 h-5 text-teal-700" />
+              <details className="group rounded-xl border border-slate-200/80 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/40 px-4 py-2.5 text-xs text-slate-600 dark:text-slate-400">
+                <summary className="cursor-pointer font-semibold text-slate-700 dark:text-slate-300 flex items-center justify-between gap-2 list-none select-none">
+                  <span>איך מפרידים ידנית בין משרות בטקסט חופשי?</span>
+                  <ChevronDown className="w-4 h-4 text-slate-400 transition-transform group-open:rotate-180 motion-reduce:transition-none shrink-0" />
+                </summary>
+                <p className="mt-2 leading-relaxed">
+                  המערכת מפרידה אוטומטית בין משרות לפי כותרות ומבנה המסמך. אם ברצונכם לקבוע נקודת פיצול מדויקת ידנית בין שתי משרות, הוסיפו שורה נפרדת עם שלושה מקפים (<code className="text-teal-700 dark:text-teal-400 font-semibold" dir="ltr">---</code>).
+                </p>
+              </details>
             </div>
-            <div>
-              <h1 className="text-lg md:text-xl font-bold text-slate-900">
-                סקירה ועדכון — {jobs.length} משרות שזוהו
-              </h1>
-              <p className="text-xs md:text-sm text-slate-600">
-                בדקו את הפרטים, את חיווי המוכנות להתאמה ואת הפעולה למשרות קיימות לפני השמירה
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={confirmAll}
-              className="border-emerald-300 text-emerald-700 hover:bg-emerald-50 gap-1"
-            >
-              <CheckCircle2 className="w-4 h-4" />
-              אשר הכל ({jobs.filter((j) => j.status === 'pending').length})
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setStep('input')}
-              className="border-slate-300 bg-white text-slate-700 hover:bg-slate-50 gap-1"
-            >
-              <RefreshCw className="w-4 h-4" />
-              חזרה לקבצים / טקסט
-            </Button>
-          </div>
+          </section>
         </div>
+      )}
 
-        {/* סרגל שיוך בולט ללקוח + אפשרות החלפה גם בשלב הסקירה */}
-        <div className="rounded-xl border border-teal-200 bg-teal-50/40 p-4 space-y-3">
-          <div className="flex items-center justify-between gap-3 flex-wrap">
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <Building2 className="w-4 h-4 text-teal-700" />
-              <span className="text-sm text-slate-700">משויך ללקוח:</span>
-              <span className="text-sm font-bold text-teal-950 bg-white border border-teal-200 rounded-lg px-2.5 py-1">
-                {selectedEmployer?.name || 'לא נבחר לקוח'}
-              </span>
-              <span className="text-xs text-slate-600">
-                · סטטוס בשמירה:{' '}
-                <strong className={activeMode ? 'text-emerald-700' : 'text-amber-700'}>
-                  {activeMode ? 'משרות פעילות' : 'טיוטה לא פעילה'}
-                </strong>
-              </span>
+      {/* ═══════════════════════════════════════════════════ */}
+      {/*  STEP 2 — REVIEW (סקירה מהירה ונוחה של 5–30 משרות) */}
+      {/* ═══════════════════════════════════════════════════ */}
+      {step === 'review' && (
+        <div className="space-y-5">
+          {/* סרגל שיוך לקוח והגדרות פרסום */}
+          <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700 p-4 md:p-5 space-y-4 shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3 flex-wrap min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-teal-50 dark:bg-teal-950/60 border border-teal-200/70 dark:border-teal-800 flex items-center justify-center shrink-0">
+                  <Building2 className="w-4 h-4 text-teal-700 dark:text-teal-400" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs text-slate-500 dark:text-slate-400">לקוח משויך למשרות</div>
+                  <div className="text-base font-semibold text-slate-900 dark:text-slate-100 truncate">
+                    {selectedEmployer?.name || 'לא נבחר לקוח'}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2.5 flex-wrap">
+                {/* בורר מהיר לסטטוס שמירה */}
+                <div
+                  role="radiogroup"
+                  aria-label="סטטוס פרסום בשמירה"
+                  className="inline-flex items-center rounded-xl bg-slate-100 dark:bg-slate-800 p-1 gap-1"
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={activeMode}
+                    onClick={() => setActiveMode(true)}
+                    className={`min-h-9 rounded-lg px-3 text-xs font-semibold transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600/40 ${
+                      activeMode
+                        ? 'bg-white dark:bg-slate-900 text-teal-900 dark:text-teal-200 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                    }`}
+                  >
+                    פעילות להתאמה
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={!activeMode}
+                    onClick={() => setActiveMode(false)}
+                    className={`min-h-9 rounded-lg px-3 text-xs font-semibold transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600/40 ${
+                      !activeMode
+                        ? 'bg-white dark:bg-slate-900 text-amber-900 dark:text-amber-200 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                    }`}
+                  >
+                    טיוטה
+                  </button>
+                </div>
+
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setShowStep2EmployerPicker((v) => !v)}
+                  className="min-h-11 rounded-xl border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 text-xs font-semibold px-4 motion-reduce:transition-none"
+                >
+                  {showStep2EmployerPicker ? 'סגור בחירת לקוח' : 'החלף לקוח'}
+                </Button>
+              </div>
             </div>
-            <div className="flex items-center gap-2">
-              <label className="flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer select-none bg-white border border-slate-200 rounded-lg px-2.5 py-1.5">
-                <input
-                  type="checkbox"
-                  checked={activeMode}
-                  onChange={(e) => setActiveMode(e.target.checked)}
-                  className="accent-teal-700 w-3.5 h-3.5"
+
+            {showStep2EmployerPicker && (
+              <div className="border-t border-slate-100 dark:border-slate-800 pt-4">
+                <EmployerPickerCreate
+                  employers={employers}
+                  selectedEmployerId={selectedEmployerId}
+                  onSelect={handleSelectEmployerInReview}
+                  onEmployerCreated={handleEmployerCreated}
+                  loading={isLoadingEmployers}
+                  compact
+                  label=""
                 />
-                פעילות להתאמה
-              </label>
+              </div>
+            )}
+          </section>
+
+          {parseWarnings.length > 0 && (
+            <div className="rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 text-xs text-amber-900 dark:text-amber-200 space-y-1.5">
+              {parseWarnings.map((warning, i) => (
+                <div key={i} className="flex items-start gap-2 font-semibold">
+                  <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <span>{warning}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* אריחי סינון לחיצים (KPI Filter Tiles) */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3" role="tablist" aria-label="סינון משרות בסקירה">
+            {(
+              [
+                { id: 'all' as const, label: 'הכל', count: jobs.length, countTone: 'text-slate-900 dark:text-slate-100' },
+                { id: 'new' as const, label: 'חדשות ליצירה', count: newToCreateCount, countTone: 'text-emerald-700 dark:text-emerald-400' },
+                { id: 'existing' as const, label: 'קיימות לעדכון', count: existingToUpdateCount, countTone: 'text-sky-700 dark:text-sky-400' },
+                { id: 'needs_attention' as const, label: 'דורשות השלמה', count: needsAttentionCount, countTone: 'text-amber-700 dark:text-amber-400' },
+                { id: 'skipped' as const, label: 'בדילוג', count: skippedCount, countTone: 'text-slate-500 dark:text-slate-400' },
+              ]
+            ).map((tile) => {
+              const isActive = reviewFilter === tile.id
+              return (
+                <button
+                  key={tile.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={() => setReviewFilter(tile.id)}
+                  className={`rounded-2xl border p-4 text-start transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600/40 ${
+                    isActive
+                      ? 'bg-white dark:bg-slate-900 border-teal-600 dark:border-teal-500 ring-1 ring-teal-600/30 shadow-xs'
+                      : 'bg-white dark:bg-slate-900 border-slate-200/80 dark:border-slate-700 hover:border-slate-300'
+                  }`}
+                >
+                  <div className={`text-2xl font-semibold tabular-nums ${tile.countTone}`}>
+                    {tile.count}
+                  </div>
+                  <div className="text-xs font-semibold text-slate-600 dark:text-slate-300 mt-1">
+                    {tile.label}
+                  </div>
+                </button>
+              )
+            })}
+          </div>
+
+          {/* שורת חיפוש וכלים */}
+          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700 p-3.5 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+            <div className="relative flex-1 min-w-[220px]">
+              <Search className="w-4 h-4 text-slate-400 absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Input
+                value={reviewSearch}
+                onChange={(e) => setReviewSearch(e.target.value)}
+                placeholder="חיפוש מהיר במשרות לפי כותרת, מיקום או תגיות..."
+                className="ps-10 pe-9 min-h-11 rounded-xl border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
+              />
+              {reviewSearch && (
+                <button
+                  type="button"
+                  onClick={() => setReviewSearch('')}
+                  className="absolute end-2 top-1/2 -translate-y-1/2 min-h-8 min-w-8 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600/30"
+                  aria-label="נקה חיפוש במשרות"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap">
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
-                onClick={() => setShowStep2EmployerPicker((v) => !v)}
-                className="h-8 border-slate-300 bg-white text-slate-700 hover:bg-slate-50 text-xs"
+                onClick={toggleExpandAllVisible}
+                disabled={filteredJobs.length === 0}
+                className="min-h-11 rounded-xl border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 text-xs font-semibold gap-1.5 px-3.5 motion-reduce:transition-none"
               >
-                {showStep2EmployerPicker ? 'סגור בחירת לקוח' : 'החלף לקוח'}
+                <ChevronsUpDown className="w-4 h-4 text-slate-500" />
+                {allVisibleExpanded ? 'כווץ הכל' : 'הרחב הכל'}
+              </Button>
+
+              <Button
+                type="button"
+                variant="outline"
+                onClick={confirmAll}
+                disabled={pendingApprovalCount === 0}
+                className="min-h-11 rounded-xl border-emerald-300 dark:border-emerald-800 bg-white dark:bg-slate-900 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-50 text-xs font-semibold gap-1.5 px-4 tabular-nums motion-reduce:transition-none"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                אשר הכל ({pendingApprovalCount})
               </Button>
             </div>
           </div>
 
-          {showStep2EmployerPicker && (
-            <div className="rounded-xl bg-white border border-slate-200 p-3">
-              <EmployerPickerCreate
-                employers={employers}
-                selectedEmployerId={selectedEmployerId}
-                onSelect={handleSelectEmployerInReview}
-                onEmployerCreated={handleEmployerCreated}
-                compact
-                label=""
-              />
-            </div>
-          )}
-        </div>
-
-        {parseWarnings.length > 0 && (
-          <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900 space-y-1">
-            {parseWarnings.map((warning, i) => (
-              <div key={i} className="flex items-center gap-1.5">
-                <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                <span>{warning}</span>
+          {/* רשימת כרטיסי משרות או מצב ריק בסינון */}
+          {filteredJobs.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 py-14 px-4 text-center space-y-3">
+              <Search className="w-8 h-8 text-slate-400 mx-auto" />
+              <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+                לא נמצאו משרות התואמות לסינון או לחיפוש הנוכחי.
+              </p>
+              <div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    setReviewFilter('all')
+                    setReviewSearch('')
+                  }}
+                  className="min-h-11 rounded-xl border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-teal-800 dark:text-teal-300 text-xs font-semibold px-4 motion-reduce:transition-none"
+                >
+                  נקה סינון
+                </Button>
               </div>
-            ))}
-          </div>
-        )}
-
-        {/* סיכום מהיר */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <div className="rounded-xl border border-slate-200 bg-white p-3 text-center">
-            <div className="text-xl font-bold text-slate-900">{jobs.length}</div>
-            <div className="text-xs text-slate-500">סה״כ זוהו</div>
-          </div>
-          <div className="rounded-xl border border-slate-200 bg-white p-3 text-center">
-            <div className="text-xl font-bold text-emerald-700">{newToCreateCount}</div>
-            <div className="text-xs text-slate-500">משרות חדשות ליצירה</div>
-          </div>
-          <div className="rounded-xl border border-slate-200 bg-white p-3 text-center">
-            <div className="text-xl font-bold text-blue-700">{existingToUpdateCount}</div>
-            <div className="text-xs text-slate-500">קיימות לעדכון</div>
-          </div>
-          <div className="rounded-xl border border-slate-200 bg-white p-3 text-center">
-            <div className="text-xl font-bold text-slate-500">{skippedCount}</div>
-            <div className="text-xs text-slate-500">בדילוג</div>
-          </div>
-        </div>
-
-        {/* כרטיסי משרות */}
-        <div className="space-y-3">
-          {jobs.map((job, idx) => {
-            const data: ParsedJob = { ...job.parsed, ...(job.editData || {}) }
-            const liveReadiness = computeJobReadiness(data)
-            const isExpanded = expandedId === job.id
-            const isSkipped = job.status === 'skipped' || job.duplicateAction === 'skip'
-            const isConfirmed = job.status === 'confirmed' && !isSkipped
-            const hasDuplicate = Boolean(job.parsed.duplicate)
-
-            const geoSummary = liveReadiness.geography.nationwide
-              ? 'כל הארץ'
-              : liveReadiness.geography.remote
-                ? 'עבודה מרחוק'
-                : liveReadiness.geography.measurableCities.length > 0
-                  ? `${liveReadiness.geography.measurableCities.join(', ')} (${liveReadiness.geography.radiusKm} ק״מ)`
+            </div>
+          ) : (
+            <div className="space-y-3.5">
+              {filteredJobs.map((entry) => {
+                const {
+                  job,
+                  realIdx,
+                  data,
+                  readiness: liveReadiness,
+                  isSkipped,
+                  isConfirmed,
+                  hasDuplicate,
+                } = entry
+                const isExpanded = expandedIds.has(job.id)
+                const nextJobInArray = realIdx < jobs.length - 1 ? jobs[realIdx + 1] : null
+                const nextJobTitle = nextJobInArray
+                  ? nextJobInArray.editData?.title || nextJobInArray.parsed.title
                   : ''
 
-            return (
-              <div key={job.id} className="space-y-2">
-                <Card
-                  className={`rounded-xl border transition-colors ${
-                    isSkipped
-                      ? 'border-slate-200 bg-slate-50/60 opacity-60'
-                      : isConfirmed
-                        ? 'border-emerald-300 bg-emerald-50/20'
-                        : 'border-slate-200 bg-white hover:border-slate-300'
-                  }`}
-                >
-                  {/* שורת כותרת */}
-                  <div
-                    className="flex items-start gap-3 px-4 py-3.5 cursor-pointer"
-                    onClick={() => setExpandedId(isExpanded ? null : job.id)}
+                const geoSummary = liveReadiness.geography.nationwide
+                  ? 'כל הארץ'
+                  : liveReadiness.geography.remote
+                    ? 'עבודה מרחוק'
+                    : liveReadiness.geography.measurableCities.length > 0
+                      ? `${liveReadiness.geography.measurableCities.slice(0, 2).join(', ')} (${liveReadiness.geography.radiusKm} ק״מ)`
+                      : ''
+
+                return (
+                  <article
+                    key={job.id}
+                    className={`rounded-2xl border transition-colors motion-reduce:transition-none ${
+                      isSkipped
+                        ? 'border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 opacity-70'
+                        : isConfirmed
+                          ? 'border-emerald-300 dark:border-emerald-800 bg-white dark:bg-slate-900 shadow-xs'
+                          : 'border-slate-200/90 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-slate-300 shadow-xs'
+                    }`}
                   >
-                    <div className="w-7 h-7 rounded-full bg-slate-100 flex items-center justify-center text-xs font-medium text-slate-600 shrink-0 mt-0.5">
-                      {idx + 1}
-                    </div>
-
-                    <div className="flex-1 min-w-0 space-y-2">
-                      {/* כותרת + מיקום + סטטוס כפילות */}
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-slate-900 font-semibold text-sm">{data.title}</span>
-                        {data.location && (
-                          <span className="text-slate-600 text-xs flex items-center gap-1 bg-slate-100 rounded-md px-2 py-0.5">
-                            <MapPin className="w-3 h-3 text-slate-500" />
-                            {data.location}
-                          </span>
-                        )}
-                        {data.employmentType && data.employmentType !== 'לא צוין' && (
-                          <Badge variant="secondary" className="text-xs bg-slate-100 text-slate-700 border border-slate-200 font-normal">
-                            {data.employmentType}
-                          </Badge>
-                        )}
-                        {hasDuplicate && (
-                          <span className="inline-flex items-center gap-1 rounded-md bg-blue-50 border border-blue-200 px-2 py-0.5 text-xs font-medium text-blue-800">
-                            קיימת אצל הלקוח
-                          </span>
-                        )}
-                      </div>
-
-                      {/* בורר פעולה כשמשרה כבר קיימת אצל הלקוח */}
-                      {hasDuplicate && (
-                        <div
-                          className="flex items-center gap-2 flex-wrap rounded-lg border border-blue-100 bg-blue-50/50 px-2.5 py-1.5 text-xs"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <span className="text-blue-900 font-medium">
-                            נמצאה משרה קיימת (&quot;{job.parsed.duplicate?.title}&quot;):
-                          </span>
-                          <select
-                            value={job.duplicateAction}
-                            onChange={(e) =>
-                              updateDuplicateAction(job.id, e.target.value as DuplicateHandlingMode)
-                            }
-                            className="rounded-md border border-blue-300 bg-white px-2 py-1 text-xs font-medium text-slate-800 focus:outline-none focus:border-teal-600"
-                          >
-                            <option value="update">עדכן משרה קיימת (מומלץ)</option>
-                            <option value="create">צור כמשרה נוספת</option>
-                            <option value="skip">דלג אל תשמור</option>
-                          </select>
-                        </div>
-                      )}
-
-                      {/* תגיות חיווי מוכנות להתאמת מועמדים (matching-engine) */}
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span
-                          className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium ${
-                            liveReadiness.role.ok
-                              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                              : 'border-amber-200 bg-amber-50 text-amber-800'
-                          }`}
-                        >
-                          {liveReadiness.role.ok ? (
-                            <>
-                              <Check className="w-3 h-3" />
-                              מקצוע: {liveReadiness.role.labels.slice(0, 2).join(', ')}
-                            </>
-                          ) : (
-                            'מקצוע לא מזוהה בכותרת'
-                          )}
-                        </span>
-
-                        <span
-                          className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium ${
-                            liveReadiness.geography.ok
-                              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                              : 'border-amber-200 bg-amber-50 text-amber-800'
-                          }`}
-                        >
-                          {liveReadiness.geography.ok ? (
-                            <>
-                              <Check className="w-3 h-3" />
-                              {geoSummary}
-                              {liveReadiness.geography.shuttleCities.length > 0
-                                ? ` + הסעות (${liveReadiness.geography.shuttleCities.length})`
-                                : ''}
-                            </>
-                          ) : (
-                            'חסרה עיר מדידה במיקום'
-                          )}
-                        </span>
-
-                        <span
-                          className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium ${
-                            liveReadiness.requirements.ok
-                              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                              : 'border-amber-200 bg-amber-50 text-amber-800'
-                          }`}
-                        >
-                          {liveReadiness.requirements.ok ? (
-                            <>
-                              <Check className="w-3 h-3" />
-                              דרישות: {liveReadiness.requirements.total}
-                            </>
-                          ) : (
-                            'חסרות דרישות מפורטות'
-                          )}
-                        </span>
-                      </div>
-
-                      {/* תגיות המשרה */}
-                      {data.tags.length > 0 && (
-                        <div className="flex flex-wrap gap-1">
-                          {data.tags.slice(0, 6).map((t) => (
-                            <span
-                              key={t}
-                              className="text-[11px] bg-slate-100 text-slate-700 border border-slate-200 rounded px-1.5 py-0.5"
-                            >
-                              {t}
-                            </span>
-                          ))}
-                          {data.tags.length > 6 && (
-                            <span className="text-[11px] text-slate-500">+{data.tags.length - 6}</span>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* ציון ביטחון */}
+                    {/* שורת תקציר הכרטיס */}
                     <div
-                      className={`text-xs font-mono border rounded-md px-2 py-0.5 shrink-0 ${confidenceColor(
-                        data.confidence
-                      )}`}
-                      title="ציון שלמות חילוץ"
+                      className="flex flex-col md:flex-row md:items-start justify-between gap-4 p-4 md:p-5 cursor-pointer"
+                      onClick={() => toggleExpanded(job.id)}
                     >
-                      {data.confidence}%
-                    </div>
+                      <div className="flex items-start gap-3.5 min-w-0 flex-1">
+                        {/* מספר סידורי מקורי */}
+                        <div className="w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-center text-xs font-semibold tabular-nums shrink-0 mt-0.5">
+                          {realIdx + 1}
+                        </div>
 
-                    {/* כפתורי פעולה */}
-                    <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
-                      {!isSkipped && !isConfirmed && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => confirmJob(job.id)}
-                            className="w-7 h-7 flex items-center justify-center rounded-lg text-emerald-600 hover:bg-emerald-50 transition-colors"
-                            title="אשר משרה"
-                          >
-                            <CheckCircle2 className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => skipJob(job.id)}
-                            className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 transition-colors"
-                            title="דלג"
-                          >
-                            <SkipForward className="w-4 h-4" />
-                          </button>
-                        </>
-                      )}
-                      {isConfirmed && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setJobs((prev) =>
-                              prev.map((j) => (j.id === job.id ? { ...j, status: 'pending' } : j))
-                            )
-                          }
-                          className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 transition-colors"
-                          title="בטל אישור"
-                        >
-                          <XCircle className="w-4 h-4" />
-                        </button>
-                      )}
-                      {isSkipped && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setJobs((prev) =>
-                              prev.map((j) =>
-                                j.id === job.id
-                                  ? {
-                                      ...j,
-                                      status: 'pending',
-                                      duplicateAction:
-                                        j.duplicateAction === 'skip' ? 'update' : j.duplicateAction,
-                                    }
-                                  : j
-                              )
-                            )
-                          }
-                          className="text-xs text-teal-700 hover:underline px-2 font-medium"
-                        >
-                          שחזר
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => removeJob(job.id)}
-                        className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors"
-                        title="הסר מהרשימה"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setExpandedId(isExpanded ? null : job.id)}
-                        className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
-                        aria-label="פתח או סגור עריכת משרה"
-                      >
-                        {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-                      </button>
-                    </div>
-                  </div>
+                        <div className="min-w-0 flex-1 space-y-2.5">
+                          {/* שורה ראשית: כותרת + תגית חדשה/קיימת + מיקום/שכר/סוג העסקה */}
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                              {data.title || 'משרה ללא כותרת'}
+                            </h3>
 
-                  {/* פרטים מורחבים לעריכה מלאה */}
-                  {isExpanded && (
-                    <div className="border-t border-slate-200 px-4 py-4 space-y-4 bg-slate-50/30">
-                      {liveReadiness.issues.length > 0 && (
-                        <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 space-y-1 text-xs text-amber-900">
-                          <div className="font-semibold">המלצות לשיפור התאמת מועמדים במשרה זו:</div>
-                          {liveReadiness.issues.map((issue, issueIdx) => (
-                            <div key={issueIdx} className="flex items-start gap-1.5">
-                              <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
-                              <span>{issue}</span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
+                            {hasDuplicate ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800 px-2.5 py-0.5 text-xs font-semibold text-sky-800 dark:text-sky-200">
+                                קיימת אצל הלקוח
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 px-2.5 py-0.5 text-xs font-semibold text-emerald-800 dark:text-emerald-200">
+                                חדשה
+                              </span>
+                            )}
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div>
-                          <label className="text-xs font-semibold text-slate-700 block mb-1">שם משרה *</label>
-                          <Input
-                            value={data.title}
-                            onChange={(e) => updateEdit(job.id, 'title', e.target.value)}
-                            className="bg-white border-slate-200 text-slate-900 text-sm rounded-lg"
-                          />
-                        </div>
-                        <div>
-                          <label className="text-xs font-semibold text-slate-700 block mb-1">מיקום (עיר / יישוב)</label>
-                          <Input
-                            value={data.location}
-                            onChange={(e) => updateEdit(job.id, 'location', e.target.value)}
-                            placeholder="לדוגמה: אשדוד / חיפה / כל הארץ"
-                            className="bg-white border-slate-200 text-slate-900 text-sm rounded-lg"
-                          />
-                        </div>
-                        <div>
-                          <label className="text-xs font-semibold text-slate-700 block mb-1">סוג משרה</label>
-                          <select
-                            value={data.employmentType}
-                            onChange={(e) => updateEdit(job.id, 'employmentType', e.target.value)}
-                            className="w-full bg-white text-slate-900 border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-teal-600"
-                          >
-                            {EMPLOYMENT_TYPES.map((t) => (
-                              <option key={t} value={t}>
-                                {t}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                        <div>
-                          <label className="text-xs font-semibold text-slate-700 block mb-1">שכר</label>
-                          <Input
-                            value={data.salaryRange}
-                            onChange={(e) => updateEdit(job.id, 'salaryRange', e.target.value)}
-                            placeholder="לדוגמה: 10,000–12,000 ₪"
-                            className="bg-white border-slate-200 text-slate-900 text-sm rounded-lg"
-                          />
-                        </div>
-                        <div>
-                          <label className="text-xs font-semibold text-slate-700 block mb-1">שעות עבודה</label>
-                          <Input
-                            value={data.workHours}
-                            onChange={(e) => updateEdit(job.id, 'workHours', e.target.value)}
-                            placeholder="לדוגמה: 08:00-17:00"
-                            className="bg-white border-slate-200 text-slate-900 text-sm rounded-lg"
-                          />
-                        </div>
-                        <div>
-                          <label className="text-xs font-semibold text-slate-700 block mb-1">הסעות / אופן הגעה</label>
-                          <Input
-                            value={data.transportation}
-                            onChange={(e) => updateEdit(job.id, 'transportation', e.target.value)}
-                            placeholder="לדוגמה: הסעות מאשקלון וקריית גת / הגעה עצמאית"
-                            className="bg-white border-slate-200 text-slate-900 text-sm rounded-lg"
-                          />
-                        </div>
-                        <div>
-                          <label className="text-xs font-semibold text-slate-700 block mb-1">תנאים נלווים</label>
-                          <Input
-                            value={data.benefits}
-                            onChange={(e) => updateEdit(job.id, 'benefits', e.target.value)}
-                            placeholder="ארוחות, בונוסים, קרן השתלמות..."
-                            className="bg-white border-slate-200 text-slate-900 text-sm rounded-lg"
-                          />
-                        </div>
-                        <div>
-                          <label className="text-xs font-semibold text-slate-700 block mb-1">מספר תקנים</label>
-                          <Input
-                            type="number"
-                            min={1}
-                            max={500}
-                            value={data.openings || 1}
-                            onChange={(e) =>
-                              updateEdit(job.id, 'openings', Math.max(1, Number(e.target.value) || 1))
-                            }
-                            className="bg-white border-slate-200 text-slate-900 text-sm rounded-lg"
-                          />
-                        </div>
-                        <div>
-                          <label className="text-xs font-semibold text-slate-700 block mb-1">שם איש קשר</label>
-                          <Input
-                            value={data.contactName}
-                            onChange={(e) => updateEdit(job.id, 'contactName', e.target.value)}
-                            placeholder="שם איש הקשר אצל הלקוח"
-                            className="bg-white border-slate-200 text-slate-900 text-sm rounded-lg"
-                          />
-                        </div>
-                        <div>
-                          <label className="text-xs font-semibold text-slate-700 block mb-1">מייל איש קשר לשליחת מועמדים</label>
-                          <Input
-                            type="email"
-                            dir="ltr"
-                            value={data.contactEmail || ''}
-                            onChange={(e) => updateEdit(job.id, 'contactEmail', e.target.value)}
-                            placeholder="hr@client.co.il"
-                            className="bg-white border-slate-200 text-slate-900 text-sm rounded-lg"
-                          />
-                        </div>
-                      </div>
+                            {isConfirmed && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 text-white px-2.5 py-0.5 text-xs font-semibold">
+                                <Check className="w-3 h-3" />
+                                מאושרת
+                              </span>
+                            )}
 
-                      <div>
-                        <label className="text-xs font-semibold text-slate-700 block mb-1">תיאור התפקיד</label>
-                        <textarea
-                          value={data.description}
-                          onChange={(e) => updateEdit(job.id, 'description', e.target.value)}
-                          rows={4}
-                          className="w-full bg-white text-slate-900 border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-teal-600 resize-y"
-                          dir="auto"
-                        />
-                      </div>
+                            {isSkipped && (
+                              <span className="inline-flex items-center rounded-full bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-2.5 py-0.5 text-xs font-semibold">
+                                בדילוג
+                              </span>
+                            )}
+                          </div>
 
-                      <div>
-                        <label className="text-xs font-semibold text-slate-700 block mb-1">
-                          דרישות התפקיד (מומלץ לציין חובה / יתרון)
-                        </label>
-                        <textarea
-                          value={data.requirements}
-                          onChange={(e) => updateEdit(job.id, 'requirements', e.target.value)}
-                          rows={3}
-                          className="w-full bg-white text-slate-900 border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-teal-600 resize-y"
-                          dir="auto"
-                        />
-                      </div>
-
-                      {/* תגיות */}
-                      <div>
-                        <label className="text-xs font-semibold text-slate-700 block mb-1.5">
-                          תגיות נבחרות ({data.tags.length}/15)
-                        </label>
-                        <div className="flex flex-wrap gap-1.5">
-                          {data.tags.map((tag, ti) => (
+                          {/* מטא-דאטה: מיקום, שכר, סוג העסקה, ציון שלמות */}
+                          <div className="flex items-center gap-2 flex-wrap text-xs text-slate-600 dark:text-slate-300">
+                            {data.location && (
+                              <span className="inline-flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 px-2.5 py-1">
+                                <MapPin className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                                {data.location}
+                              </span>
+                            )}
+                            {data.salaryRange && (
+                              <span className="inline-flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 px-2.5 py-1 tabular-nums">
+                                <Wallet className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                                {data.salaryRange}
+                              </span>
+                            )}
+                            {data.employmentType && data.employmentType !== 'לא צוין' && (
+                              <span className="inline-flex items-center rounded-lg bg-slate-100 dark:bg-slate-800 px-2.5 py-1">
+                                {data.employmentType}
+                              </span>
+                            )}
                             <span
-                              key={`${tag}-${ti}`}
-                              className="flex items-center gap-1 text-xs bg-teal-50 text-teal-900 border border-teal-200 rounded-md px-2 py-1"
+                              className={`inline-flex items-center rounded-lg border px-2 py-0.5 text-xs font-semibold tabular-nums ${confidenceTone(
+                                data.confidence
+                              )}`}
+                              title="ציון שלמות חילוץ"
                             >
-                              {tag}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const newTags = data.tags.filter((_, i) => i !== ti)
-                                  updateEdit(job.id, 'tags', newTags)
-                                }}
-                                className="text-teal-700 hover:text-red-600"
-                              >
-                                ×
-                              </button>
+                              שלמות {data.confidence}%
                             </span>
-                          ))}
-                          {data.tags.length < 15 && (
-                            <AddTagButton
-                              onAdd={(tag) =>
-                                updateEdit(
-                                  job.id,
-                                  'tags',
-                                  Array.from(new Set([...data.tags, tag])).slice(0, 15)
-                                )
-                              }
-                            />
-                          )}
-                        </div>
-                      </div>
+                          </div>
 
-                      {/* תגיות מוצעות נוספות */}
-                      {data.suggestedTags && data.suggestedTags.length > 0 && (
-                        <div>
-                          <label className="text-xs font-semibold text-slate-500 block mb-1">
-                            תגיות מוצעות נוספות ({data.suggestedTags.length}) — לחצו להוספה
-                          </label>
-                          <div className="flex flex-wrap gap-1.5">
-                            {data.suggestedTags.map((tag, si) => (
-                              <button
-                                key={`${tag}-${si}`}
-                                type="button"
-                                disabled={data.tags.length >= 15}
-                                onClick={() => {
-                                  if (data.tags.includes(tag) || data.tags.length >= 15) return
-                                  updateEdit(job.id, 'tags', [...data.tags, tag])
-                                  updateEdit(
-                                    job.id,
-                                    'suggestedTags',
-                                    data.suggestedTags.filter((_, i) => i !== si)
-                                  )
-                                }}
-                                className="flex items-center gap-1 text-xs bg-white text-slate-600 border border-dashed border-slate-300 rounded-md px-2 py-1 hover:border-teal-500 hover:text-teal-800 disabled:opacity-40 transition-colors"
-                              >
-                                <Plus className="w-3 h-3" />
-                                {tag}
-                              </button>
-                            ))}
+                          {/* בורר פעולה מיידי בשורה עצמה כשנמצאה משרה קיימת */}
+                          {hasDuplicate && (
+                            <div
+                              className="flex items-center gap-2 flex-wrap rounded-xl border border-sky-200/80 dark:border-sky-800 bg-sky-50/50 dark:bg-sky-950/30 px-3 py-2 text-xs"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <span className="text-sky-950 dark:text-sky-200 font-semibold">
+                                משרה תואמת בתיק (&quot;{job.parsed.duplicate?.title}&quot;):
+                              </span>
+                              <div className="inline-flex items-center rounded-lg bg-white dark:bg-slate-900 border border-sky-200 dark:border-sky-800 p-0.5 gap-0.5">
+                                {(
+                                  [
+                                    { mode: 'update' as const, label: 'עדכן קיימת' },
+                                    { mode: 'create' as const, label: 'צור כנוספת' },
+                                    { mode: 'skip' as const, label: 'דלג' },
+                                  ]
+                                ).map((opt) => (
+                                  <button
+                                    key={opt.mode}
+                                    type="button"
+                                    onClick={() => updateDuplicateAction(job.id, opt.mode)}
+                                    className={`min-h-8 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600/40 ${
+                                      job.duplicateAction === opt.mode
+                                        ? 'bg-teal-700 text-white'
+                                        : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                    }`}
+                                  >
+                                    {opt.label}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {/* תגיות מוכנות התאמת מועמדים */}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold ${
+                                liveReadiness.role.ok
+                                  ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200'
+                                  : 'border-amber-200 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200'
+                              }`}
+                            >
+                              {liveReadiness.role.ok ? (
+                                <>
+                                  <Check className="w-3.5 h-3.5 shrink-0" />
+                                  <span>מקצוע: {liveReadiness.role.labels.slice(0, 2).join(', ')}</span>
+                                </>
+                              ) : (
+                                <>
+                                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                                  <span>חסר זיהוי מקצוע בכותרת</span>
+                                </>
+                              )}
+                            </span>
+
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold tabular-nums ${
+                                liveReadiness.geography.ok
+                                  ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200'
+                                  : 'border-amber-200 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200'
+                              }`}
+                            >
+                              {liveReadiness.geography.ok ? (
+                                <>
+                                  <Check className="w-3.5 h-3.5 shrink-0" />
+                                  <span>
+                                    מיקום: {geoSummary}
+                                    {liveReadiness.geography.shuttleCities.length > 0
+                                      ? ` + הסעות (${liveReadiness.geography.shuttleCities.length})`
+                                      : ''}
+                                  </span>
+                                </>
+                              ) : (
+                                <>
+                                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                                  <span>חסר מיקום מדיד (12 ק״מ)</span>
+                                </>
+                              )}
+                            </span>
+
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold tabular-nums ${
+                                liveReadiness.requirements.ok
+                                  ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200'
+                                  : 'border-amber-200 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200'
+                              }`}
+                            >
+                              {liveReadiness.requirements.ok ? (
+                                <>
+                                  <Check className="w-3.5 h-3.5 shrink-0" />
+                                  <span>דרישות: {liveReadiness.requirements.total}</span>
+                                </>
+                              ) : (
+                                <>
+                                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                                  <span>חסרות דרישות</span>
+                                </>
+                              )}
+                            </span>
                           </div>
                         </div>
-                      )}
+                      </div>
 
-                      {data.rejectedTags && data.rejectedTags.length > 0 && (
-                        <div className="text-xs text-slate-400 flex items-start gap-1">
-                          <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-                          <span>תגיות שסוננו באימות המקור: {data.rejectedTags.join(', ')}</span>
-                        </div>
-                      )}
+                      {/* כפתורי פעולה של הכרטיס */}
+                      <div
+                        className="flex items-center gap-1.5 shrink-0 self-end md:self-start"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {!isSkipped && !isConfirmed && (
+                          <>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => confirmJob(job.id)}
+                              className="min-h-10 rounded-xl border-emerald-200 dark:border-emerald-800 bg-white dark:bg-slate-900 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-50 text-xs font-semibold gap-1.5 px-3 motion-reduce:transition-none"
+                              title="אשר משרה"
+                            >
+                              <CheckCircle2 className="w-4 h-4" />
+                              אשר
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => skipJob(job.id)}
+                              className="min-h-10 rounded-xl border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 text-xs font-semibold gap-1 px-3 motion-reduce:transition-none"
+                              title="דלג על משרה זו"
+                            >
+                              <SkipForward className="w-3.5 h-3.5" />
+                              דלג
+                            </Button>
+                          </>
+                        )}
 
-                      <div className="flex items-center justify-between gap-2 pt-1 flex-wrap">
-                        <div className="flex gap-2">
-                          <Button
-                            size="sm"
-                            onClick={() => confirmJob(job.id)}
-                            className="bg-emerald-600 hover:bg-emerald-700 text-white gap-1"
-                          >
-                            <CheckCircle2 className="w-4 h-4" />
-                            אשר משרה
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => skipJob(job.id)}
-                            className="border-slate-300 text-slate-600 gap-1"
-                          >
-                            <SkipForward className="w-4 h-4" />
-                            דלג
-                          </Button>
-                        </div>
-
-                        {idx < jobs.length - 1 && (
+                        {isConfirmed && (
                           <Button
                             type="button"
-                            size="sm"
                             variant="outline"
-                            onClick={() => mergeWithNext(idx)}
-                            className="border-slate-300 text-slate-600 hover:text-teal-800 gap-1 text-xs"
+                            size="sm"
+                            onClick={() =>
+                              setJobs((prev) =>
+                                prev.map((j) => (j.id === job.id ? { ...j, status: 'pending' } : j))
+                              )
+                            }
+                            className="min-h-10 rounded-xl border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 text-xs font-semibold gap-1 px-3 motion-reduce:transition-none"
+                            title="בטל אישור"
                           >
-                            <Merge className="w-3.5 h-3.5" />
-                            מזג עם המשרה הבאה (#{idx + 2})
+                            <XCircle className="w-3.5 h-3.5" />
+                            בטל אישור
                           </Button>
                         )}
+
+                        {isSkipped && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() =>
+                              setJobs((prev) =>
+                                prev.map((j) =>
+                                  j.id === job.id
+                                    ? {
+                                        ...j,
+                                        status: 'pending',
+                                        duplicateAction:
+                                          j.duplicateAction === 'skip' ? 'update' : j.duplicateAction,
+                                      }
+                                    : j
+                                )
+                              )
+                            }
+                            className="min-h-10 rounded-xl border-teal-200 dark:border-teal-800 bg-white dark:bg-slate-900 text-teal-800 dark:text-teal-300 hover:bg-teal-50 text-xs font-semibold px-3 motion-reduce:transition-none"
+                          >
+                            שחזר
+                          </Button>
+                        )}
+
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => toggleExpanded(job.id)}
+                          className="min-h-10 rounded-xl border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 text-xs font-semibold gap-1 px-3 motion-reduce:transition-none"
+                          aria-expanded={isExpanded}
+                        >
+                          {isExpanded ? (
+                            <>
+                              <ChevronUp className="w-4 h-4" />
+                              סגור
+                            </>
+                          ) : (
+                            <>
+                              <ChevronDown className="w-4 h-4" />
+                              עריכה
+                            </>
+                          )}
+                        </Button>
+
+                        <button
+                          type="button"
+                          onClick={() => removeJob(job.id)}
+                          className="min-h-10 min-w-10 inline-flex items-center justify-center rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/30"
+                          title="הסר משרה מהרשימה"
+                          aria-label={`הסר את המשרה ${data.title}`}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
                       </div>
                     </div>
-                  )}
-                </Card>
-              </div>
-            )
-          })}
-        </div>
 
-        {/* סרגל שמירה תחתון דביק */}
-        <div className="sticky bottom-4 rounded-xl border border-slate-200 bg-white/95 backdrop-blur p-4 flex items-center justify-between gap-4 shadow-md flex-wrap">
-          <div className="text-sm text-slate-600">
-            <span className="text-slate-900 font-semibold">{confirmedCount}</span> משרות יישמרו תחת{' '}
-            <span className="font-semibold text-teal-900">{selectedEmployer?.name || 'הלקוח'}</span>
-            {existingToUpdateCount > 0 && (
-              <span className="text-blue-700"> · {existingToUpdateCount} מתוכן יעודכנו</span>
-            )}
-            {skippedCount > 0 && <span className="text-slate-500"> · {skippedCount} בדילוג</span>}
-          </div>
-          <Button
-            onClick={handleSave}
-            disabled={isSaving || confirmedCount === 0 || !selectedEmployerId}
-            className="bg-teal-700 hover:bg-teal-800 text-white font-semibold px-7 py-2.5 rounded-xl disabled:opacity-50"
-          >
-            {isSaving ? (
-              <>
-                <Loader2 className="w-4 h-4 ml-2 animate-spin" />
-                מעדכן ושומר משרות...
-              </>
-            ) : (
-              <>
-                <Save className="w-4 h-4 ml-2" />
-                שמור ועדכן ({confirmedCount} משרות)
-              </>
-            )}
-          </Button>
-        </div>
-      </div>
-    )
-  }
+                    {/* טופס עריכה מורחב ב-3 קבוצות ברורות */}
+                    {isExpanded && (
+                      <div className="border-t border-slate-200/80 dark:border-slate-800 p-4 md:p-6 space-y-6 bg-slate-50/40 dark:bg-slate-800/20 rounded-b-2xl">
+                        {liveReadiness.issues.length > 0 && (
+                          <div className="rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-3.5 space-y-1.5 text-xs text-amber-900 dark:text-amber-200">
+                            <div className="font-semibold">המלצות לחיזוק התאמת המועמדים במשרה זו:</div>
+                            {liveReadiness.issues.map((issue, issueIdx) => (
+                              <div key={issueIdx} className="flex items-start gap-2">
+                                <AlertCircle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                                <span>{issue}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
 
-  // ═══════════════════════════════════════════════════════
-  //  STEP 3 — DONE (סיכום וקישורים ישירים)
-  // ═══════════════════════════════════════════════════════
-  const savedCount = saveResults?.saved ?? 0
-  const updatedCount = saveResults?.updated ?? 0
-  const duplicateSkippedCount = saveResults?.duplicates ?? 0
-  const failedCount = saveResults?.failed ?? 0
+                        {/* קבוצה 1: פרטי ליבה ומיקום */}
+                        <div className="space-y-3">
+                          <h4 className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                            1. פרטי ליבה ומיקום
+                          </h4>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3.5">
+                            <div className="lg:col-span-5 space-y-1.5">
+                              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                                שם המשרה <span className="text-rose-600">*</span>
+                              </label>
+                              <Input
+                                value={data.title}
+                                onChange={(e) => updateEdit(job.id, 'title', e.target.value)}
+                                className="min-h-11 rounded-xl bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-sm"
+                              />
+                            </div>
 
-  return (
-    <div dir="rtl" className="min-h-screen p-6 flex items-center justify-center">
-      <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-7 text-center space-y-6 shadow-xs">
-        <div className="w-16 h-16 bg-emerald-50 border border-emerald-200 rounded-2xl flex items-center justify-center mx-auto">
-          <CheckCircle2 className="w-9 h-9 text-emerald-600" />
-        </div>
+                            <div className="lg:col-span-3 space-y-1.5">
+                              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                                מיקום (עיר / אזור)
+                              </label>
+                              <Input
+                                value={data.location}
+                                onChange={(e) => updateEdit(job.id, 'location', e.target.value)}
+                                placeholder="אשדוד / חיפה / כל הארץ"
+                                className="min-h-11 rounded-xl bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-sm"
+                              />
+                            </div>
 
-        <div className="space-y-1.5">
-          <h2 className="text-2xl font-bold text-slate-900">עדכון המשרות הושלם</h2>
-          <p className="text-sm text-slate-600">
-            עבור הלקוח:{' '}
-            <span className="font-semibold text-slate-900">
-              {selectedEmployer?.name || 'הלקוח הנבחר'}
-            </span>
-          </p>
-        </div>
+                            <div className="lg:col-span-2 space-y-1.5">
+                              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                                סוג העסקה
+                              </label>
+                              <select
+                                value={data.employmentType}
+                                onChange={(e) => updateEdit(job.id, 'employmentType', e.target.value)}
+                                className="w-full min-h-11 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-xl px-3 text-sm focus-visible:outline-none focus-visible:border-teal-600 focus-visible:ring-2 focus-visible:ring-teal-600/20"
+                              >
+                                {EMPLOYMENT_TYPES.map((t) => (
+                                  <option key={t} value={t}>
+                                    {t}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
 
-        <div className="grid grid-cols-2 gap-3 text-center">
-          <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3">
-            <div className="text-2xl font-bold text-emerald-700">{savedCount}</div>
-            <div className="text-xs text-emerald-900 font-medium">משרות חדשות נוצרו</div>
-          </div>
-          <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-3">
-            <div className="text-2xl font-bold text-blue-700">{updatedCount}</div>
-            <div className="text-xs text-blue-900 font-medium">משרות קיימות עודכנו</div>
-          </div>
-        </div>
+                            <div className="lg:col-span-2 space-y-1.5">
+                              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                                מספר תקנים
+                              </label>
+                              <Input
+                                type="number"
+                                min={1}
+                                max={500}
+                                value={data.openings || 1}
+                                onChange={(e) =>
+                                  updateEdit(job.id, 'openings', Math.max(1, Number(e.target.value) || 1))
+                                }
+                                className="min-h-11 rounded-xl bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-sm tabular-nums"
+                              />
+                            </div>
+                          </div>
+                        </div>
 
-        {(duplicateSkippedCount > 0 || failedCount > 0) && (
-          <p className="text-xs text-slate-500">
-            {duplicateSkippedCount > 0 && <span>{duplicateSkippedCount} דולגו · </span>}
-            {failedCount > 0 && <span className="text-red-600 font-medium">{failedCount} נכשלו</span>}
-          </p>
-        )}
+                        {/* קבוצה 2: תנאי העסקה ואיש קשר */}
+                        <div className="border-t border-slate-200/70 dark:border-slate-800 pt-5 space-y-3">
+                          <h4 className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                            2. תנאי העסקה ואיש קשר
+                          </h4>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                            <div className="space-y-1.5">
+                              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                                שכר
+                              </label>
+                              <Input
+                                value={data.salaryRange}
+                                onChange={(e) => updateEdit(job.id, 'salaryRange', e.target.value)}
+                                placeholder="לדוגמה: 10,000–12,000 ₪"
+                                className="min-h-11 rounded-xl bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-sm"
+                              />
+                            </div>
 
-        {/* רשימת המשרות שנוצרו / עודכנו */}
-        {jobs.some((j) => j.status === 'saved' || j.status === 'updated' || j.status === 'error') && (
-          <div className="rounded-xl border border-slate-200 bg-slate-50/60 text-right space-y-1.5 max-h-56 overflow-y-auto p-3.5">
-            {jobs
-              .filter((j) => j.status === 'saved' || j.status === 'updated')
-              .map((j) => {
-                const title = j.editData?.title || j.parsed.title
-                return (
-                  <div key={j.id} className="text-xs flex items-center justify-between gap-2 py-1">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <CheckCircle2
-                        className={`w-3.5 h-3.5 shrink-0 ${
-                          j.status === 'updated' ? 'text-blue-600' : 'text-emerald-600'
-                        }`}
-                      />
-                      <span className="text-slate-800 font-medium truncate">{title}</span>
-                      <span
-                        className={`text-[11px] px-1.5 py-0.5 rounded ${
-                          j.status === 'updated'
-                            ? 'bg-blue-100 text-blue-800'
-                            : 'bg-emerald-100 text-emerald-800'
-                        }`}
-                      >
-                        {j.status === 'updated' ? 'עודכנה' : 'חדשה'}
-                      </span>
-                    </div>
-                    {j.savedPositionId && (
-                      <Link
-                        href={`/dashboard/positions/${j.savedPositionId}`}
-                        className="text-teal-700 hover:underline flex items-center gap-0.5 shrink-0"
-                      >
-                        למשרה
-                        <ExternalLink className="w-3 h-3" />
-                      </Link>
+                            <div className="space-y-1.5">
+                              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                                שעות עבודה
+                              </label>
+                              <Input
+                                value={data.workHours}
+                                onChange={(e) => updateEdit(job.id, 'workHours', e.target.value)}
+                                placeholder="לדוגמה: 08:00–17:00"
+                                className="min-h-11 rounded-xl bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-sm"
+                              />
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                                הסעות / הגעה
+                              </label>
+                              <Input
+                                value={data.transportation}
+                                onChange={(e) => updateEdit(job.id, 'transportation', e.target.value)}
+                                placeholder="הסעות מאשקלון וקריית גת / הגעה עצמאית"
+                                className="min-h-11 rounded-xl bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-sm"
+                              />
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                                תנאים נלווים
+                              </label>
+                              <Input
+                                value={data.benefits}
+                                onChange={(e) => updateEdit(job.id, 'benefits', e.target.value)}
+                                placeholder="ארוחות, בונוסים, קרן השתלמות..."
+                                className="min-h-11 rounded-xl bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-sm"
+                              />
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                                שם איש קשר
+                              </label>
+                              <Input
+                                value={data.contactName}
+                                onChange={(e) => updateEdit(job.id, 'contactName', e.target.value)}
+                                placeholder="שם איש הקשר אצל הלקוח"
+                                className="min-h-11 rounded-xl bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-sm"
+                              />
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                                אימייל איש קשר לשליחת מועמדים
+                              </label>
+                              <Input
+                                type="email"
+                                dir="ltr"
+                                value={data.contactEmail || ''}
+                                onChange={(e) => updateEdit(job.id, 'contactEmail', e.target.value)}
+                                placeholder="hr@client.co.il"
+                                className="min-h-11 rounded-xl bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-sm"
+                              />
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* קבוצה 3: תיאור, דרישות ותגיות */}
+                        <div className="border-t border-slate-200/70 dark:border-slate-800 pt-5 space-y-4">
+                          <h4 className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                            3. תיאור, דרישות ותגיות
+                          </h4>
+
+                          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                            <div className="space-y-1.5">
+                              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                                תיאור התפקיד
+                              </label>
+                              <textarea
+                                value={data.description}
+                                onChange={(e) => updateEdit(job.id, 'description', e.target.value)}
+                                rows={5}
+                                className="w-full min-h-32 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-xl p-3.5 text-sm focus-visible:outline-none focus-visible:border-teal-600 focus-visible:ring-2 focus-visible:ring-teal-600/20 resize-y leading-relaxed"
+                                dir="auto"
+                              />
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                                דרישות התפקיד (מומלץ לציין חובה / יתרון בכל שורה)
+                              </label>
+                              <textarea
+                                value={data.requirements}
+                                onChange={(e) => updateEdit(job.id, 'requirements', e.target.value)}
+                                rows={5}
+                                className="w-full min-h-32 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-xl p-3.5 text-sm focus-visible:outline-none focus-visible:border-teal-600 focus-visible:ring-2 focus-visible:ring-teal-600/20 resize-y leading-relaxed"
+                                dir="auto"
+                              />
+                            </div>
+                          </div>
+
+                          {/* תגיות נבחרות */}
+                          <div className="space-y-2">
+                            <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300 tabular-nums">
+                              תגיות נבחרות ({data.tags.length}/15)
+                            </span>
+                            <div className="flex flex-wrap items-center gap-2">
+                              {data.tags.map((tag, ti) => (
+                                <span
+                                  key={`${tag}-${ti}`}
+                                  className="inline-flex items-center gap-1.5 text-xs font-semibold bg-teal-50 dark:bg-teal-950/50 text-teal-900 dark:text-teal-200 border border-teal-200 dark:border-teal-800 rounded-lg px-2.5 py-1.5"
+                                >
+                                  <span>{tag}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const newTags = data.tags.filter((_, i) => i !== ti)
+                                      updateEdit(job.id, 'tags', newTags)
+                                    }}
+                                    className="text-teal-700 dark:text-teal-300 hover:text-rose-600 rounded-lg p-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600/40"
+                                    aria-label={`הסר תגית ${tag}`}
+                                  >
+                                    <X className="w-3 h-3" />
+                                  </button>
+                                </span>
+                              ))}
+
+                              {data.tags.length < 15 && (
+                                <AddTagButton
+                                  onAdd={(tag) =>
+                                    updateEdit(
+                                      job.id,
+                                      'tags',
+                                      Array.from(new Set([...data.tags, tag])).slice(0, 15)
+                                    )
+                                  }
+                                />
+                              )}
+                            </div>
+                          </div>
+
+                          {/* תגיות מוצעות */}
+                          {data.suggestedTags && data.suggestedTags.length > 0 && (
+                            <div className="space-y-1.5">
+                              <span className="block text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+                                תגיות מוצעות מהטקסט ({data.suggestedTags.length}) — לחצו להוספה
+                              </span>
+                              <div className="flex flex-wrap gap-1.5">
+                                {data.suggestedTags.map((tag, si) => (
+                                  <button
+                                    key={`${tag}-${si}`}
+                                    type="button"
+                                    disabled={data.tags.length >= 15}
+                                    onClick={() => {
+                                      if (data.tags.includes(tag) || data.tags.length >= 15) return
+                                      updateEdit(job.id, 'tags', [...data.tags, tag])
+                                      updateEdit(
+                                        job.id,
+                                        'suggestedTags',
+                                        data.suggestedTags.filter((_, i) => i !== si)
+                                      )
+                                    }}
+                                    className="inline-flex items-center gap-1 text-xs bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-dashed border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 hover:border-teal-600 hover:text-teal-800 disabled:opacity-40 transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600/30"
+                                  >
+                                    <Plus className="w-3 h-3" />
+                                    {tag}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {data.rejectedTags && data.rejectedTags.length > 0 && (
+                            <div className="text-xs text-slate-500 dark:text-slate-400 flex items-start gap-1.5">
+                              <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+                              <span>תגיות שסוננו באימות מול טקסט המקור: {data.rejectedTags.join(', ')}</span>
+                            </div>
+                          )}
+
+                          {/* פאנל מתקפל להצגת טקסט המקור של המשרה */}
+                          {data.originalText && (
+                            <details className="group rounded-xl border border-slate-200/80 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-2.5 text-xs">
+                              <summary className="cursor-pointer font-semibold text-slate-600 dark:text-slate-300 flex items-center justify-between gap-2 list-none select-none">
+                                <span>הצג טקסט מקור שחולץ למשרה זו</span>
+                                <ChevronDown className="w-4 h-4 text-slate-400 transition-transform group-open:rotate-180 motion-reduce:transition-none shrink-0" />
+                              </summary>
+                              <pre
+                                dir="auto"
+                                className="mt-3 whitespace-pre-wrap font-sans text-xs text-slate-600 dark:text-slate-300 leading-relaxed max-h-56 overflow-y-auto border-t border-slate-100 dark:border-slate-800 pt-3"
+                              >
+                                {data.originalText}
+                              </pre>
+                            </details>
+                          )}
+                        </div>
+
+                        {/* פעולות סיום עריכה + מיזוג בטוח לפי אינדקס מקורי */}
+                        <div className="border-t border-slate-200/70 dark:border-slate-800 pt-4 flex items-center justify-between gap-3 flex-wrap">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <Button
+                              type="button"
+                              onClick={() => confirmJob(job.id)}
+                              className="min-h-11 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold gap-1.5 px-4 motion-reduce:transition-none"
+                            >
+                              <CheckCircle2 className="w-4 h-4" />
+                              אשר משרה וסגור עריכה
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              onClick={() => skipJob(job.id)}
+                              className="min-h-11 rounded-xl border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 text-xs font-semibold gap-1.5 px-4 motion-reduce:transition-none"
+                            >
+                              <SkipForward className="w-4 h-4" />
+                              סמן לדילוג
+                            </Button>
+                          </div>
+
+                          {nextJobInArray && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              onClick={() => mergeWithNext(realIdx)}
+                              className="min-h-11 rounded-xl border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-teal-600 hover:text-teal-800 text-xs font-semibold gap-1.5 px-3.5 tabular-nums motion-reduce:transition-none"
+                            >
+                              <Merge className="w-3.5 h-3.5 shrink-0" />
+                              <span className="truncate max-w-[260px]">
+                                מזג עם המשרה הבאה (#{realIdx + 2}: {nextJobTitle})
+                              </span>
+                            </Button>
+                          )}
+                        </div>
+                      </div>
                     )}
-                  </div>
+                  </article>
                 )
               })}
-            {jobs
-              .filter((j) => j.status === 'error')
-              .map((j) => (
-                <div key={j.id} className="text-xs flex items-center gap-2 text-red-600 py-1">
-                  <XCircle className="w-3.5 h-3.5 shrink-0" />
-                  <span>
-                    {j.editData?.title || j.parsed.title} — {j.error}
-                  </span>
-                </div>
-              ))}
-          </div>
-        )}
+            </div>
+          )}
 
-        <div className="flex flex-wrap gap-2.5 justify-center pt-1">
-          {selectedEmployerId && (
-            <Link href={`/dashboard/employers/${selectedEmployerId}`}>
-              <Button className="bg-teal-700 hover:bg-teal-800 text-white gap-1.5">
-                <Building2 className="w-4 h-4" />
-                לתיק הלקוח ({selectedEmployer?.name || 'מעסיק'})
+          {saveError && (
+            <div className="rounded-2xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-4 py-3 text-xs font-semibold text-rose-800 dark:text-rose-200 flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+              <span>{saveError}</span>
+            </div>
+          )}
+
+          {/* סרגל שמירה תחתון צף — משטח ה-Glass היחיד במסך */}
+          <div className="sticky bottom-4 z-30 bg-white/85 dark:bg-slate-900/85 backdrop-blur-md rounded-2xl border border-slate-200/80 dark:border-slate-700 p-4 shadow-lg flex flex-wrap items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
+                סה״כ {confirmedCount} משרות לשמירה תחת{' '}
+                <span className="text-teal-800 dark:text-teal-300">
+                  {selectedEmployer?.name || 'הלקוח הנבחר'}
+                </span>
+              </div>
+              <div className="flex items-center gap-3 flex-wrap text-xs text-slate-600 dark:text-slate-300 tabular-nums">
+                <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                  {newToCreateCount} חדשות ייווצרו
+                </span>
+                <span>·</span>
+                <span className="text-sky-700 dark:text-sky-400 font-semibold">
+                  {existingToUpdateCount} קיימות יעודכנו
+                </span>
+                {skippedCount > 0 && (
+                  <>
+                    <span>·</span>
+                    <span className="text-slate-500">{skippedCount} בדילוג</span>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <Button
+              type="button"
+              onClick={handleSave}
+              disabled={isSaving || confirmedCount === 0 || !selectedEmployerId}
+              className="min-h-12 px-7 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-semibold text-sm gap-2 tabular-nums motion-reduce:transition-none disabled:opacity-50"
+            >
+              {isSaving ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  מעדכן ושומר משרות...
+                </>
+              ) : (
+                <>
+                  <Save className="w-4 h-4" />
+                  שמור ועדכן משרות ({confirmedCount})
+                </>
+              )}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* ═══════════════════════════════════════════════════ */}
+      {/*  STEP 3 — DONE (כרטיס סיום אלגנטי ושימושי)         */}
+      {/* ═══════════════════════════════════════════════════ */}
+      {step === 'done' && (
+        <section className="max-w-2xl mx-auto rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700 p-6 md:p-8 space-y-6 shadow-xs">
+          <div className="flex items-start gap-4">
+            <div className="w-14 h-14 rounded-2xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 flex items-center justify-center shrink-0">
+              <CheckCircle2 className="w-7 h-7 text-emerald-600 dark:text-emerald-400" />
+            </div>
+            <div className="space-y-1">
+              <h2 className="text-xl font-semibold text-slate-900 dark:text-slate-100">
+                עדכון המשרות הושלם בהצלחה
+              </h2>
+              <p className="text-sm text-slate-600 dark:text-slate-400">
+                כל המשרות שנבחרו שויכו ללקוח{' '}
+                <span className="font-semibold text-slate-900 dark:text-slate-100">
+                  {selectedEmployer?.name || 'הלקוח הנבחר'}
+                </span>
+              </p>
+            </div>
+          </div>
+
+          {/* אריחי תוצאה נקיים */}
+          <div
+            className={`grid gap-3 ${
+              duplicateSkippedCount > 0 || failedCount > 0
+                ? 'grid-cols-1 sm:grid-cols-3'
+                : 'grid-cols-1 sm:grid-cols-2'
+            }`}
+          >
+            <div className="rounded-2xl border border-emerald-200/80 dark:border-emerald-800 bg-emerald-50/50 dark:bg-emerald-950/30 p-4">
+              <div className="text-3xl font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
+                {savedCount}
+              </div>
+              <div className="text-xs font-semibold text-emerald-900 dark:text-emerald-200 mt-1">
+                משרות חדשות נוצרו
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-sky-200/80 dark:border-sky-800 bg-sky-50/50 dark:bg-sky-950/30 p-4">
+              <div className="text-3xl font-semibold tabular-nums text-sky-700 dark:text-sky-400">
+                {updatedCount}
+              </div>
+              <div className="text-xs font-semibold text-sky-900 dark:text-sky-200 mt-1">
+                משרות קיימות עודכנו
+              </div>
+            </div>
+
+            {(duplicateSkippedCount > 0 || failedCount > 0) && (
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-4">
+                <div
+                  className={`text-3xl font-semibold tabular-nums ${
+                    failedCount > 0
+                      ? 'text-rose-700 dark:text-rose-400'
+                      : 'text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  {duplicateSkippedCount + failedCount}
+                </div>
+                <div className="text-xs font-semibold text-slate-600 dark:text-slate-300 mt-1">
+                  {failedCount > 0 ? `דולגו / נכשלו (${failedCount} שגיאות)` : 'משרות דולגו'}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* רשימת המשרות שנשמרו / עודכנו */}
+          {jobs.some((j) => j.status === 'saved' || j.status === 'updated' || j.status === 'error') && (
+            <div className="rounded-2xl border border-slate-200/80 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/40 divide-y divide-slate-200/70 dark:divide-slate-800 max-h-64 overflow-y-auto">
+              {jobs
+                .filter((j) => j.status === 'saved' || j.status === 'updated' || j.status === 'error')
+                .map((j) => {
+                  const title = j.editData?.title || j.parsed.title
+                  if (j.status === 'error') {
+                    return (
+                      <div
+                        key={j.id}
+                        className="px-4 py-3 text-xs flex items-center justify-between gap-3 text-rose-700 dark:text-rose-300"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <XCircle className="w-4 h-4 shrink-0" />
+                          <span className="font-semibold truncate">{title}</span>
+                          {j.error && <span className="text-rose-600">({j.error})</span>}
+                        </div>
+                        <span className="rounded-full bg-rose-100 dark:bg-rose-950 px-2.5 py-0.5 font-semibold shrink-0">
+                          שגיאה
+                        </span>
+                      </div>
+                    )
+                  }
+
+                  return (
+                    <div
+                      key={j.id}
+                      className="px-4 py-3 text-xs flex items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <CheckCircle2
+                          className={`w-4 h-4 shrink-0 ${
+                            j.status === 'updated'
+                              ? 'text-sky-600 dark:text-sky-400'
+                              : 'text-emerald-600 dark:text-emerald-400'
+                          }`}
+                        />
+                        <span className="text-slate-900 dark:text-slate-100 font-semibold truncate">
+                          {title}
+                        </span>
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 font-semibold shrink-0 ${
+                            j.status === 'updated'
+                              ? 'bg-sky-100 dark:bg-sky-950 text-sky-800 dark:text-sky-200'
+                              : 'bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-200'
+                          }`}
+                        >
+                          {j.status === 'updated' ? 'עודכנה' : 'נוצרה'}
+                        </span>
+                      </div>
+
+                      {j.savedPositionId && (
+                        <Link
+                          href={`/dashboard/positions/${j.savedPositionId}`}
+                          className="inline-flex items-center gap-1 text-teal-700 dark:text-teal-400 hover:underline font-semibold shrink-0"
+                        >
+                          <span>פתיחת משרה</span>
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </Link>
+                      )}
+                    </div>
+                  )
+                })}
+            </div>
+          )}
+
+          {/* שורת פעולות המשך */}
+          <div className="flex flex-wrap items-center gap-3 pt-1">
+            {selectedEmployerId && (
+              <Link href={`/dashboard/employers/${selectedEmployerId}`}>
+                <Button className="min-h-11 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold gap-2 px-5 motion-reduce:transition-none">
+                  <Building2 className="w-4 h-4" />
+                  לתיק הלקוח
+                </Button>
+              </Link>
+            )}
+
+            <Button
+              type="button"
+              variant="outline"
+              onClick={resetForMoreUploads}
+              className="min-h-11 rounded-xl border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 hover:bg-slate-50 text-xs font-semibold gap-2 px-4 motion-reduce:transition-none"
+            >
+              <Plus className="w-4 h-4 text-teal-700 dark:text-teal-400" />
+              העלאה נוספת ללקוח זה
+            </Button>
+
+            <Link href="/dashboard/positions">
+              <Button
+                variant="outline"
+                className="min-h-11 rounded-xl border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 text-xs font-semibold gap-2 px-4 motion-reduce:transition-none"
+              >
+                <Briefcase className="w-4 h-4" />
+                לכל המשרות
               </Button>
             </Link>
-          )}
-          <Link href="/dashboard/positions">
-            <Button variant="outline" className="border-slate-300 text-slate-700 gap-1.5">
-              <Briefcase className="w-4 h-4" />
-              לכל המשרות
-            </Button>
-          </Link>
-          <Button
-            variant="outline"
-            onClick={() => {
-              setStep('input')
-              setJobs([])
-              setInputText('')
-              setUploadedFiles([])
-              setSaveResults(null)
-              setParseError('')
-              setParseWarnings([])
-            }}
-            className="border-slate-300 text-slate-700 gap-1.5"
-          >
-            <Plus className="w-4 h-4" />
-            העלאה נוספת
-          </Button>
-        </div>
-      </div>
+          </div>
+        </section>
+      )}
     </div>
   )
 }
@@ -1713,16 +2382,16 @@ function AddTagButton({ onAdd }: { onAdd: (tag: string) => void }) {
       <button
         type="button"
         onClick={() => setAdding(true)}
-        className="text-xs flex items-center gap-1 text-slate-600 hover:text-teal-800 border border-dashed border-slate-300 hover:border-teal-500 rounded-md px-2 py-1 bg-white transition-colors"
+        className="min-h-8 text-xs font-semibold inline-flex items-center gap-1 text-slate-600 dark:text-slate-300 hover:text-teal-800 border border-dashed border-slate-300 dark:border-slate-700 hover:border-teal-600 rounded-lg px-2.5 py-1.5 bg-white dark:bg-slate-900 transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600/30"
       >
-        <Plus className="w-3 h-3" />
+        <Plus className="w-3.5 h-3.5" />
         הוסף תגית
       </button>
     )
   }
 
   return (
-    <div className="flex items-center gap-1">
+    <div className="inline-flex items-center gap-1.5">
       <input
         autoFocus
         value={val}
@@ -1740,7 +2409,7 @@ function AddTagButton({ onAdd }: { onAdd: (tag: string) => void }) {
           }
         }}
         placeholder="שם תגית..."
-        className="text-xs bg-white border border-teal-500 rounded-md px-2 py-1 text-slate-800 w-28 focus:outline-none"
+        className="min-h-8 text-xs bg-white dark:bg-slate-900 border border-teal-600 rounded-lg px-2.5 py-1 text-slate-900 dark:text-slate-100 w-32 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600/30"
       />
       <button
         type="button"
@@ -1751,9 +2420,21 @@ function AddTagButton({ onAdd }: { onAdd: (tag: string) => void }) {
           }
           setAdding(false)
         }}
-        className="text-xs text-teal-700 hover:text-teal-900 font-bold px-1"
+        className="min-h-8 min-w-8 inline-flex items-center justify-center rounded-lg bg-teal-50 dark:bg-teal-950/50 text-teal-800 dark:text-teal-200 hover:bg-teal-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600/30"
+        aria-label="אשר הוספת תגית"
       >
-        ✓
+        <Check className="w-3.5 h-3.5" />
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          setAdding(false)
+          setVal('')
+        }}
+        className="min-h-8 min-w-8 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/30"
+        aria-label="בטל הוספת תגית"
+      >
+        <X className="w-3.5 h-3.5" />
       </button>
     </div>
   )

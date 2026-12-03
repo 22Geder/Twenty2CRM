@@ -2,6 +2,7 @@
 // הוגדרו ע"י הלקוח: כל פוסט יוצא לעד 15 קבוצות בבת אחת, ועד 120 פרסומים ביום בלבד.
 // קצב "אנושי" (הוגדר ע"י הלקוח 02.12.2026): 25-35 ש' אקראי בין קבוצה לקבוצה, ואחרי 15 דק' פרסום רצוף - הפסקה של 5 דק'.
 // 15 קבוצות × (~30 ש' השהיה + ~30 ש' פרסום) ≈ 15 דק' → באצ' + הפסקה ≈ 20 דק' = BATCH_STAGGER_MINUTES.
+import { getIsraelParts, israelWallTimeToDate } from "./israel-time"
 
 export const MAX_GROUPS_PER_POST = 15
 export const MAX_POSTS_PER_DAY = 120
@@ -10,8 +11,25 @@ export const DEFAULT_DELAY_MIN_SECONDS = 25
 export const DEFAULT_DELAY_MAX_SECONDS = 35
 export const CONTINUOUS_PUBLISH_MINUTES = 15 // כמה דקות פרסום רצוף לפני הפסקה
 export const REST_BREAK_MINUTES = 5 // אורך ההפסקה (גם בתוך ריצה וגם מינימום מנוחה בין ריצות)
-export const DEFAULT_PUBLISH_WINDOW_START_HOUR = 8 // שעת תחילת חלון פרסום יומי (שעון ישראל) לבאצ'ים שנדחים ליום הבא
+// חלון פרסום יומי (שעון ישראל, הוגדר ע"י הלקוח 03.12.2026): מפרסמים רק בין 06:00 ל-22:00. מחוץ לחלון הקרון/הטייס לא נוגעים בפייסבוק.
+export const PUBLISH_WINDOW_START_HOUR = 6
+export const PUBLISH_WINDOW_END_HOUR = 22
+export const DEFAULT_PUBLISH_WINDOW_START_HOUR = PUBLISH_WINDOW_START_HOUR // שעת תחילת חלון פרסום יומי לבאצ'ים שנדחים ליום הבא
 export const BATCHES_PER_DAY = Math.floor(MAX_POSTS_PER_DAY / MAX_GROUPS_PER_POST) // 8
+
+/** האם הרגע הנתון נמצא בתוך חלון הפרסום היומי (06:00-22:00 שעון ישראל). טהור - קל לבדיקה. */
+export function isWithinPublishWindow(now: Date = new Date()): boolean {
+  const { hour } = getIsraelParts(now)
+  return hour >= PUBLISH_WINDOW_START_HOUR && hour < PUBLISH_WINDOW_END_HOUR
+}
+
+/** הרגע הבא שבו חלון הפרסום נפתח (06:00 שעון ישראל היום או מחר). אם כבר בתוך החלון - מחזיר את now. */
+export function nextPublishWindowStart(now: Date = new Date()): Date {
+  if (isWithinPublishWindow(now)) return now
+  const p = getIsraelParts(now)
+  const dayOffset = p.hour < PUBLISH_WINDOW_START_HOUR ? 0 : 1
+  return israelWallTimeToDate(p.year, p.month, p.day + dayOffset, PUBLISH_WINDOW_START_HOUR)
+}
 
 /** מהדק ערך מכסה יומית שהוזן בהגדרות לתקרה הקשיחה. */
 export function clampDailyLimit(value: number | null | undefined): number {

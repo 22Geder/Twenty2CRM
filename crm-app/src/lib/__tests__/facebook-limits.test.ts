@@ -1,8 +1,40 @@
 import { describe, it, expect } from "vitest"
-import { planBatchSchedules, planMultiPostBatches, MAX_GROUPS_PER_POST, MAX_POSTS_PER_DAY, BATCHES_PER_DAY, BATCH_STAGGER_MINUTES, DEFAULT_DELAY_MIN_SECONDS, DEFAULT_DELAY_MAX_SECONDS, CONTINUOUS_PUBLISH_MINUTES, REST_BREAK_MINUTES, clampDailyLimit, clampGroupsPerRun, describeBatchPlan } from "../facebook-limits"
+import { planBatchSchedules, planMultiPostBatches, MAX_GROUPS_PER_POST, MAX_POSTS_PER_DAY, BATCHES_PER_DAY, BATCH_STAGGER_MINUTES, DEFAULT_DELAY_MIN_SECONDS, DEFAULT_DELAY_MAX_SECONDS, CONTINUOUS_PUBLISH_MINUTES, REST_BREAK_MINUTES, PUBLISH_WINDOW_START_HOUR, PUBLISH_WINDOW_END_HOUR, isWithinPublishWindow, nextPublishWindowStart, clampDailyLimit, clampGroupsPerRun, describeBatchPlan } from "../facebook-limits"
+import { getIsraelParts } from "../israel-time"
 import { detectGroupCategory } from "../facebook-group-category"
 
 const ids = (n: number) => Array.from({ length: n }, (_, i) => `g${i}`)
+
+describe("חלון פרסום 06:00-22:00 שעון ישראל (הגדרת הלקוח 03.12.2026)", () => {
+  it("קבועים", () => {
+    expect(PUBLISH_WINDOW_START_HOUR).toBe(6)
+    expect(PUBLISH_WINDOW_END_HOUR).toBe(22)
+  })
+  it("בתוך החלון: 06:00, 13:30, 21:59 (חורף, UTC+2)", () => {
+    expect(isWithinPublishWindow(new Date("2026-12-03T04:00:00Z"))).toBe(true) // 06:00
+    expect(isWithinPublishWindow(new Date("2026-12-03T11:30:00Z"))).toBe(true) // 13:30
+    expect(isWithinPublishWindow(new Date("2026-12-03T19:59:00Z"))).toBe(true) // 21:59
+  })
+  it("מחוץ לחלון: 22:00, 02:00, 05:59", () => {
+    expect(isWithinPublishWindow(new Date("2026-12-03T20:00:00Z"))).toBe(false) // 22:00
+    expect(isWithinPublishWindow(new Date("2026-12-03T00:00:00Z"))).toBe(false) // 02:00
+    expect(isWithinPublishWindow(new Date("2026-12-03T03:59:00Z"))).toBe(false) // 05:59
+  })
+  it("שעון קיץ (UTC+3): 05:30 מחוץ, 06:30 בפנים", () => {
+    expect(isWithinPublishWindow(new Date("2026-07-01T02:30:00Z"))).toBe(false)
+    expect(isWithinPublishWindow(new Date("2026-07-01T03:30:00Z"))).toBe(true)
+  })
+  it("nextPublishWindowStart: בלילה אחרי 22:00 → 06:00 מחר; לפנות בוקר → 06:00 היום; בתוך החלון → עכשיו", () => {
+    const night = new Date("2026-12-03T21:00:00Z") // 23:00 ישראל
+    const n1 = getIsraelParts(nextPublishWindowStart(night))
+    expect([n1.day, n1.hour, n1.minute]).toEqual([4, 6, 0])
+    const early = new Date("2026-12-04T01:00:00Z") // 03:00 ישראל
+    const n2 = getIsraelParts(nextPublishWindowStart(early))
+    expect([n2.day, n2.hour, n2.minute]).toEqual([4, 6, 0])
+    const noon = new Date("2026-12-04T10:00:00Z")
+    expect(nextPublishWindowStart(noon)).toBe(noon)
+  })
+})
 
 describe("קצב אנושי (הגדרת הלקוח 02.12.2026)", () => {
   it("25-35 שניות בין קבוצות, 15 דקות רצוף ואז 5 דקות הפסקה", () => {

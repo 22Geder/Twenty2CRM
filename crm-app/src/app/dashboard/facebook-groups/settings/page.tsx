@@ -139,7 +139,7 @@ export default function FacebookSettingsPage() {
             <div className="space-y-1.5">
               <Label>השהיה מקסימלית בין קבוצות (שניות)</Label>
               <Input type="number" min={0} value={settings.delayMaxSeconds} onChange={(e) => update({ delayMaxSeconds: Number(e.target.value) })} />
-              <p className="text-xs text-[var(--text-muted)]">מומלץ: 35 · אחרי 15 דקות פרסום רצוף המערכת עוצרת אוטומטית ל-5 דקות</p>
+              <p className="text-xs text-[var(--text-muted)]">מומלץ: 35 · אחרי 15 דקות פרסום רצוף המערכת עוצרת אוטומטית ל-5 דקות · פרסום רק בין 06:00 ל-22:00 (שעון ישראל)</p>
             </div>
             <div className="space-y-1.5">
               <Label>מקסימום דקות לריצה בודדת</Label>

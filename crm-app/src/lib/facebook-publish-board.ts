@@ -4,7 +4,7 @@
 
 import { prisma } from "@/lib/prisma"
 import { computeNextRunAt, type RecurrenceRule } from "@/lib/facebook-schedule"
-import { planMultiPostBatches, BATCH_STAGGER_MINUTES, type PlannedMultiBatch } from "@/lib/facebook-limits"
+import { planMultiPostBatches, BATCH_STAGGER_MINUTES, isWithinPublishWindow, type PlannedMultiBatch } from "@/lib/facebook-limits"
 import { remainingQuotaToday, shiftTime } from "@/lib/facebook-schedule-create"
 import { generateJobPostContent } from "@/lib/facebook-job-post"
 import { detectIsraeliCityInText } from "@/lib/facebook-city-match"
@@ -284,15 +284,16 @@ export async function publishPositions(userId: string, input: PublishPositionsIn
 
 export type AutopilotRunResult =
   | { enqueued: true; positionId: string; title: string; groupCount: number; scheduleCount: number }
-  | { enqueued: false; reason: "DISABLED" | "NOT_CONNECTED" | "NO_OWNER" | "QUEUE_BUSY" | "NO_QUOTA" | "NOTHING_TO_PUBLISH" }
+  | { enqueued: false; reason: "DISABLED" | "NOT_CONNECTED" | "NO_OWNER" | "QUEUE_BUSY" | "NO_QUOTA" | "NOTHING_TO_PUBLISH" | "OUTSIDE_PUBLISH_WINDOW" }
 
 /**
  * טייס אוטומטי - נקרא מהקרון כשאין תזמון שממתין לריצה.
  * לוקח משרה אחת מהלוח (חדשה שטרם פורסמה קודם, אחרת זו שפורסמה הכי מזמן ועברו לפחות X ימים) ויוצר לה תזמון "עכשיו"
  * לקבוצות הרלוונטיות בלבד. כל התקרות (15 קבוצות/פוסט, 120/יום, מרווחים) נאכפות ע"י planMultiPostBatches והקרון עצמו.
- * עבודה ידנית תמיד קודמת: אם יש תזמון חי שממתין - הטייס לא נוגע.
+ * עבודה ידנית תמיד קודמת: אם יש תזמון חי שממתין - הטייס לא נוגע. מחוץ לחלון 06:00-22:00 (שעון ישראל) הטייס לא מתזמן כלום.
  */
 export async function runAutopilot(now: Date = new Date()): Promise<AutopilotRunResult> {
+  if (!isWithinPublishWindow(now)) return { enqueued: false, reason: "OUTSIDE_PUBLISH_WINDOW" }
   const settings = await prisma.facebookModuleSettings.findFirst()
   if (!settings || !settings.active || !settings.autopilotEnabled) return { enqueued: false, reason: "DISABLED" }
 

@@ -5,7 +5,7 @@ import { prisma } from "@/lib/prisma"
 import { decryptFacebookSession } from "@/lib/facebook-session-crypto"
 import { launchFacebookBrowser, createFacebookContext, publishPostToGroup, randomDelayMs, sleep } from "@/lib/facebook-playwright"
 import { ensureRecruiterPhoneInPost } from "@/lib/facebook-job-post"
-import { clampDailyLimit, clampGroupsPerRun, DEFAULT_DELAY_MIN_SECONDS, DEFAULT_DELAY_MAX_SECONDS, CONTINUOUS_PUBLISH_MINUTES, REST_BREAK_MINUTES } from "@/lib/facebook-limits"
+import { clampDailyLimit, clampGroupsPerRun, DEFAULT_DELAY_MIN_SECONDS, DEFAULT_DELAY_MAX_SECONDS, CONTINUOUS_PUBLISH_MINUTES, REST_BREAK_MINUTES, isWithinPublishWindow, nextPublishWindowStart, PUBLISH_WINDOW_START_HOUR, PUBLISH_WINDOW_END_HOUR } from "@/lib/facebook-limits"
 import { runAutopilot } from "@/lib/facebook-publish-board"
 
 // Force Node.js runtime (not Edge) - נדרש ל-Playwright ול-Prisma.
@@ -46,6 +46,13 @@ export async function GET(request: NextRequest) {
   const settings = await prisma.facebookModuleSettings.findFirst()
   if (settings && !settings.active) {
     return NextResponse.json({ skipped: true, reason: "MODULE_DISABLED" }, { headers })
+  }
+  // חלון פרסום יומי 06:00-22:00 שעון ישראל - בלילה לא נוגעים בפייסבוק (דרישת הלקוח 03.12.2026).
+  if (!isWithinPublishWindow()) {
+    return NextResponse.json(
+      { skipped: true, reason: "OUTSIDE_PUBLISH_WINDOW", window: `${PUBLISH_WINDOW_START_HOUR}:00-${PUBLISH_WINDOW_END_HOUR}:00`, resumesAt: nextPublishWindowStart().toISOString() },
+      { headers }
+    )
   }
   // תקרות קשיחות (facebook-limits.ts): לעולם לא יותר מ-120 פרסומים ביום ולא יותר מ-15 קבוצות לפוסט/ריצה -
   // גם אם מישהו הזין ערך גבוה יותר בהגדרות.
@@ -154,6 +161,7 @@ export async function GET(request: NextRequest) {
 
     for (const group of groups) {
       if (Date.now() - startedAt - pausedMs > maxRunDurationMs) break // תקרת זמן ריצה - הקבוצות שנותרו ימתינו לריצה הבאה
+      if (!isWithinPublishWindow()) break // הגענו ל-22:00 - עוצרים; ההמשך ימתין ל-06:00 מחר
 
       // אחרי CONTINUOUS_PUBLISH_MINUTES דקות פרסום רצוף - הפסקה של REST_BREAK_MINUTES דקות (דפוס אנושי).
       if (Date.now() - publishingSince >= continuousPublishMs) {

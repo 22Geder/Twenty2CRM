@@ -1,4 +1,6 @@
+import { Prisma } from '@prisma/client'
 import { prisma } from './prisma'
+import { getIsraelDateParts } from './candidate-hired-dates'
 import {
   CANDIDATE_ENDED_WHERE,
   CANDIDATE_HIRED_WHERE,
@@ -14,6 +16,15 @@ import {
   type StatusDigestInProcessEntry,
   type StatusDigestStats,
 } from './process-notifications'
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0')
+}
+
+export function getStatusDigestMarkerKey(now: Date, reportTimeLabel: string): string {
+  const il = getIsraelDateParts(now)
+  return `status-digest:${il.year}-${pad2(il.month)}-${pad2(il.day)}:${reportTimeLabel}`
+}
 
 function distinctSentKey(row: { candidateId?: string | null; candidateName: string }): string {
   if (row.candidateId) return `id:${row.candidateId}`
@@ -830,54 +841,102 @@ export async function runCandidateStatusDigest(
   const { since, until, windowLabel, reportTimeLabel } = getStatusDigestWindow(now)
   const { todayStart } = getStatusDigestPeriodBounds(now)
   const entriesSince = since < todayStart ? since : todayStart
+  const forceSend = Boolean(options?.forceSend)
+  const markerKey = !forceSend && prisma.clientOutreachSetting?.create
+    ? getStatusDigestMarkerKey(now, reportTimeLabel)
+    : null
 
-  const [{ hired, rejected, droppedFromHired }, { sentToday, inProcessCandidates }, stats] =
-    await Promise.all([
+  if (markerKey) {
+    try {
+      await prisma.clientOutreachSetting.create({
+        data: { key: markerKey, value: now.toISOString() },
+      })
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        return {
+          since: since.toISOString(),
+          until: until.toISOString(),
+          windowLabel,
+          reportTimeLabel,
+          sent: false,
+          reason: 'already_sent' as const,
+        }
+      }
+      throw error
+    }
+  }
+
+  let sendResult: Awaited<ReturnType<typeof sendCandidateStatusDigestEmail>>
+  let hired: StatusDigestEntry[] = []
+  let rejected: StatusDigestEntry[] = []
+  let droppedFromHired: StatusDigestEntry[] = []
+  let sentToday: StatusDigestEntry[] = []
+  let inProcessCandidates: StatusDigestInProcessEntry[] = []
+  let stats: StatusDigestStats
+
+  try {
+    const [entriesResult, dailyResult, computedStats] = await Promise.all([
       collectStatusDigestEntries(entriesSince, until, { recentWindowSince: since }),
       collectDailySentAndInProcess(now, since),
       collectStatusDigestStats(now),
     ])
+    hired = entriesResult.hired
+    rejected = entriesResult.rejected
+    droppedFromHired = entriesResult.droppedFromHired
+    sentToday = dailyResult.sentToday
+    inProcessCandidates = dailyResult.inProcessCandidates
+    stats = computedStats
 
-  if (sentToday.length > (stats.sentToEmployers?.today ?? 0) && stats.sentToEmployers) {
-    stats.sentToEmployers = computeDigestMetric(
-      stats.sentToEmployers.label,
-      sentToday.length,
-      Math.max(stats.sentToEmployers.thisMonth, sentToday.length),
-      stats.sentToEmployers.prevMonthToDate
-    )
-    if (stats.totals && stats.totals.sentTodaySends < sentToday.length) {
-      stats.totals.sentTodaySends = sentToday.length
+    if (sentToday.length > (stats.sentToEmployers?.today ?? 0) && stats.sentToEmployers) {
+      stats.sentToEmployers = computeDigestMetric(
+        stats.sentToEmployers.label,
+        sentToday.length,
+        Math.max(stats.sentToEmployers.thisMonth, sentToday.length),
+        stats.sentToEmployers.prevMonthToDate
+      )
+      if (stats.totals && stats.totals.sentTodaySends < sentToday.length) {
+        stats.totals.sentTodaySends = sentToday.length
+      }
     }
-  }
-  if (hired.length > stats.hired.today && entriesSince >= todayStart) {
-    stats.hired = computeDigestMetric(
-      stats.hired.label,
-      hired.length,
-      Math.max(stats.hired.thisMonth, hired.length),
-      stats.hired.prevMonthToDate
-    )
-  }
-  if (rejected.length > stats.rejected.today && entriesSince >= todayStart) {
-    stats.rejected = computeDigestMetric(
-      stats.rejected.label,
-      rejected.length,
-      Math.max(stats.rejected.thisMonth, rejected.length),
-      stats.rejected.prevMonthToDate
-    )
-  }
+    if (hired.length > stats.hired.today && entriesSince >= todayStart) {
+      stats.hired = computeDigestMetric(
+        stats.hired.label,
+        hired.length,
+        Math.max(stats.hired.thisMonth, hired.length),
+        stats.hired.prevMonthToDate
+      )
+    }
+    if (rejected.length > stats.rejected.today && entriesSince >= todayStart) {
+      stats.rejected = computeDigestMetric(
+        stats.rejected.label,
+        rejected.length,
+        Math.max(stats.rejected.thisMonth, rejected.length),
+        stats.rejected.prevMonthToDate
+      )
+    }
 
-  const sendResult = await sendCandidateStatusDigestEmail({
-    hired,
-    rejected,
-    droppedFromHired,
-    sentToday,
-    inProcessCandidates,
-    windowLabel,
-    reportTimeLabel,
-    stats,
-    now,
-    forceSend: options?.forceSend,
-  })
+    sendResult = await sendCandidateStatusDigestEmail({
+      hired,
+      rejected,
+      droppedFromHired,
+      sentToday,
+      inProcessCandidates,
+      windowLabel,
+      reportTimeLabel,
+      stats,
+      now,
+      forceSend,
+    })
+
+    if (!sendResult.sent && sendResult.reason === 'error' && markerKey) {
+      await prisma.clientOutreachSetting.delete({ where: { key: markerKey } }).catch(() => {})
+    }
+  } catch (error) {
+    if (markerKey) {
+      await prisma.clientOutreachSetting.delete({ where: { key: markerKey } }).catch(() => {})
+    }
+    throw error
+  }
 
   return {
     since: since.toISOString(),

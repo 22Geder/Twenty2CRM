@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest"
 import {
   CALL_DAILY_LIMIT,
+  CALL_MAX_UNANSWERED_RETRIES,
   CALL_RESULT_GRACE_MINUTES,
+  CALL_RETRY_COOLDOWN_HOURS,
   callInProgressWhere,
+  countUnansweredRetries,
   decideAutoCall,
   getLastCallAt,
+  isEligibleForUnansweredRetry,
   phoneMatchKey,
   toE164Israel,
 } from "../client-lead-calls"
@@ -88,7 +92,7 @@ describe("decideAutoCall", () => {
     expect(decideAutoCall({ ...base, paused: true })).toEqual({ allowed: false, reason: "paused" })
   })
 
-  it("המרווח והשעות מאפשרים להגיע ל-200 שיחות ביום", () => {
+  it("המרווח והשעות מאפשרים חיוג רציף כל היום עד 19:00 (420 דקות)", () => {
     let calls = 0
     let last: Date | null = null
     for (let t = new Date("2026-06-16T00:00:00Z").getTime(); t < new Date("2026-06-17T00:00:00Z").getTime(); t += 60000) {
@@ -98,7 +102,42 @@ describe("decideAutoCall", () => {
         last = now
       }
     }
-    expect(calls).toBe(200)
+    expect(calls).toBe(CALL_DAILY_LIMIT)
+  })
+})
+
+describe("unanswered call retry eligibility", () => {
+  const now = new Date("2026-06-16T14:00:00Z")
+  const fiveHoursAgo = new Date(now.getTime() - (CALL_RETRY_COOLDOWN_HOURS + 1) * 3600000)
+  const oneHourAgo = new Date(now.getTime() - 3600000)
+
+  const baseLead = {
+    autoCallEnabled: true,
+    phone: "0501234567",
+    status: "contacted",
+    voiceCallAt: null,
+    voiceCallAttemptedAt: fiveHoursAgo,
+    voiceCallResult: "no_answer",
+    notes: null as string | null,
+  }
+
+  it("מאשר חיוג חוזר לליד שלא ענה אחרי חלון ההמתנה", () => {
+    expect(isEligibleForUnansweredRetry(baseLead, now)).toBe(true)
+    expect(isEligibleForUnansweredRetry({ ...baseLead, voiceCallResult: "busy" }, now)).toBe(true)
+    expect(isEligibleForUnansweredRetry({ ...baseLead, voiceCallResult: "voicemail" }, now)).toBe(true)
+  })
+
+  it("לא מחייג שוב לפני שעברו שעות ההמתנה או למי שכבר ענה/נכשל", () => {
+    expect(isEligibleForUnansweredRetry({ ...baseLead, voiceCallAttemptedAt: oneHourAgo }, now)).toBe(false)
+    expect(isEligibleForUnansweredRetry({ ...baseLead, voiceCallAt: fiveHoursAgo }, now)).toBe(false)
+    expect(isEligibleForUnansweredRetry({ ...baseLead, voiceCallResult: "answered" }, now)).toBe(false)
+    expect(isEligibleForUnansweredRetry({ ...baseLead, voiceCallResult: "failed" }, now)).toBe(false)
+  })
+
+  it("עוצר אחרי תקרת הניסיונות החוזרים", () => {
+    const notes = Array.from({ length: CALL_MAX_UNANSWERED_RETRIES }, (_, i) => `[חיוג חוזר #${i + 1}]`).join("\n")
+    expect(countUnansweredRetries(notes)).toBe(CALL_MAX_UNANSWERED_RETRIES)
+    expect(isEligibleForUnansweredRetry({ ...baseLead, notes }, now)).toBe(false)
   })
 })
 

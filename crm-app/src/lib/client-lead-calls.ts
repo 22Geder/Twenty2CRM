@@ -1,8 +1,9 @@
 /**
  * שיחות מכירה יזומות ללידים דרך הבוט הקולי: פונקציית חיוג משותפת (לכפתור הידני
- * ולהרצה האוטומטית) + התור האוטומטי - עד 200 שיחות ביום, 12:00-19:00 שעון ישראל,
- * ימים א'-ה', ברצף - שיחה אחר שיחה: השיחה הבאה יוצאת ברגע שהקודמת הסתיימה.
- * כל מספר מקבל שיחה אחת בלבד, לעולם.
+ * ולהרצה האוטומטית) + התור האוטומטי - רץ רציף כל יום 12:00-19:00 שעון ישראל,
+ * ימים א'-ה', שיחה אחר שיחה (עד 420 שיחות ביום - כל חלון השעות ללא עצירה מוקדמת).
+ * קודם כל מסיים את כל הלידים החדשים, ורק כשאין לידים חדשים בתור - חוזר אוטומטית
+ * ללידים שלא ענו (אחרי 4 שעות המתנה, עד 2 ניסיונות חוזרים לליד).
  */
 import { prisma } from './prisma'
 import { maskPhone } from './client-outreach'
@@ -11,7 +12,9 @@ import { getOutreachAutomationSettings } from './client-outreach-settings'
 
 export const CALL_START_HOUR = 12
 export const CALL_END_HOUR = 19
-export const CALL_DAILY_LIMIT = 200
+export const CALL_DAILY_LIMIT = 420
+export const CALL_RETRY_COOLDOWN_HOURS = 4
+export const CALL_MAX_UNANSWERED_RETRIES = 2
 /**
  * רצפת המרווח בין חיוגים: ה-cron רץ כל דקה, כך שבפועל השיחה הבאה יוצאת בטיק הבא אחרי
  * שהקודמת דווחה כהסתיימה (Twilio status callback / הבוט). החיוג עצמו נחסם כל עוד יש
@@ -29,6 +32,39 @@ export type VoiceCallResult = 'answered' | 'no_answer' | 'busy' | 'failed' | 'vo
 export const VOICE_CALL_RESULTS: readonly VoiceCallResult[] = ['answered', 'no_answer', 'busy', 'failed', 'voicemail']
 /** תוצאות שמשמעותן "לא הייתה שיחה בפועל" - משמש לתצוגת "לא היה מענה". */
 export const UNANSWERED_CALL_RESULTS: readonly VoiceCallResult[] = ['no_answer', 'busy', 'failed', 'voicemail']
+/** תוצאות שמתאימות לחיוג חוזר אוטומטי (לא חוזרים על failed או answered). */
+export const UNANSWERED_RETRY_RESULTS: readonly VoiceCallResult[] = ['no_answer', 'busy', 'voicemail']
+
+/** סופר כמה ניסיונות חיוג חוזר אוטומטי כבר בוצעו על הליד לפי תגיות ההערות. */
+export function countUnansweredRetries(notes: string | null | undefined): number {
+  if (!notes) return 0
+  const matches = notes.match(/\[חיוג חוזר #\d+\]/g)
+  return matches ? matches.length : 0
+}
+
+/** בודק אם ליד שלא ענה זכאי לחיוג חוזר (אחרי cooldown ומתחת לתקרת הניסיונות). */
+export function isEligibleForUnansweredRetry(
+  lead: {
+    autoCallEnabled: boolean
+    phone: string | null
+    status: string
+    voiceCallAt: Date | null
+    voiceCallAttemptedAt: Date | null
+    voiceCallResult: string | null
+    notes: string | null
+  },
+  now: Date
+): boolean {
+  if (!lead.autoCallEnabled || !lead.phone || lead.status === 'not_relevant') return false
+  if (lead.voiceCallAt) return false
+  if (!lead.voiceCallResult || !(UNANSWERED_RETRY_RESULTS as readonly string[]).includes(lead.voiceCallResult)) {
+    return false
+  }
+  if (!lead.voiceCallAttemptedAt) return false
+  const cooldownMs = CALL_RETRY_COOLDOWN_HOURS * 60 * 60 * 1000
+  if (now.getTime() - lead.voiceCallAttemptedAt.getTime() < cooldownMs) return false
+  return countUnansweredRetries(lead.notes) < CALL_MAX_UNANSWERED_RETRIES
+}
 
 /** ממיר מספר ישראלי לפורמט E.164 (+972...) הנדרש לשיחה יוצאת. */
 export function toE164Israel(phone: string): string | null {
@@ -217,22 +253,70 @@ export async function processAutoCallQueue(now: Date = new Date()): Promise<{
   })
   if (!decision.allowed) return { ...idle, skippedReason: decision.reason }
 
-  const next = await prisma.clientLead.findFirst({
+  // עדיפות 1: כל הלידים החדשים שעוד לא חויגו מעולם
+  let next = await prisma.clientLead.findFirst({
     where: AUTO_CALL_QUEUE_WHERE,
     orderBy: { createdAt: 'asc' },
   })
-  if (!next) return idle
+  let isRetry = false
+  let prevAttemptAt: Date | null = null
+  let prevResult: string | null = null
+  let prevNotes: string | null = null
 
-  // תפיסה אטומית: רק ריצה אחת מצליחה לסמן את הליד, כך שלא יוצאות שתי שיחות לאותו ליד.
-  const claimed = await prisma.clientLead.updateMany({
-    where: { id: next.id, voiceCallAttemptedAt: null },
-    data: { voiceCallAttemptedAt: now },
-  })
-  if (claimed.count !== 1) return idle
+  if (next) {
+    // תפיסה אטומית לליד חדש: רק ריצה אחת מצליחה לסמן את הליד
+    const claimed = await prisma.clientLead.updateMany({
+      where: { id: next.id, voiceCallAttemptedAt: null },
+      data: { voiceCallAttemptedAt: now },
+    })
+    if (claimed.count !== 1) return idle
+  } else {
+    // עדיפות 2: רק כשכל הלידים החדשים הסתיימו — חוזר אוטומטית ללידים שלא ענו (עד 2 ניסיונות, אחרי 4 שעות)
+    const cooldownCutoff = new Date(now.getTime() - CALL_RETRY_COOLDOWN_HOURS * 60 * 60 * 1000)
+    const retryCandidates = await prisma.clientLead.findMany({
+      where: {
+        autoCallEnabled: true,
+        phone: { not: null },
+        status: { not: 'not_relevant' },
+        voiceCallAt: null,
+        voiceCallResult: { in: [...UNANSWERED_RETRY_RESULTS] },
+        voiceCallAttemptedAt: { not: null, lt: cooldownCutoff },
+      },
+      orderBy: { voiceCallAttemptedAt: 'asc' },
+      take: 25,
+    })
 
-  // אותו מספר יכול להופיע בשני לידים (טלפון אינו ייחודי). אם כבר חויג אליו דרך ליד
-  // אחר, לא מחייגים שוב - מוציאים את הליד הזה מהתור.
-  const key = next.phone ? phoneMatchKey(next.phone) : null
+    const eligible = retryCandidates.find((c) => isEligibleForUnansweredRetry(c, now))
+    if (!eligible) return idle
+
+    const retryNum = countUnansweredRetries(eligible.notes) + 1
+    const stamp = now.toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem' })
+    const retryNote = `[${stamp}] [חיוג חוזר #${retryNum}] חיוג חוזר לליד שלא ענה`
+    const updatedNotes = eligible.notes ? `${eligible.notes}\n${retryNote}` : retryNote
+
+    const claimed = await prisma.clientLead.updateMany({
+      where: {
+        id: eligible.id,
+        voiceCallAttemptedAt: eligible.voiceCallAttemptedAt,
+        voiceCallAt: null,
+      },
+      data: {
+        voiceCallAttemptedAt: now,
+        voiceCallResult: null,
+        notes: updatedNotes,
+      },
+    })
+    if (claimed.count !== 1) return idle
+
+    next = { ...eligible, notes: updatedNotes }
+    isRetry = true
+    prevAttemptAt = eligible.voiceCallAttemptedAt
+    prevResult = eligible.voiceCallResult
+    prevNotes = eligible.notes
+  }
+
+  // בדיקת מספר כפול רק בחיוג ראשון (לא בחיוג חוזר מכוון)
+  const key = !isRetry && next.phone ? phoneMatchKey(next.phone) : null
   if (key) {
     const alreadyCalled = await prisma.clientLead.findFirst({
       where: {
@@ -270,10 +354,15 @@ export async function processAutoCallQueue(now: Date = new Date()): Promise<{
     return { processed: 1, called: 1, failed: 0, settled }
   }
 
-  // אם הבוט בכלל לא מוגדר, לא "שורפים" את הליד - מחזירים אותו לתור ועוצרים.
+  // אם הבוט בכלל לא מוגדר, לא "שורפים" את הליד - מחזירים אותו למצבו הקודם ועוצרים.
   if (result.code === 'not_configured') {
     await prisma.clientLead
-      .update({ where: { id: next.id }, data: { voiceCallAttemptedAt: null } })
+      .update({
+        where: { id: next.id },
+        data: isRetry
+          ? { voiceCallAttemptedAt: prevAttemptAt, voiceCallResult: prevResult, notes: prevNotes }
+          : { voiceCallAttemptedAt: null },
+      })
       .catch(() => {})
     return { ...idle, skippedReason: 'voice bot not configured' }
   }

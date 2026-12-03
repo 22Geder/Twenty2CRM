@@ -6,6 +6,8 @@
 // פרטי הקשר היחידים בפוסט = טלפון/וואטסאפ המגייס הקבוע. כתובות מייל וטלפונים אחרים שמופיעים בתיאור המשרה מנוקים.
 // הפוסט קצר: כותרת + פרטי משרה תמציתיים + עד MAX_DESCRIPTION_LINES שורות דרישות + קריאה לפעולה בוואטסאפ.
 
+import { detectIsraeliCityInText } from "./facebook-city-match"
+
 export type JobPostSourceFields = {
   title: string
   description?: string | null
@@ -48,11 +50,14 @@ export function stripPersonalContacts(text: string): string {
     .trim()
 }
 
-function clampField(value: string | null | undefined): string | null {
+function clampField(value: string | null | undefined, max: number = MAX_FIELD_CHARS): string | null {
   const v = stripPersonalContacts(value ?? "").replace(/\s+/g, " ").trim()
   if (!v) return null
-  return v.length > MAX_FIELD_CHARS ? `${v.slice(0, MAX_FIELD_CHARS - 1).trimEnd()}…` : v
+  return v.length > max ? `${v.slice(0, max - 1).trimEnd()}…` : v
 }
+
+// שורות בתיאור שמשכפלות מידע שכבר מופיע בכותרת הפוסט (מיקום/שכר/שעות/כתובת/איש קשר) - מסוננות מהבולטים.
+const DUPLICATE_INFO_LINE_RE = /^(?:[\p{Extended_Pictographic}\uFE0F\s]*)(?:מיקום|כתובת|שכר|שעות(?: עבודה)?|היקף(?: משרה)?|טלפון|איש קשר|ליצירת קשר|קו["״']?ח|הסעה|הסעות)\s*[:：]/u
 
 /** מקצר תיאור משרה: עד MAX_DESCRIPTION_LINES שורות לא-ריקות ועד MAX_DESCRIPTION_CHARS תווים, בלי לחתוך באמצע מילה. */
 export function summarizeDescription(description: string | null | undefined): string {
@@ -60,7 +65,9 @@ export function summarizeDescription(description: string | null | undefined): st
   if (!clean) return ""
   const lines = clean
     .split("\n")
-    .map((l) => l.trim().replace(/^[-•*·▪◦✔✓✅➤►▶]+\s*/, ""))
+    .map((l) => l.trim())
+    .filter((l) => l && !DUPLICATE_INFO_LINE_RE.test(l))
+    .map((l) => l.replace(/^[-•*·▪◦✔✓✅➤►▶\p{Extended_Pictographic}\uFE0F]+\s*/u, "").trim())
     .filter((l) => l && !/[:：]$/.test(l)) // מדלגים על כותרות סעיף ("דרישות:") - בפוסט קצר הן רק רעש
     .slice(0, MAX_DESCRIPTION_LINES)
   let out = lines.map((l) => `✅ ${l}`).join("\n")
@@ -84,10 +91,10 @@ function humanizeEmployment(value: string | null): string | null {
   return EMPLOYMENT_LABELS[value.toLowerCase().trim()] ?? value
 }
 
-function cityHashtag(location: string | null): string | null {
-  if (!location) return null
-  const city = location.split(/[,/|·\-–]/)[0].trim().replace(/\s+/g, "_")
-  return city && city.length <= 25 ? `#עבודה_ב${city}` : null
+function cityHashtag(city: string | null): string | null {
+  if (!city) return null
+  const tag = city.trim().replace(/\s+/g, "_")
+  return tag.length <= 25 ? `#עבודה_ב${tag}` : null
 }
 
 // מוודא שהטלפון של המגייס מופיע בתוכן - אם לא (למשל Gemini השמיט אותו בשדרוג), מוסיף את שורת הקשר הקבועה בסוף.
@@ -104,16 +111,19 @@ export function generateJobPostContent(position: JobPostSourceFields): string {
   const title = clampField(position.title) ?? "משרה"
   const employer = clampField(position.employerName)
   const location = clampField(position.location)
+  // עיר נקייה לכותרת ולהאשטג (המיקום המלא עשוי להכיל רחוב/אזור תעשייה - נשאר רק בשורת 📍)
+  const city = detectIsraeliCityInText(location) ?? (location && location.length <= 20 ? location : null)
   const employment = humanizeEmployment(clampField(position.employmentType))
-  const hours = clampField(position.workHours)
+  const hours = clampField(position.workHours, 60)
   const salary = clampField(position.salaryRange)
   const transport = clampField(position.transportation)
-  const benefits = clampField(position.benefits)
+  const benefits = clampField(position.benefits, 120)
 
   // כותרת: העיר בהתחלה (זה מה שמועמד בקבוצה עירונית מחפש), אחר כך התפקיד והמעסיק
-  const hook = location ? `🚨 דרושים/ות ב${location} – ${title}` : `🚨 דרושים/ות – ${title}`
+  const cleanTitle = city ? title.replace(new RegExp(`\\s*[-–·|]\\s*${city.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`), "") : title
+  const hook = city ? `🚨 דרושים/ות ב${city} – ${cleanTitle}` : `🚨 דרושים/ות – ${cleanTitle}`
   const headerLines: string[] = [hook]
-  if (employer && !title.includes(employer)) headerLines.push(`🏢 ${employer}`)
+  if (employer && !cleanTitle.includes(employer)) headerLines.push(`🏢 ${employer}`)
 
   const facts: string[] = []
   if (location) facts.push(`📍 ${location}`)
@@ -130,7 +140,7 @@ export function generateJobPostContent(position: JobPostSourceFields): string {
 
   sections.push(RECRUITER_CONTACT_LINE)
 
-  const tags = ["#דרושים", cityHashtag(location), "#22JOBS"].filter(Boolean).join(" ")
+  const tags = ["#דרושים", cityHashtag(city), "#22JOBS"].filter(Boolean).join(" ")
   sections.push(tags)
 
   return sections.join("\n\n").trim()

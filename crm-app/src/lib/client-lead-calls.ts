@@ -15,6 +15,75 @@ export const CALL_END_HOUR = 19
 export const CALL_DAILY_LIMIT = 420
 export const CALL_RETRY_COOLDOWN_HOURS = 4
 export const CALL_MAX_UNANSWERED_RETRIES = 1
+/** תקרת תקציב חודשית לשיחות בוט בדולרים (אפשר לשנות דרך VOICE_CALL_MONTHLY_BUDGET_USD). */
+export const DEFAULT_CALL_MONTHLY_BUDGET_USD = 40
+/** אומדן שמרני לעלות שיחה שנענתה בישראל (Twilio + AI קולי ~דקה): $0.10. */
+export const CALL_ESTIMATED_COST_PER_ANSWERED_USD = 0.10
+/** אומדן שמרני לשיחה שנענתה ע"י תא קולי / בעיצומה: $0.05. */
+export const CALL_ESTIMATED_COST_PER_VOICEMAIL_USD = 0.05
+
+export function getCallMonthlyBudgetUsd(): number {
+  const raw = Number(process.env.VOICE_CALL_MONTHLY_BUDGET_USD)
+  return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_CALL_MONTHLY_BUDGET_USD
+}
+
+/** תחילת החודש הקלנדרי הנוכחי בשעון ישראל (00:00 ב-1 לחודש). */
+export function startOfIsraelMonth(now: Date): Date {
+  const { year, month } = getIsraelParts(now)
+  const approx = new Date(Date.UTC(year, month - 1, 1, 0, 0, 0))
+  return startOfIsraelDay(approx)
+}
+
+/** מחשב עלות חודשית משוערת בדולרים בצורה שמרנית כדי שלא נעבור לעולם את התקציב. */
+export function estimateMonthlyCallSpendUsd(counts: {
+  answered: number
+  voicemail: number
+  inProgress: number
+}): number {
+  const total =
+    counts.answered * CALL_ESTIMATED_COST_PER_ANSWERED_USD +
+    (counts.voicemail + counts.inProgress) * CALL_ESTIMATED_COST_PER_VOICEMAIL_USD
+  return Math.round(total * 100) / 100
+}
+
+/** בודק כמה מהתקציב החודשי ($40) כבר נוצל החודש לפי השיחות שבוצעו. */
+export async function getMonthlyVoiceCallBudgetStatus(now: Date = new Date()): Promise<{
+  monthlySpendUsd: number
+  monthlyBudgetUsd: number
+  monthlyBudgetReached: boolean
+  answeredThisMonth: number
+}> {
+  const monthStart = startOfIsraelMonth(now)
+  const [answeredThisMonth, voicemailThisMonth, inProgressThisMonth] = await Promise.all([
+    prisma.clientLead.count({
+      where: {
+        OR: [
+          { voiceCallAt: { gte: monthStart } },
+          { voiceCallAttemptedAt: { gte: monthStart }, voiceCallResult: 'answered' },
+        ],
+      },
+    }),
+    prisma.clientLead.count({
+      where: { voiceCallAttemptedAt: { gte: monthStart }, voiceCallResult: 'voicemail' },
+    }),
+    prisma.clientLead.count({
+      where: { voiceCallAttemptedAt: { gte: monthStart }, voiceCallAt: null, voiceCallResult: null },
+    }),
+  ])
+
+  const monthlyBudgetUsd = getCallMonthlyBudgetUsd()
+  const monthlySpendUsd = estimateMonthlyCallSpendUsd({
+    answered: answeredThisMonth,
+    voicemail: voicemailThisMonth,
+    inProgress: inProgressThisMonth,
+  })
+  return {
+    monthlySpendUsd,
+    monthlyBudgetUsd,
+    monthlyBudgetReached: monthlySpendUsd >= monthlyBudgetUsd,
+    answeredThisMonth,
+  }
+}
 /**
  * רצפת המרווח בין חיוגים: ה-cron רץ כל דקה, כך שבפועל השיחה הבאה יוצאת בטיק הבא אחרי
  * שהקודמת דווחה כהסתיימה (Twilio status callback / הבוט). החיוג עצמו נחסם כל עוד יש
@@ -132,6 +201,7 @@ export type AutoCallSkipReason =
   | 'not a work day'
   | 'outside working hours'
   | 'daily limit reached'
+  | 'monthly budget reached'
   | 'waiting for interval'
   | 'call in progress'
 
@@ -143,12 +213,20 @@ export function decideAutoCall(input: {
   lastAttemptAt: Date | null
   /** יש שיחה שחויגה לאחרונה ועדיין לא התקבלה עליה תוצאה - כנראה עדיין בעיצומה. */
   callInProgress?: boolean
+  /** הוצאה חודשית משוערת עד כה בדולרים. */
+  monthlySpendUsd?: number
+  /** תקרת תקציב חודשית בדולרים (ברירת מחדל: $40). */
+  monthlyBudgetUsd?: number
 }): { allowed: true } | { allowed: false; reason: AutoCallSkipReason } {
   if (input.paused) return { allowed: false, reason: 'paused' }
   if (!isIsraelWorkDay(input.now)) return { allowed: false, reason: 'not a work day' }
   const { hour } = getIsraelParts(input.now)
   if (hour < CALL_START_HOUR || hour >= CALL_END_HOUR) {
     return { allowed: false, reason: 'outside working hours' }
+  }
+  const budgetCap = input.monthlyBudgetUsd ?? DEFAULT_CALL_MONTHLY_BUDGET_USD
+  if (input.monthlySpendUsd !== undefined && input.monthlySpendUsd >= budgetCap) {
+    return { allowed: false, reason: 'monthly budget reached' }
   }
   if (input.callsToday >= CALL_DAILY_LIMIT) return { allowed: false, reason: 'daily limit reached' }
   if (
@@ -234,7 +312,7 @@ export async function processAutoCallQueue(now: Date = new Date()): Promise<{
 
   const settings = await getOutreachAutomationSettings()
   const todayStart = startOfIsraelDay(now)
-  const [callsToday, lastAttempt, inProgress] = await Promise.all([
+  const [callsToday, lastAttempt, inProgress, budgetStatus] = await Promise.all([
     prisma.clientLead.count({ where: { voiceCallAttemptedAt: { gte: todayStart } } }),
     prisma.clientLead.findFirst({
       where: { voiceCallAttemptedAt: { not: null } },
@@ -242,6 +320,7 @@ export async function processAutoCallQueue(now: Date = new Date()): Promise<{
       select: { voiceCallAttemptedAt: true },
     }),
     prisma.clientLead.count({ where: callInProgressWhere(now) }),
+    getMonthlyVoiceCallBudgetStatus(now),
   ])
 
   const decision = decideAutoCall({
@@ -250,6 +329,8 @@ export async function processAutoCallQueue(now: Date = new Date()): Promise<{
     callsToday,
     lastAttemptAt: lastAttempt?.voiceCallAttemptedAt ?? null,
     callInProgress: inProgress > 0,
+    monthlySpendUsd: budgetStatus.monthlySpendUsd,
+    monthlyBudgetUsd: budgetStatus.monthlyBudgetUsd,
   })
   if (!decision.allowed) return { ...idle, skippedReason: decision.reason }
 

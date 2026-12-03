@@ -16,6 +16,7 @@ import {
   CALL_END_HOUR,
   CALL_MIN_GAP_MINUTES,
   CALL_START_HOUR,
+  getMonthlyVoiceCallBudgetStatus,
 } from './client-lead-calls'
 import { LEAD_VIEWS, leadViewWhere } from './client-lead-views'
 import { getOutreachAutomationSettings } from './client-outreach-settings'
@@ -49,6 +50,7 @@ export async function getClientOutreachStats(now: Date = new Date()) {
     facebookSettings,
     facebookGroupsCount,
     facebookJobGroupsCount,
+    callBudget,
   ] = await Promise.all([
     prisma.clientLead.count({ where: { emailSentAt: { gte: todayStart } } }),
     prisma.clientEmailOutreachQueueItem.count({ where: { status: 'FAILED', sentAt: { gte: todayStart } } }),
@@ -95,6 +97,7 @@ export async function getClientOutreachStats(now: Date = new Date()) {
       .catch(() => null),
     prisma.facebookGroup.count({ where: { active: true } }).catch(() => 0),
     prisma.facebookGroup.count({ where: { active: true, isJobRelated: true } }).catch(() => 0),
+    getMonthlyVoiceCallBudgetStatus(now),
   ])
 
   const called = views.called
@@ -143,6 +146,9 @@ export async function getClientOutreachStats(now: Date = new Date()) {
       intervalMinutes: CALL_MIN_GAP_MINUTES,
       paused: settings.callPaused,
       configured: Boolean(process.env.VOICE_BOT_BASE_URL && process.env.VOICE_API_KEY),
+      monthlySpendUsd: callBudget.monthlySpendUsd,
+      monthlyBudgetUsd: callBudget.monthlyBudgetUsd,
+      monthlyBudgetReached: callBudget.monthlyBudgetReached,
     },
     facebook: {
       connected: facebookAccount?.status === 'CONNECTED',

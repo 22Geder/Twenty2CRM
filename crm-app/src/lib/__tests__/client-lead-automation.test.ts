@@ -4,9 +4,11 @@ import {
   CALL_MAX_UNANSWERED_RETRIES,
   CALL_RESULT_GRACE_MINUTES,
   CALL_RETRY_COOLDOWN_HOURS,
+  DEFAULT_CALL_MONTHLY_BUDGET_USD,
   callInProgressWhere,
   countUnansweredRetries,
   decideAutoCall,
+  estimateMonthlyCallSpendUsd,
   getLastCallAt,
   isEligibleForUnansweredRetry,
   phoneMatchKey,
@@ -90,6 +92,16 @@ describe("decideAutoCall", () => {
 
   it("השהיה גוברת על הכל", () => {
     expect(decideAutoCall({ ...base, paused: true })).toEqual({ allowed: false, reason: "paused" })
+  })
+
+  it("עוצר אוטומטית כשמגיעים לתקרת התקציב החודשית ($40)", () => {
+    expect(DEFAULT_CALL_MONTHLY_BUDGET_USD).toBe(40)
+    expect(decideAutoCall({ ...base, monthlySpendUsd: 39.9, monthlyBudgetUsd: 40 })).toEqual({ allowed: true })
+    expect(decideAutoCall({ ...base, monthlySpendUsd: 40, monthlyBudgetUsd: 40 })).toEqual({
+      allowed: false,
+      reason: "monthly budget reached",
+    })
+    expect(estimateMonthlyCallSpendUsd({ answered: 350, voicemail: 40, inProgress: 2 })).toBe(37.1)
   })
 
   it("המרווח והשעות מאפשרים חיוג רציף כל היום עד 19:00 (420 דקות)", () => {

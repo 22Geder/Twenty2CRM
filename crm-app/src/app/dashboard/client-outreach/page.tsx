@@ -60,6 +60,9 @@ interface Stats {
     intervalMinutes: number
     paused: boolean
     configured: boolean
+    monthlySpendUsd?: number
+    monthlyBudgetUsd?: number
+    monthlyBudgetReached?: boolean
   }
   facebook?: {
     connected: boolean
@@ -720,8 +723,7 @@ export default function ClientOutreachHubPage() {
               </div>
               {stats && (
                 <CardDescription>
-                  עד {stats.calls.dailyLimit} ביום, ברצף — שיחה אחר שיחה, א׳-ה׳{" "}
-                  {hours(stats.calls.startHour, stats.calls.endHour)}. כל ליד מקבל ניסיון חיוג אחד.
+                  רציף עד 19:00 ({hours(stats.calls.startHour, stats.calls.endHour)}, א׳-ה׳), ניסיון חוזר אחד לאין מענה, עם תקרת תקציב של ${stats.calls.monthlyBudgetUsd ?? 40} בחודש.
                 </CardDescription>
               )}
             </CardHeader>
@@ -732,11 +734,27 @@ export default function ClientOutreachHubPage() {
                   <span>הבוט הקולי לא מוגדר בשרת, ולכן שיחות לא יוצאות.</span>
                 </div>
               )}
+              {stats && stats.calls.monthlyBudgetReached && (
+                <div className="flex gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-amber-900">
+                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                  <span>
+                    הגענו לתקרת התקציב החודשית (${stats.calls.monthlyBudgetUsd ?? 40}) — החיוג האוטומטי נעצר עד תחילת החודש הבא.
+                  </span>
+                </div>
+              )}
               {stats && (
                 <>
                   <p className="text-slate-700">
-                    מצב: <span className="font-semibold">{stats.calls.paused ? "מושהה" : "פעיל"}</span> ·{" "}
+                    מצב: <span className="font-semibold">{stats.calls.monthlyBudgetReached ? "עצר (תקציב חודשי)" : stats.calls.paused ? "מושהה" : "פעיל"}</span> ·{" "}
                     <span className="tabular-nums">{stats.calls.pending}</span> צפויים לקבל שיחה
+                    {typeof stats.calls.monthlySpendUsd === "number" && (
+                      <>
+                        {" "}· תקציב החודש:{" "}
+                        <span className="font-semibold tabular-nums">
+                          ${stats.calls.monthlySpendUsd.toFixed(2)} / ${stats.calls.monthlyBudgetUsd ?? 40}
+                        </span>
+                      </>
+                    )}
                   </p>
                   <div className="flex gap-2 flex-wrap">
                     <Button

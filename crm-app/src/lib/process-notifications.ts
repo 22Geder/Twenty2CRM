@@ -105,7 +105,7 @@ export async function sendWeeklyProcessCheckEmail(
 
     const now = new Date().toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem' })
     const baseUrl =
-      process.env.NEXTAUTH_URL || 'https://twenty2crm-production-7997.up.railway.app'
+      process.env.NEXTAUTH_URL || 'https://twenty2crm-production.up.railway.app'
 
     const rows = candidates
       .map((c) => {
@@ -235,7 +235,7 @@ export async function sendCandidateStatusChangeEmail({
     }
     const oldMeta = oldStatus ? (STATUS_META[oldStatus] || { emoji: '', label: oldStatus }) : null
     const now = new Date().toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem' })
-    const baseUrl = process.env.NEXTAUTH_URL || 'https://twenty2crm-production-7997.up.railway.app'
+    const baseUrl = process.env.NEXTAUTH_URL || 'https://twenty2crm-production.up.railway.app'
     const candidateLink = candidateId
       ? `${baseUrl}/dashboard/candidates/${candidateId}`
       : `${baseUrl}/dashboard/candidates`
@@ -334,7 +334,7 @@ export async function sendCandidateUploadEmail({
   try {
     const toEmails = getNotifyEmails()
     const now = new Date().toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem' })
-    const baseUrl = process.env.NEXTAUTH_URL || 'https://twenty2crm-production-7997.up.railway.app'
+    const baseUrl = process.env.NEXTAUTH_URL || 'https://twenty2crm-production.up.railway.app'
     const candidateLink = candidateId
       ? `${baseUrl}/dashboard/candidates/${candidateId}`
       : `${baseUrl}/dashboard/candidates`

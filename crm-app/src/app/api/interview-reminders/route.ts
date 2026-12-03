@@ -1,14 +1,35 @@
 import { NextRequest, NextResponse } from "next/server"
 import { prisma } from "@/lib/prisma"
-import { getResendApiKey } from '@/lib/env'
 import { sendCrmEmail } from '@/lib/email-sender'
+import { sendViaGmailApi } from '@/lib/gmail-send'
 import { sendWeeklyProcessCheckEmail, getNotifyEmails } from '@/lib/process-notifications'
 
 async function sendEmail(options: { from: string, to: string | string[], subject: string, html: string }) {
-  await sendCrmEmail(options)
+  const recipients = Array.isArray(options.to) ? options.to.filter(Boolean) : [options.to]
+  let sentViaGmail = false
+
+  // ניסיון ראשון: שליחה ישירה דרך תיבת ה-Gmail המחוברת (office@hr22group.com) לכל הנמענים
+  try {
+    await sendViaGmailApi({
+      to: recipients.join(', '),
+      subject: options.subject,
+      html: options.html,
+      fromName: 'מעקב Twenty2CRM',
+    })
+    sentViaGmail = true
+  } catch (gmailErr) {
+    console.warn('⚠️ Gmail API summary send skipped/failed, falling back to sendCrmEmail:', gmailErr instanceof Error ? gmailErr.message : 'unknown')
+  }
+
+  // גיבוי / השלמה דרך Resend או SMTP
+  try {
+    await sendCrmEmail(options)
+  } catch (crmErr) {
+    if (!sentViaGmail) throw crmErr
+  }
 }
 
-// API לשליחת תזכורות ראיונות ומועמדים בתהליך
+// API לשליחת תזכורות ראיונות וסיכום מועמדים בתהליך (09:00, 12:00, 15:00)
 // GET - בדיקה ושליחת תזכורות
 export async function GET(request: NextRequest) {
   try {
@@ -22,12 +43,6 @@ export async function GET(request: NextRequest) {
     } = {
       interviewReminders: [],
       inProcessReminders: [],
-    }
-
-    // בדיקת הגדרות מייל
-    const smtpPassword = process.env.SMTP_PASSWORD || process.env.SMTP_PASS
-    if (!getResendApiKey() && (!process.env.SMTP_USER || !smtpPassword)) {
-      return NextResponse.json({ error: "Email not configured - set RESEND_API_KEY or SMTP credentials" }, { status: 500 })
     }
 
     // 📅 תזכורות לראיונות היום
@@ -74,7 +89,7 @@ export async function GET(request: NextRequest) {
                 <div style="background: #f8f9fa; padding: 20px; border-radius: 8px; margin: 20px 0;">
                   <pre style="margin: 0; font-family: Arial; white-space: pre-wrap; line-height: 1.8;">${interviewList}</pre>
                 </div>
-                <a href="${process.env.NEXTAUTH_URL || 'https://twenty2crm-production-7997.up.railway.app'}/dashboard/monthly-status" 
+                <a href="${process.env.NEXTAUTH_URL || 'https://twenty2crm-production.up.railway.app'}/dashboard/monthly-status" 
                    style="display: inline-block; background: #667eea; color: white; padding: 12px 24px; border-radius: 8px; text-decoration: none; margin-top: 10px;">
                   צפה בסטטוס חודשי
                 </a>
@@ -154,7 +169,7 @@ export async function GET(request: NextRequest) {
                   <pre style="margin: 0; font-family: Arial; white-space: pre-wrap; line-height: 2; font-size: 14px;">${candidateList}</pre>
                 </div>
                 <div style="display: flex; gap: 10px; margin-top: 20px;">
-                  <a href="${process.env.NEXTAUTH_URL || 'https://twenty2crm-production-7997.up.railway.app'}/dashboard/monthly-status?filter=in-process" 
+                  <a href="${process.env.NEXTAUTH_URL || 'https://twenty2crm-production.up.railway.app'}/dashboard/monthly-status?filter=in-process" 
                      style="display: inline-block; background: #3b82f6; color: white; padding: 12px 24px; border-radius: 8px; text-decoration: none;">
                     צפה במועמדים בתהליך
                   </a>

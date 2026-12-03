@@ -31,7 +31,8 @@ export async function register() {
     
     console.log('🕐 Starting cron scheduler for reminders...');
     
-    const baseUrl = process.env.NEXTAUTH_URL || 'https://twenty2crm-production-7997.up.railway.app';
+    const port = process.env['PORT'] || '3000';
+    const baseUrl = `http://127.0.0.1:${port}`;
     
     // 📅 ראיונות - כל יום ב-7:00 בבוקר (שעון ישראל זה 5:00 UTC)
     cron.schedule('0 5 * * *', async () => {
@@ -143,8 +144,8 @@ export async function register() {
       }
     });
 
-    // 📊 דוח התקדמות גיוס לקוחות למייל - 12:00 ו-18:00 שעון ישראל (בימי פעילות א'-ה')
-    cron.schedule('0 12,18 * * *', async () => {
+    // 📊 דוח התקדמות גיוס לקוחות למייל - 09:00, 12:00 ו-15:00 שעון ישראל (בימי פעילות א'-ה')
+    cron.schedule('0 9,12,15 * * *', async () => {
       try {
         const response = await fetch(`${baseUrl}/api/cron/client-outreach-report`, {
           method: 'GET',

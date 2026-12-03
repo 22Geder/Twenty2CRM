@@ -853,7 +853,7 @@ export default function ClientOutreachHubPage() {
               )}
               <div className="border-t border-slate-200 pt-3 space-y-2">
                 <p className="text-slate-700">
-                  דוח התקדמות נשלח למייל בכל יום פעילות ב-12:00 וב-18:00
+                  דוח התקדמות נשלח למייל בכל יום פעילות ב-09:00, 12:00 ו-15:00
                   {stats?.report ? ` אל ${stats.report.recipient}` : ""}: כמה מיילים ושיחות יצאו ומה נשאר.
                 </p>
                 <Button size="sm" variant="outline" disabled={sendingReport} onClick={sendReportNow}>

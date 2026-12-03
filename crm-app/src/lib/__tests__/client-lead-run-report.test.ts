@@ -171,11 +171,14 @@ describe("דוח התקדמות למייל", () => {
     expect(email.text).toContain("אין לידים בתור")
   })
 
-  it("בוחר את הדוח לפי השעה בישראל, גם כשהשרת ב-UTC", () => {
+  it("בוחר את הדוח לפי השעה בישראל (09:00, 12:00, 15:00, 18:00), גם כשהשרת ב-UTC", () => {
+    expect(reportSlotForTime(new Date("2026-12-02T07:00:00Z"))).toBe("09:00")
     expect(reportSlotForTime(new Date("2026-12-02T10:00:00Z"))).toBe("12:00")
+    expect(reportSlotForTime(new Date("2026-12-02T13:00:00Z"))).toBe("15:00")
     expect(reportSlotForTime(new Date("2026-12-02T16:00:00Z"))).toBe("18:00")
     // שעון קיץ: 09:00 UTC = 12:00 בישראל
     expect(reportSlotForTime(new Date("2026-07-01T09:00:00Z"))).toBe("12:00")
+    expect(reportSlotForTime(new Date("2026-07-01T12:00:00Z"))).toBe("15:00")
     expect(reportSlotForTime(new Date("2026-07-01T15:00:00Z"))).toBe("18:00")
     expect(formatIsraelDateTime(new Date("2026-07-01T15:00:00Z"))).toBe("01.07.2026 18:00")
   })

@@ -60,7 +60,7 @@ import { AdvancedCandidateFilters } from '@/components/advanced-filters'
 import { AICandidateSearch } from '@/components/ai-candidate-search'
 import CandidateManualSummary from '@/components/candidate-manual-summary'
 import { MatchingEvidenceDetails, MatchingStatusLabel } from '@/components/matching-evidence-details'
-import { getCandidateCanonicalStatus } from '@/lib/candidate-status'
+import { getCandidateCanonicalStatus, type CanonicalCandidateStatus } from '@/lib/candidate-status'
 import { useTheme } from '@/lib/use-theme'
 
 // ── CandidateAvatar ──────────────────────────────────────────────────────────
@@ -276,7 +276,7 @@ export default function CandidatesPageModern() {
   }
 
   // Helper function to determine candidate status (מקור אמת יחיד — משותף עם לוח הבקרה)
-  const getCandidateStatus = (candidate: Candidate): 'hired' | 'rejected' | 'in-process' | 'new' => {
+  const getCandidateStatus = (candidate: Candidate): CanonicalCandidateStatus => {
     return getCandidateCanonicalStatus(candidate)
   }
 
@@ -981,6 +981,7 @@ export default function CandidatesPageModern() {
                       {(() => {
                         const status = getCandidateStatus(candidate)
                         const pill = status === 'hired' ? { cls: 't22-pill--success', label: 'התקבל' }
+                          : status === 'ended' ? { cls: 't22-pill--warning', label: 'ירד מהתקבלו' }
                           : status === 'rejected' ? { cls: 't22-pill--danger', label: 'לא התקבל' }
                           : status === 'in-process' ? { cls: 't22-pill--info', label: 'בתהליך' }
                           : { cls: 't22-pill--warning', label: 'חדש' }

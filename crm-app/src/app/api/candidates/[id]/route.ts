@@ -74,13 +74,17 @@ export async function GET(
       )
     }
 
-    // 🆕 עדכון מעקב צפייה - לא חוסם שגיאה אם נכשל
+    // 🆕 עדכון מעקב צפייה - שומר על updatedAt המקורי כדי שצפייה בכרטיס לא תיחשב כשינוי סטטוס
     try {
       const userId = (session.user as any)?.id
       if (userId) {
         await prisma.candidate.update({
           where: { id },
-          data: { lastViewedAt: new Date(), lastViewedById: userId },
+          data: {
+            lastViewedAt: new Date(),
+            lastViewedById: userId,
+            ...(candidate.updatedAt ? { updatedAt: candidate.updatedAt } : {}),
+          },
         })
       }
     } catch (viewErr) {
@@ -224,6 +228,9 @@ export async function PUT(
           inProcessAt: null,
         }),
         ...('employmentEndAt' in body && { employmentEndAt: employmentEndAt ? new Date(employmentEndAt) : null }),
+        ...('employmentStatus' in body && employmentStatus === 'ENDED' && !('employmentEndAt' in body) && !existingCandidate.employmentEndAt && {
+          employmentEndAt: new Date(),
+        }),
         ...(typeof isSelfEmployed === "boolean" && { isSelfEmployed }),
         ...(resume !== undefined && { resume: resume || null }),
         ...('hiredToEmployerId' in body && { hiredToEmployerId: hiredToEmployerId || null }),
@@ -299,6 +306,7 @@ export async function PUT(
         explicitPosition: Boolean(statusPositionId),
         inProcessAt: candidate.inProcessAt,
         hiredAt: candidate.hiredAt,
+        previousHiredAt: existingCandidate.hiredAt,
         interviewDate: candidate.interviewDate,
         recruiterName: session.user?.name || session.user?.email || null,
       }
@@ -327,6 +335,7 @@ async function syncEmploymentStatusSideEffects(input: {
   positionId: string | null
   inProcessAt: Date | null
   hiredAt: Date | null
+  previousHiredAt?: Date | null
   interviewDate: Date | null
   recruiterName: string | null
   explicitPosition?: boolean
@@ -341,6 +350,7 @@ async function syncEmploymentStatusSideEffects(input: {
     positionId,
     inProcessAt,
     hiredAt,
+    previousHiredAt,
     interviewDate,
     recruiterName,
   } = input
@@ -382,6 +392,52 @@ async function syncEmploymentStatusSideEffects(input: {
       })
       positionTitle = position?.title || null
       employerName = position?.employer?.name || null
+    }
+
+    // תיעוד ירידה מסטטוס "התקבל" כדי לדווח כמה גוייסו וירדו מגיוס גם אם hiredAt אופס
+    if (previousStatus === 'EMPLOYED' && employmentStatus !== 'EMPLOYED' && prisma.activityLog?.create) {
+      try {
+        await prisma.activityLog.create({
+          data: {
+            type: 'CANDIDATE_DROPPED_FROM_HIRED',
+            description: `${candidateName} ירד/ה מסטטוס התקבל (${employmentStatus || 'הוסר'})`,
+            metadata: JSON.stringify({
+              candidateId,
+              candidateName,
+              phone,
+              previousStatus,
+              newStatus: employmentStatus || null,
+              hiredAt: (previousHiredAt || hiredAt)?.toISOString() || null,
+              positionTitle,
+              employerName,
+            }),
+          },
+        })
+      } catch (logError) {
+        console.error('Failed to log dropped-from-hired activity:', logError)
+      }
+    }
+
+    // תיעוד מעבר ל"לא התקבל" כדי לספור דחיות יומיות/חודשיות במדויק ללא תלות בצפייה בכרטיס
+    if (employmentStatus === 'REJECTED' && previousStatus !== 'REJECTED' && prisma.activityLog?.create) {
+      try {
+        await prisma.activityLog.create({
+          data: {
+            type: 'CANDIDATE_REJECTED',
+            description: `${candidateName} סומן/ה כלא התקבל`,
+            metadata: JSON.stringify({
+              candidateId,
+              candidateName,
+              phone,
+              previousStatus,
+              positionTitle,
+              employerName,
+            }),
+          },
+        })
+      } catch (logError) {
+        console.error('Failed to log candidate-rejected activity:', logError)
+      }
     }
 
     if (employmentStatus === 'IN_PROCESS' && inProcessAt) {

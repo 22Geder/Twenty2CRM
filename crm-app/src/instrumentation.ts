@@ -51,18 +51,18 @@ export async function register() {
       timezone: 'Asia/Jerusalem'
     });
 
-    // 🔄 סיכום מועמדים בתהליך - בשעות 09:00, 12:00 ו-15:00 שעון ישראל
+    // 📊 סיכום מועמדים מסונכרן - בשעות 09:00, 12:00 ו-15:00 שעון ישראל
     cron.schedule('0 9,12,15 * * *', async () => {
-      console.log('🔄 Running in-process candidates summary (09:00 / 12:00 / 15:00)...');
+      console.log('📊 Running synchronized candidate status digest (09:00 / 12:00 / 15:00)...');
       try {
-        const response = await fetch(`${baseUrl}/api/interview-reminders?type=in-process`, {
+        const response = await fetch(`${baseUrl}/api/interview-reminders?type=status-digest`, {
           method: 'GET',
           headers: { 'Content-Type': 'application/json' },
         });
         const result = await response.json();
-        console.log('✅ In-process summary sent:', result.message);
+        console.log('✅ Synchronized candidate summary completed:', result.statusDigest);
       } catch (error) {
-        console.error('❌ Failed to send in-process summary:', error);
+        console.error('❌ Failed to send candidate status digest:', error);
       }
     }, {
       timezone: 'Asia/Jerusalem'
@@ -230,7 +230,7 @@ export async function register() {
     console.log('✅ Cron jobs scheduled:');
     console.log('   📅 Interview reminders: Every day at 7:00 AM (Israel time)');
     console.log('   🌅 Facebook morning sync (groups + positions): Sun-Thu at 7:30 AM (Israel time)');
-    console.log('   🔄 In-process summaries: Every day at 09:00, 12:00, 15:00 (Israel time)');
+    console.log('   📊 Synchronized candidate digest: Every day at 09:00, 12:00, 15:00 (Israel time)');
     console.log('   ⏰ Weekly process check: Every Monday at 9:00 AM (Israel time)');
     console.log('   📣 WhatsApp outreach queue: Every 5 minutes');
     console.log('   📧 Email outreach queue: Every minute (8:00-19:00 work/break schedule)');

@@ -7,7 +7,11 @@ vi.mock('../email-sender', () => ({
 }))
 
 import {
+  computeDigestMetric,
+  getStatusDigestPeriodBounds,
+  getStatusDigestWindow,
   sendCandidateStatusChangeEmail,
+  sendCandidateStatusDigestEmail,
   sendCandidateUploadEmail,
   sendProcessEntryEmail,
   shouldSendImmediateStatusEmail,
@@ -109,5 +113,67 @@ describe('notification email recipients', () => {
       '22geder@gmail.com',
       'liel@twenty.com',
     ])
+  })
+
+  it('שולח סיכום מועמדים מסונכרן לכל כתובות הצוות וכולל טבלה מלאה', async () => {
+    const res = await sendCandidateStatusDigestEmail({
+      hired: [],
+      rejected: [],
+      sentToday: [
+        {
+          candidateId: 'cand-sent-1',
+          candidateName: 'שירן אלמוג',
+          phone: '0507778899',
+          positionTitle: 'מנהל מחסן (סלע לוגיסטיקה)',
+          updatedAt: new Date('2026-12-02T09:10:00Z'),
+          isRecentWindow: true,
+        },
+      ],
+      windowLabel: '09:00 – 12:00',
+      reportTimeLabel: '12:00',
+      stats: {
+        uploaded: computeDigestMetric('הועלו למערכת', 4, 40, 25),
+        sentToEmployers: computeDigestMetric('נשלחו למעסיקים', 3, 18, 12),
+        inProcess: computeDigestMetric('נכנסו לתהליך', 3, 18, 20),
+        hired: computeDigestMetric('גוייסו (התקבלו לעבודה)', 1, 5, 5),
+        droppedFromHired: computeDigestMetric('גוייסו וירדו מגיוס', 1, 2, 1),
+        rejected: computeDigestMetric('לא התקבלו', 2, 3, 6),
+        hiredAndDroppedThisMonth: 1,
+        activeInProcessTotal: 14,
+        totals: {
+          totalCandidates: 1850,
+          totalSentCandidates: 420,
+          totalEmployerEmailSends: 610,
+          sentTodaySends: 5,
+          sentMonthSends: 27,
+          activeHiredTotal: 92,
+          droppedFromHiredTotal: 11,
+          rejectedTotal: 140,
+        },
+      },
+    })
+
+    expect(res).toMatchObject({
+      sent: true,
+      recipients: ['office@hr22group.com', '22geder@gmail.com', 'liel@twenty.com'],
+    })
+    expect(sendCrmEmail).toHaveBeenCalledTimes(1)
+    const html = sendCrmEmail.mock.calls[0][0].html as string
+    expect(html).toContain('טבלת ריכוז מועמדים מסונכרנת')
+    expect(html).toContain('נשלחו למעסיקים')
+    expect(html).toContain('(5 שליחות)')
+    expect(html).toContain('בתהליך (היום ובכללי)')
+    expect(html).toContain('14 פעילים')
+    expect(html).toContain('גוייסו וירדו מגיוס')
+  })
+
+  it('מחשב חלונות זמן וגבולות תקופה לפי שעון ישראל', () => {
+    const at9 = getStatusDigestWindow(new Date('2026-12-02T07:00:00Z'))
+    expect(at9.reportTimeLabel).toBe('09:00')
+    expect(at9.since.toISOString()).toBe('2026-12-01T13:00:00.000Z')
+
+    const bounds = getStatusDigestPeriodBounds(new Date('2026-12-02T10:00:00Z'))
+    expect(bounds.todayStart.toISOString()).toBe('2026-12-01T22:00:00.000Z')
+    expect(bounds.monthStart.toISOString()).toBe('2026-11-30T22:00:00.000Z')
   })
 })

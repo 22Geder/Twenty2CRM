@@ -11,14 +11,14 @@ import { DashboardTabs } from "@/components/dashboard-tabs"
 import { CANDIDATE_HIRED_WHERE, CANDIDATE_REJECTED_WHERE, CANDIDATE_IN_PROCESS_WHERE } from "@/lib/candidate-status"
 import { canSeeAllRecruiters, recruiterStatsUserWhere } from "@/lib/recruiter-stats"
 import { currentYearMonth, scoreRecruiterMonth } from "@/lib/recruiter-performance"
-import { toYearMonth } from "@/lib/candidate-hired-dates"
+import { israelWallTimeToUtc, toYearMonth } from "@/lib/candidate-hired-dates"
 
-// גבולות חודש לפי אזור ישראל (UTC+3) — זהה ל-/api/candidates?period כדי שהמספרים יתאימו לסטטוס חודשי.
-const ISRAEL_OFFSET_HOURS = 3
+// גבולות חודש לפי אזור ישראל (Asia/Jerusalem כולל שעון חורף/קיץ) — זהה ל-/api/candidates?period ולדוח המייל.
 const HEBREW_MONTHS = ['ינואר','פברואר','מרץ','אפריל','מאי','יוני','יולי','אוגוסט','ספטמבר','אוקטובר','נובמבר','דצמבר']
 
 function monthStartUtc(year: number, monthIndex: number) {
-  return new Date(Date.UTC(year, monthIndex, 1, -ISRAEL_OFFSET_HOURS))
+  const normalized = new Date(Date.UTC(year, monthIndex, 1))
+  return israelWallTimeToUtc(normalized.getUTCFullYear(), normalized.getUTCMonth() + 1, 1, 0, 0)
 }
 
 function shiftYearMonth(yearMonth: string, delta: number) {
@@ -27,8 +27,9 @@ function shiftYearMonth(yearMonth: string, delta: number) {
   return { key: `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`, monthIndex: d.getUTCMonth() }
 }
 
-// אותו סיווג כמו בעמוד סטטוס חודשי/שנתי.
+// אותו סיווג כמו בעמוד סטטוס חודשי/שנתי ובדוח המייל.
 function monthlyStatusOf(c: { hiredAt: Date | null; employmentStatus: string | null; inProcessPositionId: string | null }) {
+  if (c.employmentStatus === 'ENDED') return 'ended' as const
   if (c.hiredAt || c.employmentStatus === 'EMPLOYED') return 'hired' as const
   if (c.employmentStatus === 'REJECTED') return 'rejected' as const
   if (c.employmentStatus === 'IN_PROCESS' || c.inProcessPositionId) return 'in-process' as const
@@ -108,7 +109,7 @@ async function getDashboardStats() {
       if (status === 'hired') m.hired++
       else if (status === 'in-process') m.inProcess++
       else if (status === 'rejected') m.rejected++
-      else m.isNew++
+      else if (status === 'new') m.isNew++
     })
     if (createdKey && idxByKey.has(createdKey)) { perMonth[idxByKey.get(createdKey)!].uploaded++; yearly.uploaded++ }
     if (inProcessKey && idxByKey.has(inProcessKey)) { perMonth[idxByKey.get(inProcessKey)!].inProcessEntered++; yearly.inProcessEntered++ }
@@ -250,7 +251,10 @@ async function getUntreatedInProcessCandidates() {
       inProcessPositionId: { not: null },
       hiredAt: null,
       inProcessAt: { lt: cutoff },
-      employmentStatus: { notIn: ['EMPLOYED', 'REJECTED'] },
+      OR: [
+        { employmentStatus: null },
+        { employmentStatus: { notIn: ['EMPLOYED', 'REJECTED', 'ENDED'] } },
+      ],
     },
     orderBy: { inProcessAt: 'asc' },
     include: { inProcessPosition: { include: { employer: true } } }

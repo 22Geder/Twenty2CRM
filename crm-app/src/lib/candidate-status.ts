@@ -1,13 +1,14 @@
-// מקור אמת יחיד לסטטוס מועמד — כדי שכל המסכים (לוח בקרה, רשימת מועמדים וכו')
+// מקור אמת יחיד לסטטוס מועמד — כדי שכל המסכים (לוח בקרה, סטטוס חודשי, רשימת מועמדים ודוחות המייל)
 // יציגו בדיוק את אותם מספרים תמיד.
 //
 // סדר הקדימות חשוב:
-//   התקבל (hired)   -> employmentStatus === 'EMPLOYED' או hiredAt קיים או application שהתקבל
-//   נדחה (rejected) -> employmentStatus === 'REJECTED' או שכל ה-applications נדחו
-//   בתהליך          -> employmentStatus === 'IN_PROCESS' או משויך למשרה בתהליך או יש applications
-//   חדש (new)       -> אף אחד מהנ"ל
+//   ירד מגיוס (ended) -> employmentStatus === 'ENDED'
+//   התקבל (hired)     -> employmentStatus === 'EMPLOYED' או hiredAt קיים או application שהתקבל
+//   נדחה (rejected)   -> employmentStatus === 'REJECTED' או שכל ה-applications נדחו
+//   בתהליך            -> employmentStatus === 'IN_PROCESS' או משויך למשרה בתהליך או יש applications
+//   חדש (new)         -> אף אחד מהנ"ל
 
-export type CanonicalCandidateStatus = 'hired' | 'rejected' | 'in-process' | 'new'
+export type CanonicalCandidateStatus = 'ended' | 'hired' | 'rejected' | 'in-process' | 'new'
 
 export interface CandidateStatusInput {
   hiredAt?: Date | string | null
@@ -18,6 +19,11 @@ export interface CandidateStatusInput {
 
 export function getCandidateCanonicalStatus(candidate: CandidateStatusInput): CanonicalCandidateStatus {
   const apps = candidate.applications ?? []
+
+  // ירד מגיוס / סיים העסקה
+  if (candidate.employmentStatus === 'ENDED') {
+    return 'ended'
+  }
 
   // התקבל
   if (
@@ -48,12 +54,16 @@ export function getCandidateCanonicalStatus(candidate: CandidateStatusInput): Ca
   return 'new'
 }
 
-// פילטרים ל-Prisma התואמים לכללים למעלה (על בסיס השדות המנוהלים במסד).
+// פילטרים ל-Prisma התואמים לכללים למעלה (כולל טיפול בטוח ב-NULL ב-PostgreSQL).
 // שימוש באותו פילטר גם ל-count וגם ל-findMany מבטיח שהמונה והרשימה תמיד זהים.
+export const CANDIDATE_ENDED_WHERE = {
+  employmentStatus: 'ENDED',
+}
+
 export const CANDIDATE_HIRED_WHERE = {
-  OR: [
-    { employmentStatus: 'EMPLOYED' },
-    { hiredAt: { not: null } },
+  AND: [
+    { OR: [{ employmentStatus: null }, { employmentStatus: { not: 'ENDED' } }] },
+    { OR: [{ employmentStatus: 'EMPLOYED' }, { hiredAt: { not: null } }] },
   ],
 }
 
@@ -66,6 +76,12 @@ export const CANDIDATE_IN_PROCESS_WHERE = {
   hiredAt: null,
   OR: [
     { employmentStatus: 'IN_PROCESS' },
-    { inProcessPositionId: { not: null }, employmentStatus: { notIn: ['EMPLOYED', 'REJECTED'] } },
+    {
+      inProcessPositionId: { not: null },
+      OR: [
+        { employmentStatus: null },
+        { employmentStatus: { notIn: ['EMPLOYED', 'REJECTED', 'ENDED'] } },
+      ],
+    },
   ],
 }

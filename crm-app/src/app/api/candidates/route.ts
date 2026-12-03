@@ -4,6 +4,7 @@ import { authOptions } from "@/app/api/auth/[...nextauth]/route"
 import { prisma } from "@/lib/prisma"
 import { sendCandidateUploadEmail } from "@/lib/process-notifications"
 import { createCandidateUpdate } from "@/lib/candidate-updates"
+import { getIsraelPeriodRange } from "@/lib/candidate-hired-dates"
 
 // חילוץ מהיר מקורות חיים - ללא AI (במקום analyzeResumeDeep האיטי)
 function fastExtractFromCV(text: string) {
@@ -50,23 +51,8 @@ function fastExtractFromCV(text: string) {
   return { name, email, phone, city, currentTitle, yearsOfExperience };
 }
 
-const PERIOD_RE = /^(\d{4})(?:-(\d{2}))?$/
-
 function getStatusPeriodRange(period: string | null) {
-  const match = period?.trim().match(PERIOD_RE)
-  if (!match) return null
-  const year = Number(match[1])
-  const month = match[2] ? Number(match[2]) : null
-  if (!Number.isInteger(year) || (month !== null && (month < 1 || month > 12))) return null
-
-  // גבולות אזור ישראל (UTC+3, בלי שעון קיץ) כדי שהסינון יתאים לתצוגה.
-  const start = month
-    ? new Date(Date.UTC(year, month - 1, 1, -3))
-    : new Date(Date.UTC(year, 0, 1, -3))
-  const end = month
-    ? new Date(Date.UTC(year, month, 1, -3))
-    : new Date(Date.UTC(year + 1, 0, 1, -3))
-  return { gte: start, lt: end }
+  return getIsraelPeriodRange(period)
 }
 
 // 🎨 צבעים לתגיות
@@ -126,6 +112,7 @@ export async function GET(request: NextRequest) {
             { createdAt: periodRange },
             { hiredAt: periodRange },
             { inProcessAt: periodRange },
+            { employmentEndAt: periodRange },
           ],
         }
       : null

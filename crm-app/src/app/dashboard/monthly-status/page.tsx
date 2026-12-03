@@ -34,6 +34,7 @@ interface Candidate {
   currentTitle: string;
   employmentStatus: string | null;
   hiredAt: string | null;
+  employmentEndAt: string | null;
   hiredToEmployerId: string | null;
   placementFeePaid: boolean | null;
   inProcessPositionId: string | null;
@@ -58,7 +59,7 @@ interface Employer {
   name: string;
 }
 
-type StatusKey = 'hired' | 'in-process' | 'rejected' | 'new';
+type StatusKey = 'hired' | 'in-process' | 'rejected' | 'ended' | 'new';
 type FilterKey = 'all' | StatusKey;
 
 const BULK_STATUS_LABELS: Record<CandidateQuickStatus, string> = {
@@ -141,6 +142,14 @@ const STATUS_META: Record<StatusKey, {
     tint: 'bg-rose-50/80',
     action: 'bg-rose-600 text-white',
   },
+  ended: {
+    short: 'ירד מהתקבלו',
+    chip: 'bg-amber-50 text-amber-800 ring-amber-200',
+    number: 'text-amber-700',
+    ring: 'ring-amber-500',
+    tint: 'bg-amber-50/80',
+    action: 'bg-amber-600 text-white',
+  },
   new: {
     short: 'חדש',
     chip: 'bg-slate-100 text-slate-700 ring-slate-200',
@@ -221,6 +230,7 @@ export default function MonthlyStatusPage() {
   };
 
   const getStatus = (candidate: Candidate): StatusKey => {
+    if (candidate.employmentStatus === 'ENDED') return 'ended';
     if (candidate.hiredAt || candidate.employmentStatus === 'EMPLOYED') return 'hired';
     if (candidate.employmentStatus === 'REJECTED') return 'rejected';
     if (candidate.employmentStatus === 'IN_PROCESS' || candidate.inProcessPositionId) return 'in-process';
@@ -432,13 +442,22 @@ export default function MonthlyStatusPage() {
     }
   };
 
-  const stats = useMemo(() => ({
-    total: candidates.length,
-    hired: candidates.filter(c => getStatus(c) === 'hired').length,
-    inProcess: candidates.filter(c => getStatus(c) === 'in-process').length,
-    rejected: candidates.filter(c => getStatus(c) === 'rejected').length,
-    new: candidates.filter(c => getStatus(c) === 'new').length,
-  }), [candidates]);
+  const stats = useMemo(() => {
+    const endedCandidates = candidates.filter(c => getStatus(c) === 'ended');
+    const hiredAndEndedInPeriod = endedCandidates.filter(c =>
+      Boolean(c.hiredAt && isStatusPeriodCandidate({ hiredAt: c.hiredAt }, selectedPeriod))
+    ).length;
+
+    return {
+      total: candidates.length,
+      hired: candidates.filter(c => getStatus(c) === 'hired').length,
+      inProcess: candidates.filter(c => getStatus(c) === 'in-process').length,
+      rejected: candidates.filter(c => getStatus(c) === 'rejected').length,
+      ended: endedCandidates.length,
+      hiredAndEndedInPeriod,
+      new: candidates.filter(c => getStatus(c) === 'new').length,
+    };
+  }, [candidates, selectedPeriod]);
 
   const conversion = stats.total > 0 ? Math.round((stats.hired / stats.total) * 100) : null;
   const filterLabel = filter === 'all' ? 'כל הסטטוסים' : STATUS_META[filter].short;
@@ -455,6 +474,7 @@ export default function MonthlyStatusPage() {
   }> = [
     { key: 'all', label: 'בצינור', value: stats.total, hint: 'בתקופה שנבחרה', icon: Users, accent: 'text-indigo-700', ring: 'ring-indigo-500', tint: 'bg-indigo-50/80' },
     { key: 'hired', label: 'התקבלו', value: stats.hired, hint: conversion === null ? 'אין בסיס להמרה' : `${conversion}% המרה`, icon: CheckCircle, accent: STATUS_META.hired.number, ring: STATUS_META.hired.ring, tint: STATUS_META.hired.tint },
+    { key: 'ended', label: 'ירדו מהתקבלו', value: stats.ended, hint: `התקבלו בתקופה וירדו: ${stats.hiredAndEndedInPeriod}`, icon: XCircle, accent: STATUS_META.ended.number, ring: STATUS_META.ended.ring, tint: STATUS_META.ended.tint },
     { key: 'in-process', label: 'בתהליך', value: stats.inProcess, hint: 'ממתינים להחלטה', icon: Clock, accent: STATUS_META['in-process'].number, ring: STATUS_META['in-process'].ring, tint: STATUS_META['in-process'].tint },
     { key: 'rejected', label: 'לא התקבלו', value: stats.rejected, hint: 'נסגרו בלי קבלה', icon: XCircle, accent: STATUS_META.rejected.number, ring: STATUS_META.rejected.ring, tint: STATUS_META.rejected.tint },
     { key: 'new', label: 'חדשים', value: stats.new, hint: 'עדיין בלי סטטוס', icon: Sparkles, accent: STATUS_META.new.number, ring: STATUS_META.new.ring, tint: STATUS_META.new.tint },
@@ -546,7 +566,7 @@ export default function MonthlyStatusPage() {
           </div>
         </header>
 
-        <section className="grid grid-cols-2 gap-3 lg:grid-cols-5" aria-label="סינון לפי סטטוס">
+        <section className="grid grid-cols-2 gap-3 lg:grid-cols-6" aria-label="סינון לפי סטטוס">
           {metricCards.map((metric) => {
             const Icon = metric.icon;
             const selected = filter === metric.key;
@@ -747,6 +767,7 @@ export default function MonthlyStatusPage() {
                           <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3 text-xs text-slate-500">
                             <DatePill icon={<Calendar className="h-3 w-3" />} label={`עלה ${formatDateHe(candidate.createdAt)}`} />
                             {candidate.hiredAt && <DatePill tone="emerald" icon={<CheckCircle className="h-3 w-3" />} label={`התקבל ${formatDateHe(candidate.hiredAt)}`} />}
+                            {candidate.employmentEndAt && <DatePill tone="amber" icon={<XCircle className="h-3 w-3" />} label={`ירד מהתקבלו ${formatDateHe(candidate.employmentEndAt)}`} />}
                             {isAdmin && status === 'hired' && (
                               <PaymentMark
                                 paid={candidate.placementFeePaid}
@@ -838,12 +859,13 @@ function PaymentMark({
   );
 }
 
-function DatePill({ icon, label, tone = 'slate' }: { icon: ReactNode; label: string; tone?: 'slate' | 'emerald' | 'sky' | 'violet' }) {
+function DatePill({ icon, label, tone = 'slate' }: { icon: ReactNode; label: string; tone?: 'slate' | 'emerald' | 'sky' | 'violet' | 'amber' }) {
   const tones = {
     slate: 'bg-slate-50 text-slate-600',
     emerald: 'bg-emerald-50 text-emerald-700',
     sky: 'bg-sky-50 text-sky-700',
     violet: 'bg-violet-50 text-violet-700',
+    amber: 'bg-amber-50 text-amber-800',
   };
   return <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 ${tones[tone]}`}>{icon}{label}</span>;
 }
@@ -931,6 +953,7 @@ function EditPanel({
             <option value="">חדש</option>
             <option value="IN_PROCESS">בתהליך</option>
             <option value="EMPLOYED">התקבל</option>
+            <option value="ENDED">ירד מהתקבלו / הסתיים</option>
             <option value="REJECTED">לא התקבל</option>
           </select>
         </label>

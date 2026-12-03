@@ -28,7 +28,7 @@ export const RECRUITER_PHONE = "0507358667"
 export const RECRUITER_WHATSAPP_URL = `https://wa.me/972${RECRUITER_PHONE.slice(1)}`
 
 // שורת הקשר הקבועה שמתווספת לכל פוסט. נשמרת כקבוע נפרד כדי שבדיקת "האם הטלפון כבר בפוסט" תהיה אחידה.
-export const RECRUITER_CONTACT_LINE = `💬 שלחו "מעוניין/ת" בוואטסאפ למספר ${RECRUITER_PHONE} ונחזור אליכם מהר:\n${RECRUITER_WHATSAPP_URL}`
+export const RECRUITER_CONTACT_LINE = `👇 מעוניינים? שלחו "מעוניין/ת" בוואטסאפ ונחזור אליכם תוך זמן קצר\n📲 ${RECRUITER_PHONE} · ${RECRUITER_WHATSAPP_URL}`
 
 export const MAX_DESCRIPTION_LINES = 5
 export const MAX_DESCRIPTION_CHARS = 320
@@ -58,16 +58,36 @@ function clampField(value: string | null | undefined): string | null {
 export function summarizeDescription(description: string | null | undefined): string {
   const clean = stripPersonalContacts(description ?? "")
   if (!clean) return ""
-  const lines = clean.split("\n").map((l) => l.trim()).filter(Boolean).slice(0, MAX_DESCRIPTION_LINES)
-  // כותרת סעיף ("דרישות:") שנשארה אחרונה בלי תוכן מתחתיה - מיותרת
-  while (lines.length > 0 && /[:：]$/.test(lines[lines.length - 1])) lines.pop()
-  let out = lines.join("\n")
+  const lines = clean
+    .split("\n")
+    .map((l) => l.trim().replace(/^[-•*·▪◦✔✓✅➤►▶]+\s*/, ""))
+    .filter((l) => l && !/[:：]$/.test(l)) // מדלגים על כותרות סעיף ("דרישות:") - בפוסט קצר הן רק רעש
+    .slice(0, MAX_DESCRIPTION_LINES)
+  let out = lines.map((l) => `✅ ${l}`).join("\n")
   if (out.length > MAX_DESCRIPTION_CHARS) {
     const cut = out.slice(0, MAX_DESCRIPTION_CHARS)
     const lastBreak = Math.max(cut.lastIndexOf("\n"), cut.lastIndexOf(" "))
     out = `${cut.slice(0, lastBreak > MAX_DESCRIPTION_CHARS * 0.6 ? lastBreak : MAX_DESCRIPTION_CHARS).trimEnd()}…`
   }
   return out
+}
+
+const EMPLOYMENT_LABELS: Record<string, string> = {
+  "full-time": "משרה מלאה", "full_time": "משרה מלאה", fulltime: "משרה מלאה",
+  "part-time": "משרה חלקית", "part_time": "משרה חלקית", parttime: "משרה חלקית",
+  shifts: "משמרות", temporary: "זמני", contract: "חוזה", freelance: "פרילנס",
+}
+
+/** ערכי enum באנגלית (Full-time וכו') מתורגמים לעברית; טקסט חופשי נשאר כמו שהוא. */
+function humanizeEmployment(value: string | null): string | null {
+  if (!value) return null
+  return EMPLOYMENT_LABELS[value.toLowerCase().trim()] ?? value
+}
+
+function cityHashtag(location: string | null): string | null {
+  if (!location) return null
+  const city = location.split(/[,/|·\-–]/)[0].trim().replace(/\s+/g, "_")
+  return city && city.length <= 25 ? `#עבודה_ב${city}` : null
 }
 
 // מוודא שהטלפון של המגייס מופיע בתוכן - אם לא (למשל Gemini השמיט אותו בשדרוג), מוסיף את שורת הקשר הקבועה בסוף.
@@ -82,29 +102,36 @@ export function ensureRecruiterPhoneInPost(content: string): string {
 
 export function generateJobPostContent(position: JobPostSourceFields): string {
   const title = clampField(position.title) ?? "משרה"
-  const headerLines: string[] = [`🔹 דרושים: ${title}`]
-
   const employer = clampField(position.employerName)
   const location = clampField(position.location)
-  const employment = clampField(position.employmentType)
+  const employment = humanizeEmployment(clampField(position.employmentType))
   const hours = clampField(position.workHours)
   const salary = clampField(position.salaryRange)
   const transport = clampField(position.transportation)
   const benefits = clampField(position.benefits)
 
-  if (employer) headerLines.push(`🏢 ${employer}`)
-  if (location) headerLines.push(`📍 ${location}`)
-  if (employment || hours) headerLines.push(`🕐 ${[employment, hours].filter(Boolean).join(" · ")}`)
-  if (salary) headerLines.push(`💰 ${salary}`)
-  if (transport) headerLines.push(`🚌 הסעה: ${transport}`)
-  if (benefits) headerLines.push(`🎁 ${benefits}`)
+  // כותרת: העיר בהתחלה (זה מה שמועמד בקבוצה עירונית מחפש), אחר כך התפקיד והמעסיק
+  const hook = location ? `🚨 דרושים/ות ב${location} – ${title}` : `🚨 דרושים/ות – ${title}`
+  const headerLines: string[] = [hook]
+  if (employer && !title.includes(employer)) headerLines.push(`🏢 ${employer}`)
+
+  const facts: string[] = []
+  if (location) facts.push(`📍 ${location}`)
+  if (employment || hours) facts.push(`🕐 ${[employment, hours].filter(Boolean).join(", ")}`)
+  if (salary) facts.push(`💰 ${salary}`)
+  if (transport) facts.push(`🚌 הסעה: ${transport}`)
+  if (facts.length) headerLines.push(...facts)
 
   const sections = [headerLines.join("\n")]
 
   const summary = summarizeDescription(position.description)
   if (summary) sections.push(summary)
+  if (benefits) sections.push(`🎁 ${benefits}`)
 
   sections.push(RECRUITER_CONTACT_LINE)
+
+  const tags = ["#דרושים", cityHashtag(location), "#22JOBS"].filter(Boolean).join(" ")
+  sections.push(tags)
 
   return sections.join("\n\n").trim()
 }

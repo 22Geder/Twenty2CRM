@@ -14,11 +14,12 @@ describe("generateJobPostContent", () => {
       contactEmail: "dana@example.com",
     })
 
-    expect(content).toContain("🔹 דרושים: מפתח/ת Full Stack")
+    expect(content).toContain("🚨 דרושים/ות בתל אביב – מפתח/ת Full Stack")
     expect(content).toContain("🏢 חברת הייטק בע\"מ")
     expect(content).toContain("📍 תל אביב")
     expect(content).toContain("💰 18,000-22,000 ₪")
-    expect(content).toContain("דרוש/ה מפתח/ת עם ניסיון ב-React ו-Node.js")
+    expect(content).toContain("✅ דרוש/ה מפתח/ת עם ניסיון ב-React ו-Node.js")
+    expect(content).toContain("#עבודה_בתל_אביב")
     expect(content).not.toContain("דנה")
     expect(content).not.toContain("dana@example.com")
     expect(content).not.toContain("איש/אשת קשר")
@@ -40,7 +41,8 @@ describe("generateJobPostContent", () => {
 
   it("לא ממציא שדות חסרים - אבל טלפון המגייס מופיע תמיד", () => {
     const content = generateJobPostContent({ title: "מחסנאי/ת" })
-    expect(content.startsWith("🔹 דרושים: מחסנאי/ת")).toBe(true)
+    expect(content.startsWith("🚨 דרושים/ות – מחסנאי/ת")).toBe(true)
+    expect(content).not.toContain("#עבודה_ב")
     expect(content).toContain(RECRUITER_PHONE)
     expect(content).toContain("wa.me/972507358667")
   })

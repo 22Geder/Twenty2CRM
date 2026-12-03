@@ -3,7 +3,7 @@
  * ולהרצה האוטומטית) + התור האוטומטי - רץ רציף כל יום 12:00-19:00 שעון ישראל,
  * ימים א'-ה', שיחה אחר שיחה (עד 420 שיחות ביום - כל חלון השעות ללא עצירה מוקדמת).
  * קודם כל מסיים את כל הלידים החדשים, ורק כשאין לידים חדשים בתור - חוזר אוטומטית
- * ללידים שלא ענו (אחרי 4 שעות המתנה, עד 2 ניסיונות חוזרים לליד).
+ * ללידים שלא ענו (אחרי 4 שעות המתנה, ניסיון חוזר אחד בלבד לליד).
  */
 import { prisma } from './prisma'
 import { maskPhone } from './client-outreach'
@@ -14,7 +14,7 @@ export const CALL_START_HOUR = 12
 export const CALL_END_HOUR = 19
 export const CALL_DAILY_LIMIT = 420
 export const CALL_RETRY_COOLDOWN_HOURS = 4
-export const CALL_MAX_UNANSWERED_RETRIES = 2
+export const CALL_MAX_UNANSWERED_RETRIES = 1
 /**
  * רצפת המרווח בין חיוגים: ה-cron רץ כל דקה, כך שבפועל השיחה הבאה יוצאת בטיק הבא אחרי
  * שהקודמת דווחה כהסתיימה (Twilio status callback / הבוט). החיוג עצמו נחסם כל עוד יש
@@ -271,7 +271,7 @@ export async function processAutoCallQueue(now: Date = new Date()): Promise<{
     })
     if (claimed.count !== 1) return idle
   } else {
-    // עדיפות 2: רק כשכל הלידים החדשים הסתיימו — חוזר אוטומטית ללידים שלא ענו (עד 2 ניסיונות, אחרי 4 שעות)
+    // עדיפות 2: רק כשכל הלידים החדשים הסתיימו — חוזר אוטומטית ללידים שלא ענו (ניסיון חוזר אחד בלבד, אחרי 4 שעות)
     const cooldownCutoff = new Date(now.getTime() - CALL_RETRY_COOLDOWN_HOURS * 60 * 60 * 1000)
     const retryCandidates = await prisma.clientLead.findMany({
       where: {

@@ -12,6 +12,7 @@ import { buildClientOutreachEmailHtml, isValidEmail, maskEmail } from './client-
 import { buildUnsubscribeUrl } from './client-outreach-unsubscribe'
 import { sendViaGmailApi } from './gmail-send'
 import { getOutreachAutomationSettings } from './client-outreach-settings'
+import { evaluateLeadRelevance } from './client-lead-filter'
 
 export const DEFAULT_DAILY_START_HOUR = 8
 export const DEFAULT_DAILY_END_HOUR = 19
@@ -310,6 +311,42 @@ async function sendOneQueuedEmail(item: {
   // אחרי שנכנס לתור), לא שולחים לו שוב.
   if (existingLead?.emailSentAt) {
     return { status: 'skipped', reason: 'הליד כבר קיבל מייל פנייה' }
+  }
+
+  // הגנת רלוונטיות אחודה רגע לפני השליחה (חוסם גם מיילים שכבר ישבו בתור כמו בנייה/מנהלי פרויקט/Mobileye)
+  const rel = evaluateLeadRelevance({
+    name: existingLead?.name || item.targetName,
+    email: item.targetEmail,
+    jobType: existingLead?.jobType,
+    notes: existingLead?.notes,
+  })
+  if (!rel.relevant) {
+    const reason = `סונן אוטומטית: ${rel.reason || 'לא רלוונטי'}`
+    await prisma.clientOutreachLog
+      .create({
+        data: {
+          channel: 'email',
+          targetName: item.targetName,
+          targetValue: maskEmail(item.targetEmail),
+          status: 'skipped',
+          errorReason: reason,
+        },
+      })
+      .catch(() => {})
+    if (existingLead) {
+      const updatedNotes = existingLead.notes
+        ? existingLead.notes.includes(reason)
+          ? existingLead.notes
+          : `${existingLead.notes}\n${reason}`
+        : reason
+      await prisma.clientLead
+        .update({
+          where: { id: existingLead.id },
+          data: { status: 'not_relevant', autoCallEnabled: false, notes: updatedNotes },
+        })
+        .catch(() => {})
+    }
+    return { status: 'skipped', reason }
   }
 
   const unsubscribeUrl = buildUnsubscribeUrl(item.targetEmail)

@@ -271,3 +271,299 @@ export function evaluateLeadExclusion(input: {
 
   return { excluded: false, reason: null }
 }
+
+// --- סינון רלוונטיות ותעדוף לידים B2B (תפקידים, תחומים ו-HR) ---
+
+export type TargetDomainKey = "field_drivers" | "logistics" | "sales_cs"
+
+export interface TargetDomainMatch {
+  domain: TargetDomainKey
+  priority: number
+}
+
+export interface LeadRelevanceResult {
+  relevant: boolean
+  reason?: string
+  priority: number
+  isHr: boolean
+  targetDomain: TargetDomainKey | null
+}
+
+const HR_HEBREW_KEYWORDS = [
+  "משאבי אנוש", "גיוס", "מגייס", "מגייסת",
+  "רכזת גיוס", "רכז גיוס",
+  "מנהל גיוס", "מנהלת גיוס",
+  "מנהל משאבי אנוש", "מנהלת משאבי אנוש",
+  "דרושים", "קריירה",
+] as const
+
+const HR_ENGLISH_PATTERNS = [
+  /(?:^|[^a-z])hr(?:$|[^a-z])/i,
+  /\bhuman resources\b/i,
+  /\brecruit(?:ing|er|ment)?\b/i,
+  /\btalent\b/i,
+] as const
+
+/** מזהה האם איש הקשר / המייל שייך למשאבי אנוש או גיוס עובדים */
+export function isHrOrRecruitmentContact(input: {
+  name?: string | null
+  email?: string | null
+  notes?: string | null
+}): boolean {
+  const email = (input.email || "").trim().toLowerCase()
+  if (email && HR_EMAIL_PREFIXES.some((prefix) => email.startsWith(prefix))) {
+    return true
+  }
+
+  const text = `${input.name || ""} ${input.notes || ""}`.trim()
+  if (!text) return false
+
+  const lowered = text.toLowerCase()
+  if (HR_HEBREW_KEYWORDS.some((kw) => lowered.includes(kw))) {
+    return true
+  }
+  return HR_ENGLISH_PATTERNS.some((re) => re.test(text))
+}
+
+const IRRELEVANT_ROLE_GROUPS: Array<{ reason: string; keywords?: readonly string[]; patterns?: readonly RegExp[] }> = [
+  {
+    reason: "תפקיד ניהול פרויקטים/ביצוע (לא HR/גיוס)",
+    keywords: [
+      "מנהל פרויקט", "מנהלת פרויקט", "מנהל פרויקטים", "מנהלת פרויקטים",
+      "project manager",
+      "מנהל עבודה", "מנהל אתר", "מנהל איזור ביצוע", "מנהל אזור ביצוע", "מנהל ביצוע",
+      "site manager", "construction manager",
+      "מהנדס ביצוע", "מהנדס אזרחי", 'סמנכ"ל הנדסה', "סמנכ״ל הנדסה",
+    ],
+  },
+  {
+    reason: "תפקיד כספים/רכש (לא HR/גיוס)",
+    keywords: [
+      "אחראי כספים", "אחראית כספים", "מנהל כספים", "מנהלת כספים",
+      'סמנכ"ל כספים', "סמנכ״ל כספים",
+      "מנהל רכש", "מנהלת רכש",
+    ],
+    // תוחם מילה ל"חשב/חשבת" כדי לא לפסול מילים כמו "מחשב" או "מחשבים"
+    patterns: [/(?:^|[\s\-–—,/()״"׳'])חשב(?:ת)?(?:$|[\s\-–—,/()״"׳'])/],
+  },
+  {
+    reason: "תפקיד שיווק/משפטי/אדריכלות (לא HR/גיוס)",
+    keywords: [
+      'סמנכ"ל שיווק', "סמנכ״ל שיווק", "מנהל שיווק", "מנהלת שיווק",
+      "עורך דין", "עורכת דין", "עורכי דין",
+      "שמאות", "אדריכל", "אדריכלות",
+    ],
+  },
+]
+
+/**
+ * מזהה תפקידי שטח/ביצוע/פרויקטים/כספים/משפטי שאינם רלוונטיים לפניית גיוס B2B.
+ * מחזיר null אם אותו טקסט מזוהה גם כ-HR/גיוס.
+ */
+export function detectIrrelevantRole(text: string | null | undefined): string | null {
+  const raw = (text || "").trim()
+  if (!raw) return null
+  if (isHrOrRecruitmentContact({ name: raw })) return null
+
+  const lowered = raw.toLowerCase()
+  for (const group of IRRELEVANT_ROLE_GROUPS) {
+    if (group.keywords?.some((kw) => lowered.includes(kw.toLowerCase()))) {
+      return group.reason
+    }
+    if (group.patterns?.some((re) => re.test(raw))) {
+      return group.reason
+    }
+  }
+  return null
+}
+
+const TARGET_DOMAIN_KEYWORDS: Record<TargetDomainKey, { priority: number; keywords: readonly string[] }> = {
+  field_drivers: {
+    priority: 1,
+    keywords: [
+      "נהג שטח", "נהגי שטח", "נהג הפצה", "נהגי הפצה", "נהג חלוקה",
+      "נהג משאית", "נהגי משאית", "נהג ב", "נהג ג", "נהגים",
+      "הובלות", "הובלה", "הפצה", "בלדרות", "שליחויות", "משלוחים",
+      "צי רכב", "רכב ותחבורה", "הובלות ומנופים",
+      "fleet", "delivery", "courier", "transportation", "trucking",
+      "mishloha", "משלוחה",
+    ],
+  },
+  logistics: {
+    priority: 2,
+    keywords: [
+      "לוגיסטיקה", "לוגיסטיקה ושילוח", "מחסן", "מחסנאי", "מחסנאים",
+      'מרלו"ג', "מרלו״ג", "מרלוג", "שילוח", "אספקה", "ליקוט", "מלגזן",
+      "logistics", "supply chain", "warehouse", "fulfillment",
+    ],
+  },
+  sales_cs: {
+    priority: 3,
+    keywords: [
+      "שירות לקוחות", "מוקד", "נציג שירות", "נציגי שירות",
+      "מכירות", "מכירה", "מכירות וקמעונאות", "קמעונאות",
+      "טלמרקטינג", "סוכן שטח", "סוכני שטח",
+      "sales", "customer service", "call center", "retail",
+    ],
+  },
+}
+
+/** מזהה תחום יעד מועדף עבור 22JOBS: דגש מיוחד על נהגי שטח/הפצה, ואחריהם לוגיסטיקה ומכירות/שירות */
+export function detectTargetDomain(input: {
+  name?: string | null
+  jobType?: string | null
+  notes?: string | null
+}): TargetDomainMatch | null {
+  const combined = `${input.name || ""} ${input.jobType || ""} ${input.notes || ""}`.toLowerCase()
+  if (!combined.trim()) return null
+
+  const order: TargetDomainKey[] = ["field_drivers", "logistics", "sales_cs"]
+  for (const domain of order) {
+    const entry = TARGET_DOMAIN_KEYWORDS[domain]
+    if (entry.keywords.some((kw) => combined.includes(kw.toLowerCase()))) {
+      return { domain, priority: entry.priority }
+    }
+  }
+  return null
+}
+
+/** תחום בנייה/נדל"ן/הנדסה אזרחית — נחסם תמיד, גם אם מדובר באיש קשר HR */
+const ALWAYS_EXCLUDED_CONSTRUCTION_KEYWORDS = [
+  "בנייה", "בניה", "בנייה ונדל״ן", 'בנייה ונדל"ן',
+  "אתר בנייה", "אתרי בנייה", "יזמות ובנייה",
+  "הנדסה אזרחית", "civil engineering", "construction",
+  "קבלן", "קבלני", "התחדשות עירונית",
+  'נדל"ן', "נדל״ן", "real estate",
+  "תיווך", "שמאות", "אדריכלות",
+  'מערכות מתע"ן', "מערכות מתע״ן", 'נת"ע', "נת״ע",
+] as const
+
+/** תחומים שאינם קהל יעד — נחסמים אלא אם יש התאמה מפורשת לתחום יעד (למשל Mishloha) */
+const CONDITIONAL_EXCLUDED_SECTOR_KEYWORDS = [
+  "הייטק וטכנולוגיה",
+  "semiconductors",
+  "defense & space",
+  "management consulting",
+  "פיננסים וביטוח",
+  "הנהלת חשבונות",
+  "משרדים וכספים",
+  "בריאות ופארמה",
+  "mobileye",
+  "מובילאיי",
+] as const
+
+/** מזהה סקטור לא רלוונטי (בנייה/נדל"ן תמיד חסום; הייטק/פיננסים/בריאות חסומים אלא אם זוהה תחום יעד) */
+export function detectExcludedSector(input: {
+  name?: string | null
+  jobType?: string | null
+  notes?: string | null
+  email?: string | null
+  domain?: string | null
+}): string | null {
+  const combined = `${input.name || ""} ${input.jobType || ""} ${input.notes || ""} ${input.email || ""} ${input.domain || ""}`.toLowerCase()
+  if (!combined.trim()) return null
+
+  if (ALWAYS_EXCLUDED_CONSTRUCTION_KEYWORDS.some((kw) => combined.includes(kw.toLowerCase()))) {
+    return "תחום בנייה/נדל״ן/הנדסה אזרחית (לא קהל יעד)"
+  }
+
+  if (CONDITIONAL_EXCLUDED_SECTOR_KEYWORDS.some((kw) => combined.includes(kw.toLowerCase()))) {
+    if (!detectTargetDomain({ name: input.name, jobType: input.jobType, notes: input.notes })) {
+      return "תחום לא רלוונטי (הייטק/פיננסים/ייעוץ/בריאות)"
+    }
+  }
+
+  return null
+}
+
+const EXCLUSION_REASON_HEBREW: Record<LeadExclusionReason, string> = {
+  excluded_domain: "דומיין מוחרג (מתחרה/לוח דרושים/ציבורי)",
+  excluded_keyword: "חברה מוחרגת (כוח אדם/ממשלה/סיעוד)",
+  junk_email: "כתובת מייל טכנית/לא תקינה",
+}
+
+const BASE_PRIORITY_BY_DOMAIN: Record<TargetDomainKey, number> = {
+  field_drivers: 10,
+  logistics: 20,
+  sales_cs: 30,
+}
+
+/**
+ * הערכת רלוונטיות ותעדוף אחודה לליד B2B (משותפת לגילוי, קליטה, הפעלת רשימה, חיוג ושליחת מיילים).
+ * priority נמוך יותר = עדיפות גבוהה יותר (נהגי שטח + HR = 5, נהגי שטח = 10, לוגיסטיקה + HR = 15, ...).
+ */
+export function evaluateLeadRelevance(input: {
+  name?: string | null
+  email?: string | null
+  jobType?: string | null
+  notes?: string | null
+  domain?: string | null
+  website?: string | null
+}): LeadRelevanceResult {
+  const isHr = isHrOrRecruitmentContact({
+    name: input.name,
+    email: input.email,
+    notes: input.notes,
+  })
+  const targetMatch = detectTargetDomain({
+    name: input.name,
+    jobType: input.jobType,
+    notes: input.notes,
+  })
+  const targetDomain = targetMatch?.domain ?? null
+  const basePriority = targetDomain ? BASE_PRIORITY_BY_DOMAIN[targetDomain] : 50
+  const priority = isHr ? basePriority - 5 : basePriority
+
+  const exclusion = evaluateLeadExclusion({
+    name: input.name,
+    email: input.email,
+    domain: input.domain,
+    website: input.website,
+  })
+  if (exclusion.excluded && exclusion.reason) {
+    return {
+      relevant: false,
+      reason: EXCLUSION_REASON_HEBREW[exclusion.reason],
+      priority,
+      isHr,
+      targetDomain,
+    }
+  }
+
+  const sectorReason = detectExcludedSector({
+    name: input.name,
+    jobType: input.jobType,
+    notes: input.notes,
+    email: input.email,
+    domain: input.domain,
+  })
+  if (sectorReason) {
+    return {
+      relevant: false,
+      reason: sectorReason,
+      priority,
+      isHr,
+      targetDomain,
+    }
+  }
+
+  if (!isHr) {
+    const roleReason = detectIrrelevantRole(`${input.name || ""} ${input.notes || ""}`)
+    if (roleReason) {
+      return {
+        relevant: false,
+        reason: roleReason,
+        priority,
+        isHr,
+        targetDomain,
+      }
+    }
+  }
+
+  return {
+    relevant: true,
+    priority,
+    isHr,
+    targetDomain,
+  }
+}

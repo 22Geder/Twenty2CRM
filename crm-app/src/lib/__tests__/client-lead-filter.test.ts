@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest"
 import {
+  detectExcludedSector,
+  detectIrrelevantRole,
+  detectTargetDomain,
   evaluateLeadExclusion,
+  evaluateLeadRelevance,
   getBusinessDomain,
   isExcludedDomain,
   isExcludedText,
+  isHrOrRecruitmentContact,
   isJunkEmail,
   normalizeDomain,
   normalizeIsraeliPhone,
@@ -99,5 +104,176 @@ describe("client-lead-filter", () => {
     expect(
       evaluateLeadExclusion({ name: "חברה רגילה", email: "noreply@private-site.co.il" })
     ).toEqual({ excluded: true, reason: "junk_email" })
+  })
+
+  it("חוסם מנהלי פרויקטים, מנהלי ביצוע/אתר, כספים ורכש שאינם HR", () => {
+    expect(detectIrrelevantRole("דוניץ אלעד – ולדימיר ניידה - מנהל פרויקט")).toBeTruthy()
+    expect(detectIrrelevantRole("מנהל פרויקטים")).toBeTruthy()
+    expect(detectIrrelevantRole("מנהל איזור ביצוע")).toBeTruthy()
+    expect(detectIrrelevantRole("חשבת ראשית")).toBeTruthy()
+    expect(detectIrrelevantRole("מנהל רכש")).toBeTruthy()
+
+    expect(
+      evaluateLeadRelevance({
+        name: "דוניץ אלעד – ולדימיר ניידה - מנהל פרויקט",
+        email: "vladimir@donitz.co.il",
+      }).relevant
+    ).toBe(false)
+    expect(
+      evaluateLeadRelevance({
+        name: "ישראל ישראלי - מנהל איזור ביצוע",
+        email: "israel@company.co.il",
+      }).relevant
+    ).toBe(false)
+    expect(
+      evaluateLeadRelevance({
+        name: "דנה כהן - חשבת ראשית",
+        email: "dana@company.co.il",
+      }).relevant
+    ).toBe(false)
+    expect(
+      evaluateLeadRelevance({
+        name: "יוסי לוי - מנהל רכש",
+        email: "yossi@company.co.il",
+      }).relevant
+    ).toBe(false)
+  })
+
+  it("חוסם בנייה, נדל״ן והנדסה אזרחית תמיד — גם אם איש הקשר הוא HR", () => {
+    expect(detectExcludedSector({ jobType: "בנייה ונדל״ן" })).toBeTruthy()
+    expect(detectExcludedSector({ notes: "civil engineering projects" })).toBeTruthy()
+    expect(detectExcludedSector({ name: "Iform Construction" })).toBeTruthy()
+    expect(detectExcludedSector({ name: 'נת"ע' })).toBeTruthy()
+
+    expect(
+      evaluateLeadRelevance({
+        name: "מנהלת משאבי אנוש - Iform Construction",
+        email: "hr@iform.co.il",
+        jobType: "בנייה ונדל״ן",
+      }).relevant
+    ).toBe(false)
+    expect(
+      evaluateLeadRelevance({
+        name: 'נת"ע - מנהלת גיוס',
+        email: "hr@nta.co.il",
+      }).relevant
+    ).toBe(false)
+    expect(
+      evaluateLeadRelevance({
+        name: "HR Manager",
+        email: "hr@civil-il.co.il",
+        notes: "civil engineering",
+      }).relevant
+    ).toBe(false)
+  })
+
+  it("חוסם Mobileye, הייטק ופיננסים אבל מתיר Mishloha (משלוחים/נהגים) גם תחת הייטק", () => {
+    expect(
+      evaluateLeadRelevance({
+        name: "Mobileye",
+        email: "contact@mobileye.com",
+        jobType: "הייטק וטכנולוגיה",
+      }).relevant
+    ).toBe(false)
+    expect(
+      evaluateLeadRelevance({
+        name: "Tech Corp",
+        email: "hr@techcorp.co.il",
+        jobType: "הייטק וטכנולוגיה",
+      }).relevant
+    ).toBe(false)
+    expect(
+      evaluateLeadRelevance({
+        name: "ביטוח ישיר בע״מ",
+        email: "hr@fin-corp.co.il",
+        jobType: "פיננסים וביטוח",
+      }).relevant
+    ).toBe(false)
+
+    const mishloha = evaluateLeadRelevance({
+      name: "Mishloha",
+      email: "hr@mishloha.co.il",
+      jobType: "הייטק וטכנולוגיה",
+    })
+    expect(mishloha.relevant).toBe(true)
+    expect(mishloha.targetDomain).toBe("field_drivers")
+    expect(mishloha.priority).toBe(5)
+  })
+
+  it("מאשר אנשי HR/גיוס בתחומי לוגיסטיקה, מכירות, שירות לקוחות ונהגי שטח", () => {
+    expect(isHrOrRecruitmentContact({ name: "HR Manager" })).toBe(true)
+    expect(isHrOrRecruitmentContact({ name: "מנהלת גיוס" })).toBe(true)
+    expect(isHrOrRecruitmentContact({ name: "משאבי אנוש" })).toBe(true)
+    expect(isHrOrRecruitmentContact({ email: "hr@logistics-il.co.il" })).toBe(true)
+
+    const logisticsHr = evaluateLeadRelevance({
+      name: "אופק לוגיסטיקה - מנהלת גיוס",
+      email: "giyus@ofek.co.il",
+      jobType: "לוגיסטיקה ושילוח",
+    })
+    expect(logisticsHr).toMatchObject({ relevant: true, isHr: true, targetDomain: "logistics", priority: 15 })
+
+    const salesHr = evaluateLeadRelevance({
+      name: "רשת קמעונאות - HR Manager",
+      email: "hr@retail-il.co.il",
+      jobType: "שירות לקוחות",
+    })
+    expect(salesHr).toMatchObject({ relevant: true, isHr: true, targetDomain: "sales_cs", priority: 25 })
+  })
+
+  it("מתעדף נהגי שטח + HR מעל נהגי שטח, מעל לוגיסטיקה, מעל מכירות/שירות, ומעל כללי", () => {
+    expect(detectTargetDomain({ jobType: "רכב ותחבורה" })).toEqual({ domain: "field_drivers", priority: 1 })
+    expect(detectTargetDomain({ name: "הובלות הדרום - נהגי שטח" })).toEqual({ domain: "field_drivers", priority: 1 })
+    expect(detectTargetDomain({ jobType: "לוגיסטיקה ושילוח" })).toEqual({ domain: "logistics", priority: 2 })
+    expect(detectTargetDomain({ jobType: "מכירות וקמעונאות" })).toEqual({ domain: "sales_cs", priority: 3 })
+
+    const driversHr = evaluateLeadRelevance({
+      name: "הובלות המרכז - מנהלת גיוס",
+      email: "hr@center-trans.co.il",
+      jobType: "רכב ותחבורה",
+    })
+    const drivers = evaluateLeadRelevance({
+      name: "הובלות המרכז",
+      email: "office@center-trans.co.il",
+      jobType: "רכב ותחבורה",
+    })
+    const logisticsHr = evaluateLeadRelevance({
+      name: "מרלו״ג אשדוד - משאבי אנוש",
+      email: "hr@ashdod-log.co.il",
+      jobType: "לוגיסטיקה ושילוח",
+    })
+    const logistics = evaluateLeadRelevance({
+      name: "מרלו״ג אשדוד",
+      email: "info@ashdod-log.co.il",
+      jobType: "לוגיסטיקה ושילוח",
+    })
+    const salesCs = evaluateLeadRelevance({
+      name: "מוקד שירות לקוחות",
+      email: "info@cs-il.co.il",
+      jobType: "שירות לקוחות",
+    })
+    const generalHr = evaluateLeadRelevance({
+      name: "מפעל כללי - מנהלת משאבי אנוש",
+      email: "hr@general-il.co.il",
+    })
+    const general = evaluateLeadRelevance({
+      name: "מפעל כללי בע״מ",
+      email: "info@general-il.co.il",
+    })
+
+    expect(driversHr.priority).toBe(5)
+    expect(drivers.priority).toBe(10)
+    expect(logisticsHr.priority).toBe(15)
+    expect(logistics.priority).toBe(20)
+    expect(salesCs.priority).toBe(30)
+    expect(generalHr.priority).toBe(45)
+    expect(general.priority).toBe(50)
+    expect(general.relevant).toBe(true)
+    expect(driversHr.priority).toBeLessThan(drivers.priority)
+    expect(drivers.priority).toBeLessThan(logisticsHr.priority)
+    expect(logisticsHr.priority).toBeLessThan(logistics.priority)
+    expect(logistics.priority).toBeLessThan(salesCs.priority)
+    expect(salesCs.priority).toBeLessThan(generalHr.priority)
+    expect(generalHr.priority).toBeLessThan(general.priority)
   })
 })

@@ -28,6 +28,9 @@ export type JobPostSourceFields = {
 // מופיע תמיד, גם אם למשרה אין איש קשר/מייל משלה, וגם אחרי שדרוג AI (ראה ensureRecruiterPhoneInPost).
 export const RECRUITER_PHONE = "0507358667"
 export const RECRUITER_WHATSAPP_URL = `https://wa.me/972${RECRUITER_PHONE.slice(1)}`
+// טלפון המכירות למעסיקים (פוסט גיוס לקוחות - facebook-client-post.ts). שני המספרים האלה הם היחידים שמותר שיופיעו בפוסט.
+export const CLIENT_SALES_PHONE = "0505229520"
+const ALLOWED_PHONE_SUFFIXES = [RECRUITER_PHONE.slice(1), CLIENT_SALES_PHONE.slice(1)]
 
 // שורת הקשר הקבועה שמתווספת לכל פוסט. נשמרת כקבוע נפרד כדי שבדיקת "האם הטלפון כבר בפוסט" תהיה אחידה.
 export const RECRUITER_CONTACT_LINE = `👇 מעוניינים? שלחו "מעוניין/ת" בוואטסאפ ונחזור אליכם תוך זמן קצר\n📲 ${RECRUITER_PHONE} · ${RECRUITER_WHATSAPP_URL}`
@@ -39,11 +42,11 @@ const MAX_FIELD_CHARS = 80
 const EMAIL_RE = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g
 const PHONE_RE = /(?:\+?972[-\s]?|0)(?:[23489]|5\d|7\d)[-\s]?\d{3}[-\s]?\d{4}/g
 
-/** מנקה מטקסט חופשי כתובות מייל וטלפונים שאינם טלפון המגייס הקבוע - מניעת חשיפת פרטים אישיים. */
+/** מנקה מטקסט חופשי כתובות מייל וטלפונים שאינם מספרי החברה הקבועים (מגייס / מכירות) - מניעת חשיפת פרטים אישיים. */
 export function stripPersonalContacts(text: string): string {
   return (text || "")
     .replace(EMAIL_RE, "")
-    .replace(PHONE_RE, (m) => (m.replace(/[\s-]/g, "").endsWith(RECRUITER_PHONE.slice(1)) ? m : ""))
+    .replace(PHONE_RE, (m) => (ALLOWED_PHONE_SUFFIXES.some((suffix) => m.replace(/[\s-]/g, "").endsWith(suffix)) ? m : ""))
     .replace(/(?:^|\n)[^\n]*(?:מייל|אימייל|דוא"ל|email|e-mail)[^\n]*(?=\n|$)/gi, (line) => (line.trim() ? "" : line))
     .replace(/[ \t]{2,}/g, " ")
     .replace(/\n{3,}/g, "\n\n")

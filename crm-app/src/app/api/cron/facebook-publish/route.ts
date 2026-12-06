@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma"
 import { decryptFacebookSession } from "@/lib/facebook-session-crypto"
 import { launchFacebookBrowser, createFacebookContext, publishPostToGroup, scrapeGroupMemberCount, randomDelayMs, sleep } from "@/lib/facebook-playwright"
 import { ensureRecruiterPhoneInPost } from "@/lib/facebook-job-post"
+import { CLIENT_POST_SOURCE, ensureClientPhoneInPost } from "@/lib/facebook-client-post"
 import { clampDailyLimit, clampGroupsPerRun, DEFAULT_DELAY_MIN_SECONDS, DEFAULT_DELAY_MAX_SECONDS, CONTINUOUS_PUBLISH_MINUTES, REST_BREAK_MINUTES, isWithinPublishWindow, nextPublishWindowStart, PUBLISH_WINDOW_START_HOUR, PUBLISH_WINDOW_END_HOUR, START_JITTER_MIN_SECONDS, START_JITTER_MAX_SECONDS } from "@/lib/facebook-limits"
 import { runAutopilot } from "@/lib/facebook-publish-board"
 
@@ -147,9 +148,9 @@ export async function GET(request: NextRequest) {
   const groups = groupsThisRun.map((id) => foundGroups.find((g) => g.id === id)).filter((g): g is (typeof foundGroups)[number] => Boolean(g))
 
   // טלפון המגייס חייב להופיע בכל פוסט שיוצא - שכבת הגנה אחרונה לפני הפרסום בפועל (גם לפוסטים שנכתבו ידנית/שודרגו ב-AI).
-  const content = ensureRecruiterPhoneInPost(
-    schedule.post.useEnhanced && schedule.post.enhancedContent ? schedule.post.enhancedContent : schedule.post.originalContent
-  )
+  // פוסט גיוס הלקוחות (מעסיקים) נושא את טלפון המכירות ולא את טלפון המגייס.
+  const rawContent = schedule.post.useEnhanced && schedule.post.enhancedContent ? schedule.post.enhancedContent : schedule.post.originalContent
+  const content = schedule.post.source === CLIENT_POST_SOURCE ? ensureClientPhoneInPost(rawContent) : ensureRecruiterPhoneInPost(rawContent)
   const mediaUrls: string[] = schedule.post.mediaUrls ? JSON.parse(schedule.post.mediaUrls) : []
 
   let browser: Browser | undefined

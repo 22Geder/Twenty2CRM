@@ -140,6 +140,10 @@ export async function GET(request: NextRequest) {
   const failureCounts = new Map<string, number>()
   for (const log of alreadyLogged) if (log.status === "FAILED") failureCounts.set(log.groupId, (failureCounts.get(log.groupId) ?? 0) + 1)
   const givenUpGroupIds = new Set(allGroupIds.filter((id) => !alreadyPublishedGroupIds.has(id) && (failureCounts.get(id) ?? 0) >= MAX_ATTEMPTS_PER_GROUP))
+  // קבוצה שהושבתה/נמחקה מאז שהתזמון נוצר נזנחת מיד - אחרת התזמון לא מסתיים לעולם ותוקע את כל התור מאחוריו.
+  const stillActive = await prisma.facebookGroup.findMany({ where: { id: { in: allGroupIds }, active: true }, select: { id: true } })
+  const stillActiveIds = new Set(stillActive.map((g) => g.id))
+  for (const id of allGroupIds) if (!stillActiveIds.has(id) && !alreadyPublishedGroupIds.has(id)) givenUpGroupIds.add(id)
   const pendingGroupIds = allGroupIds.filter((id) => !alreadyPublishedGroupIds.has(id) && !givenUpGroupIds.has(id))
 
   const groupsThisRun = pendingGroupIds.slice(0, Math.min(maxGroupsPerRun, remainingToday))

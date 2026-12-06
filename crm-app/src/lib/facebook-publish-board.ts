@@ -1,5 +1,5 @@
 // לוח פרסום לפי מעסיק/משרה - שכבת השרת (Prisma): טעינת הלוח, הכנת פוסט מוכן לכל משרה, ופרסום/תזמון של כמה
-// משרות יחד בתכנון גלובלי אחד (עד 15 קבוצות לפוסט, עד 120 פרסומים ביום על פני *כל* המשרות - facebook-limits.ts).
+// משרות יחד בתכנון גלובלי אחד (עד 10 קבוצות לפוסט, עד 250 פרסומים ביום על פני *כל* המשרות - facebook-limits.ts).
 // הליבה הטהורה (מיון, בחירת קבוצות, מצב פרסום) נמצאת ב-facebook-publish-board-core.ts.
 
 import { prisma } from "@/lib/prisma"
@@ -222,7 +222,7 @@ export type PublishPositionsResult = {
 
 /**
  * מפרסם/מתזמן כמה משרות בבת אחת. כל המשרות נכנסות לתכנון גלובלי אחד (planMultiPostBatches) כך שתקרת
- * 120 פרסומים/יום נשמרת גם כשמאשרים 30 משרות יחד - העודף נדחה אוטומטית לימים הבאים.
+ * 250 פרסומים/יום נשמרת גם כשמאשרים 30 משרות יחד - העודף נדחה אוטומטית לימים הבאים.
  */
 export async function publishPositions(userId: string, input: PublishPositionsInput): Promise<PublishPositionsResult | { error: string; status: number }> {
   const uniqueIds = [...new Set(input.positionIds)]
@@ -289,7 +289,7 @@ export type AutopilotRunResult =
 /**
  * טייס אוטומטי - נקרא מהקרון כשאין תזמון שממתין לריצה.
  * לוקח משרה אחת מהלוח (חדשה שטרם פורסמה קודם, אחרת זו שפורסמה הכי מזמן ועברו לפחות X ימים) ויוצר לה תזמון "עכשיו"
- * לקבוצות הרלוונטיות בלבד. כל התקרות (15 קבוצות/פוסט, 120/יום, מרווחים) נאכפות ע"י planMultiPostBatches והקרון עצמו.
+ * לקבוצות הרלוונטיות בלבד. כל התקרות (10 קבוצות/פוסט, 250/יום, מרווחים) נאכפות ע"י planMultiPostBatches והקרון עצמו.
  * עבודה ידנית תמיד קודמת: אם יש תזמון חי שממתין - הטייס לא נוגע. מחוץ לחלון 06:00-22:00 (שעון ישראל) הטייס לא מתזמן כלום.
  */
 export async function runAutopilot(now: Date = new Date()): Promise<AutopilotRunResult> {

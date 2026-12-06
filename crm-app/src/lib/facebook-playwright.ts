@@ -134,7 +134,58 @@ export async function scrapeJoinedGroups(context: BrowserContext): Promise<Scrap
   }
 }
 
-export type PublishResult = { success: boolean; blocked?: boolean; error?: string }
+export type PublishResult = { success: boolean; blocked?: boolean; error?: string; memberCount?: number }
+
+const MEMBER_COUNT_PATTERN = /(\d[\d.,]*)[ \t]*(K|M|אלף|מיליון|thousand|million)?[ \t]*(?:חברים|חברות|חברי|members?)/i
+
+/**
+ * מפענח מספר חברים מטקסט של פייסבוק: "45.2K חברים", "12,345 חברים", "1.2 אלף חברים", "3.4M members".
+ * טהור - ניתן לבדיקה. מחזיר null כשאין מספר ברור (לא מנחשים).
+ */
+export function parseMemberCount(text: string | null | undefined): number | null {
+  if (!text) return null
+  const clean = text.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "").replace(/\u00a0/g, " ")
+  const match = clean.match(MEMBER_COUNT_PATTERN)
+  if (!match) return null
+  const suffix = (match[2] ?? "").toLowerCase()
+  const multiplier = suffix === "k" || suffix === "אלף" || suffix === "thousand" ? 1_000 : suffix === "m" || suffix === "מיליון" || suffix === "million" ? 1_000_000 : 1
+  const value = multiplier === 1 ? Number(match[1].replace(/[.,]/g, "")) : Number(match[1].replace(",", ".")) * multiplier
+  return Number.isFinite(value) && value > 0 ? Math.round(value) : null
+}
+
+// קורא את מספר החברים מדף הקבוצה הפתוח (best-effort): קודם קישורי "חברים" בכותרת הקבוצה, אחרת תחילת טקסט הדף.
+async function readGroupMemberCount(page: import("playwright").Page): Promise<number | undefined> {
+  try {
+    const texts = await page.evaluate(() => {
+      const anchors = Array.from(document.querySelectorAll('a[href*="/members"]')).map((a) => (a.textContent ?? "").trim()).filter(Boolean).slice(0, 10)
+      return [...anchors, (document.body?.innerText ?? "").slice(0, 4000)]
+    })
+    for (const text of texts) {
+      const count = parseMemberCount(text)
+      if (count) return count
+    }
+  } catch {
+    // לא קריטי - מספר החברים משמש רק לדירוג הקבוצות
+  }
+  return undefined
+}
+
+// ביקור קצר בדף קבוצה רק כדי לקרוא את מספר החברים (להשלמת נתונים לקבוצות שעוד לא פורסם בהן).
+export async function scrapeGroupMemberCount(context: BrowserContext, groupUrl: string): Promise<{ memberCount: number | null; blocked?: boolean }> {
+  const page = await context.newPage()
+  try {
+    await page.goto(groupUrl, { waitUntil: "domcontentloaded" })
+    if (isBlockedIndicatorUrl(page.url())) return { memberCount: null, blocked: true }
+    await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => {})
+    await page.mouse.wheel(0, 250)
+    await page.waitForTimeout(1_000)
+    return { memberCount: (await readGroupMemberCount(page)) ?? null }
+  } catch {
+    return { memberCount: null }
+  } finally {
+    await page.close()
+  }
+}
 
 // וריאציות הטקסט שפייסבוק מציג על "פותח תיבת הפוסט" בקבוצה - משתנה לפי שפה, גרסת UI ומגדר המשתמש.
 const COMPOSER_TRIGGER_PATTERN =
@@ -221,9 +272,10 @@ export async function publishPostToGroup(
     await page.mouse.wheel(0, -300)
 
     await dismissOverlays(page)
+    const memberCount = await readGroupMemberCount(page)
 
     if (await page.getByRole("button", { name: NOT_MEMBER_PATTERN }).first().isVisible().catch(() => false)) {
-      return { success: false, error: "NOT_MEMBER: החשבון אינו חבר בקבוצה (או שהבקשה ממתינה לאישור)" }
+      return { success: false, memberCount, error: "NOT_MEMBER: החשבון אינו חבר בקבוצה (או שהבקשה ממתינה לאישור)" }
     }
 
     // ניסיון 1: טקסט ה-placeholder; ניסיון 2: כפתור בשם תואם; ניסיון 3: כל role=button שהטקסט שלו תואם;
@@ -250,7 +302,7 @@ export async function publishPostToGroup(
       }
     }
     if (!opened) {
-      return { success: false, error: `COMPOSER_NOT_FOUND: לא נמצאה תיבת כתיבת פוסט. ${await describePageState(page)} ${await describeComposerHints(page)}` }
+      return { success: false, memberCount, error: `COMPOSER_NOT_FOUND: לא נמצאה תיבת כתיבת פוסט. ${await describePageState(page)} ${await describeComposerHints(page)}` }
     }
 
     const editor = visibleDialogEditor
@@ -274,9 +326,9 @@ export async function publishPostToGroup(
     await page.waitForTimeout(2_000)
 
     if (isBlockedIndicatorUrl(page.url())) return { success: false, blocked: true, error: "BLOCKED_INDICATOR" }
-    if (!closed) return { success: false, error: `DIALOG_STILL_OPEN: הדיאלוג לא נסגר אחרי לחיצה על פרסם. ${await describePageState(page)}` }
+    if (!closed) return { success: false, memberCount, error: `DIALOG_STILL_OPEN: הדיאלוג לא נסגר אחרי לחיצה על פרסם. ${await describePageState(page)}` }
 
-    return { success: true }
+    return { success: true, memberCount }
   } catch (error) {
     const reason = error instanceof Error ? error.message.split("\n")[0] : "UNKNOWN_ERROR"
     return { success: false, error: `${reason} | ${await describePageState(page)}` }

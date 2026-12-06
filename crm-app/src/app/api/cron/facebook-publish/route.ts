@@ -3,9 +3,9 @@ import type { Browser } from "playwright"
 import { timingSafeEqual } from "node:crypto"
 import { prisma } from "@/lib/prisma"
 import { decryptFacebookSession } from "@/lib/facebook-session-crypto"
-import { launchFacebookBrowser, createFacebookContext, publishPostToGroup, randomDelayMs, sleep } from "@/lib/facebook-playwright"
+import { launchFacebookBrowser, createFacebookContext, publishPostToGroup, scrapeGroupMemberCount, randomDelayMs, sleep } from "@/lib/facebook-playwright"
 import { ensureRecruiterPhoneInPost } from "@/lib/facebook-job-post"
-import { clampDailyLimit, clampGroupsPerRun, DEFAULT_DELAY_MIN_SECONDS, DEFAULT_DELAY_MAX_SECONDS, CONTINUOUS_PUBLISH_MINUTES, REST_BREAK_MINUTES, isWithinPublishWindow, nextPublishWindowStart, PUBLISH_WINDOW_START_HOUR, PUBLISH_WINDOW_END_HOUR } from "@/lib/facebook-limits"
+import { clampDailyLimit, clampGroupsPerRun, DEFAULT_DELAY_MIN_SECONDS, DEFAULT_DELAY_MAX_SECONDS, CONTINUOUS_PUBLISH_MINUTES, REST_BREAK_MINUTES, isWithinPublishWindow, nextPublishWindowStart, PUBLISH_WINDOW_START_HOUR, PUBLISH_WINDOW_END_HOUR, START_JITTER_MIN_SECONDS, START_JITTER_MAX_SECONDS } from "@/lib/facebook-limits"
 import { runAutopilot } from "@/lib/facebook-publish-board"
 
 // Force Node.js runtime (not Edge) - נדרש ל-Playwright ול-Prisma.
@@ -15,6 +15,8 @@ export const dynamic = "force-dynamic"
 const headers = { "Cache-Control": "private, no-store" }
 // אחרי כמה כישלונות לאותה קבוצה באותו תזמון מוותרים עליה (מונע לולאת ניסיונות אינסופית מול פייסבוק).
 const MAX_ATTEMPTS_PER_GROUP = 2
+// השלמת "מספר חברים" לקבוצות שעוד אין להן נתון (נדרש לדירוג 10 הקבוצות הגדולות): כמה קבוצות לבקר בסוף כל ריצה.
+const MEMBER_COUNT_BACKFILL_PER_RUN = 12
 
 function isAuthorizedCron(request: NextRequest): boolean {
   const expected = process.env.CRON_SECRET
@@ -54,7 +56,7 @@ export async function GET(request: NextRequest) {
       { headers }
     )
   }
-  // תקרות קשיחות (facebook-limits.ts): לעולם לא יותר מ-120 פרסומים ביום ולא יותר מ-15 קבוצות לפוסט/ריצה -
+  // תקרות קשיחות (facebook-limits.ts): לעולם לא יותר מ-250 פרסומים ביום ולא יותר מ-10 קבוצות לפוסט/ריצה -
   // גם אם מישהו הזין ערך גבוה יותר בהגדרות.
   const dailyLimit = clampDailyLimit(settings?.dailyPublishLimit)
   const delayMinSeconds = settings?.delayMinSeconds ?? DEFAULT_DELAY_MIN_SECONDS
@@ -140,7 +142,9 @@ export async function GET(request: NextRequest) {
   const pendingGroupIds = allGroupIds.filter((id) => !alreadyPublishedGroupIds.has(id) && !givenUpGroupIds.has(id))
 
   const groupsThisRun = pendingGroupIds.slice(0, Math.min(maxGroupsPerRun, remainingToday))
-  const groups = await prisma.facebookGroup.findMany({ where: { id: { in: groupsThisRun }, active: true } })
+  const foundGroups = await prisma.facebookGroup.findMany({ where: { id: { in: groupsThisRun }, active: true } })
+  // שומרים על סדר התזמון (הקבוצות הגדולות ביותר קודם) - findMany לא מבטיח סדר
+  const groups = groupsThisRun.map((id) => foundGroups.find((g) => g.id === id)).filter((g): g is (typeof foundGroups)[number] => Boolean(g))
 
   // טלפון המגייס חייב להופיע בכל פוסט שיוצא - שכבת הגנה אחרונה לפני הפרסום בפועל (גם לפוסטים שנכתבו ידנית/שודרגו ב-AI).
   const content = ensureRecruiterPhoneInPost(
@@ -153,11 +157,15 @@ export async function GET(request: NextRequest) {
   let blockedDetected = false
 
   try {
+    // הקרון מתקתק בדקות עגולות (:00/:10/...) - השהיה אקראית לפני הפוסט הראשון כדי שהפרסום לא ייצא בשעות עגולות.
+    let pausedMs = randomDelayMs(START_JITTER_MIN_SECONDS, START_JITTER_MAX_SECONDS) // זמן הפסקות - לא נספר במגבלת זמן הריצה
+    await sleep(pausedMs)
+    await prisma.facebookAccount.update({ where: { id: account.id }, data: { publishingLockedAt: new Date() } }).catch(() => {})
+
     browser = await launchFacebookBrowser()
     const storageStateJson = decryptFacebookSession(account.encryptedSession)
     const context = await createFacebookContext(browser, storageStateJson)
     let publishingSince = Date.now() // תחילת רצף הפרסום הנוכחי (מתאפס אחרי כל הפסקה)
-    let pausedMs = 0 // זמן הפסקות - לא נספר במגבלת זמן הריצה
 
     for (const group of groups) {
       if (Date.now() - startedAt - pausedMs > maxRunDurationMs) break // תקרת זמן ריצה - הקבוצות שנותרו ימתינו לריצה הבאה
@@ -177,6 +185,9 @@ export async function GET(request: NextRequest) {
       })
 
       const result = await publishPostToGroup(context, group.url, content, mediaUrls)
+      if (result.memberCount && result.memberCount !== group.memberCount) {
+        await prisma.facebookGroup.update({ where: { id: group.id }, data: { memberCount: result.memberCount } }).catch(() => {})
+      }
 
       if (result.blocked) {
         blockedDetected = true
@@ -204,6 +215,27 @@ export async function GET(request: NextRequest) {
 
       if (group.id !== groups[groups.length - 1]?.id) {
         await sleep(randomDelayMs(delayMinSeconds, delayMaxSeconds))
+      }
+    }
+
+    // השלמת מספר חברים: ביקור קצר בכמה קבוצות דרושים שעוד אין להן נתון (0 = נבדק ולא נמצא, לא בודקים שוב).
+    // כך תוך יום-יומיים לכל הקבוצות יש מספר חברים, והבחירה "10 הגדולות" מדויקת.
+    if (!blockedDetected && isWithinPublishWindow() && Date.now() - startedAt - pausedMs < maxRunDurationMs) {
+      const missing = await prisma.facebookGroup.findMany({
+        where: { accountId: account.id, active: true, isJobRelated: true, memberCount: null },
+        orderBy: { lastSeenAt: "desc" },
+        take: MEMBER_COUNT_BACKFILL_PER_RUN,
+        select: { id: true, url: true },
+      })
+      for (const group of missing) {
+        if (Date.now() - startedAt - pausedMs > maxRunDurationMs) break
+        await sleep(randomDelayMs(4, 9))
+        const scraped = await scrapeGroupMemberCount(context, group.url)
+        if (scraped.blocked) {
+          blockedDetected = true
+          break
+        }
+        await prisma.facebookGroup.update({ where: { id: group.id }, data: { memberCount: scraped.memberCount ?? 0 } }).catch(() => {})
       }
     }
   } catch (error) {

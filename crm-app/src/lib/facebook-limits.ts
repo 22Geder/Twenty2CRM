@@ -1,11 +1,12 @@
 // מגבלות קשיחות של מודול הפרסום בקבוצות פייסבוק - תקרות מוחלטות שאי אפשר לחרוג מהן גם דרך מסך ההגדרות.
-// הוגדרו ע"י הלקוח: כל פוסט יוצא לעד 15 קבוצות בבת אחת, ועד 120 פרסומים ביום בלבד.
+// הוגדרו ע"י הלקוח (עודכן 06.12.2026): כל פוסט יוצא ל-10 הקבוצות הגדולות ביותר (לפי מספר חברים) של העיר + התחום, ועד 250 פרסומים ביום בלבד.
 // קצב "אנושי" (הוגדר ע"י הלקוח 02.12.2026): 25-35 ש' אקראי בין קבוצה לקבוצה, ואחרי 15 דק' פרסום רצוף - הפסקה של 5 דק'.
-// 15 קבוצות × (~30 ש' השהיה + ~30 ש' פרסום) ≈ 15 דק' → באצ' + הפסקה ≈ 20 דק' = BATCH_STAGGER_MINUTES.
+// 10 קבוצות × (~30 ש' השהיה + ~30 ש' פרסום) ≈ 10 דק' → באצ' + הפסקה ≈ 20 דק' = BATCH_STAGGER_MINUTES.
+// שעות לא עגולות (06.12.2026): כל באצ' מקבל היסט אקראי של דקות+שניות, והקרון ממתין השהיה אקראית לפני הפוסט הראשון.
 import { getIsraelParts, israelWallTimeToDate } from "./israel-time"
 
-export const MAX_GROUPS_PER_POST = 15
-export const MAX_POSTS_PER_DAY = 120
+export const MAX_GROUPS_PER_POST = 10
+export const MAX_POSTS_PER_DAY = 250
 export const BATCH_STAGGER_MINUTES = 20
 export const DEFAULT_DELAY_MIN_SECONDS = 25
 export const DEFAULT_DELAY_MAX_SECONDS = 35
@@ -15,7 +16,18 @@ export const REST_BREAK_MINUTES = 5 // אורך ההפסקה (גם בתוך רי
 export const PUBLISH_WINDOW_START_HOUR = 6
 export const PUBLISH_WINDOW_END_HOUR = 22
 export const DEFAULT_PUBLISH_WINDOW_START_HOUR = PUBLISH_WINDOW_START_HOUR // שעת תחילת חלון פרסום יומי לבאצ'ים שנדחים ליום הבא
-export const BATCHES_PER_DAY = Math.floor(MAX_POSTS_PER_DAY / MAX_GROUPS_PER_POST) // 8
+export const BATCHES_PER_DAY = Math.floor(MAX_POSTS_PER_DAY / MAX_GROUPS_PER_POST) // 25
+// היסט אקראי לזמני הבאצ'ים - שלא ייצאו ב-:00/:20/:40 בדיוק (נראה כמו מכונה)
+export const BATCH_JITTER_MAX_MINUTES = 9
+// השהיה אקראית בתחילת כל ריצת קרון לפני הפוסט הראשון (הקרון מתקתק בדקות עגולות)
+export const START_JITTER_MIN_SECONDS = 20
+export const START_JITTER_MAX_SECONDS = 210
+
+export type BatchJitter = (batchIndex: number) => number
+
+/** היסט אקראי (מילישניות) לבאצ': הראשון יוצא בזמן שנקבע, השאר זזים 0-9 דקות (כולל שניות) כדי שהשעות לא יהיו עגולות. */
+export const randomBatchJitterMs: BatchJitter = (batchIndex) => (batchIndex === 0 ? 0 : Math.floor(Math.random() * BATCH_JITTER_MAX_MINUTES * 60 * 1000))
+export const noBatchJitter: BatchJitter = () => 0
 
 /** האם הרגע הנתון נמצא בתוך חלון הפרסום היומי (06:00-22:00 שעון ישראל). טהור - קל לבדיקה. */
 export function isWithinPublishWindow(now: Date = new Date()): boolean {
@@ -49,11 +61,11 @@ export type PlannedBatch = { groupIds: string[]; nextRunAt: Date; batchIndex: nu
 
 /**
  * מפצל רשימת קבוצות לבאצ'ים של עד MAX_GROUPS_PER_POST ומפזר אותם אוטומטית על ציר הזמן:
- * באצ' כל BATCH_STAGGER_MINUTES דקות, ולא יותר מ-BATCHES_PER_DAY באצ'ים ביום (= תקרת 120 פרסומים/יום).
+ * באצ' כל BATCH_STAGGER_MINUTES דקות, ולא יותר מ-BATCHES_PER_DAY באצ'ים ביום (= תקרת 250 פרסומים/יום).
  * באצ'ים שחורגים מהיום הנוכחי נדחים ליום/ים הבא/ים, באותה שעת התחלה.
  * טהור ודטרמיניסטי - קל לבדיקה.
  */
-export function planBatchSchedules(groupIds: string[], startAt: Date, remainingToday: number = MAX_POSTS_PER_DAY): PlannedBatch[] {
+export function planBatchSchedules(groupIds: string[], startAt: Date, remainingToday: number = MAX_POSTS_PER_DAY, jitter: BatchJitter = randomBatchJitterMs): PlannedBatch[] {
   const unique = [...new Set(groupIds)]
   if (unique.length === 0) return []
 
@@ -73,7 +85,7 @@ export function planBatchSchedules(groupIds: string[], startAt: Date, remainingT
       dayIndex = 1 + Math.floor(overflow / BATCHES_PER_DAY)
       slotInDay = overflow % BATCHES_PER_DAY
     }
-    const nextRunAt = new Date(startAt.getTime() + dayIndex * 24 * 60 * 60 * 1000 + slotInDay * BATCH_STAGGER_MINUTES * 60 * 1000)
+    const nextRunAt = new Date(startAt.getTime() + dayIndex * 24 * 60 * 60 * 1000 + slotInDay * BATCH_STAGGER_MINUTES * 60 * 1000 + jitter(index))
     batches.push({ groupIds: chunk, nextRunAt, batchIndex: index, dayIndex })
     index++
   }
@@ -88,7 +100,7 @@ export type PlannedMultiBatch = PlannedBatch & { postId: string }
  * כך שהתקרה של BATCHES_PER_DAY ביום נשמרת על פני כל הפוסטים ולא לכל פוסט בנפרד.
  * סדר הפוסטים נשמר - הפוסט הראשון ברשימה יוצא ראשון.
  */
-export function planMultiPostBatches(posts: MultiPostInput[], startAt: Date, remainingToday: number = MAX_POSTS_PER_DAY): PlannedMultiBatch[] {
+export function planMultiPostBatches(posts: MultiPostInput[], startAt: Date, remainingToday: number = MAX_POSTS_PER_DAY, jitter: BatchJitter = randomBatchJitterMs): PlannedMultiBatch[] {
   const chunks: { postId: string; groupIds: string[] }[] = []
   for (const post of posts) {
     const unique = [...new Set(post.groupIds)]
@@ -110,7 +122,7 @@ export function planMultiPostBatches(posts: MultiPostInput[], startAt: Date, rem
       dayIndex = 1 + Math.floor(overflow / BATCHES_PER_DAY)
       slotInDay = overflow % BATCHES_PER_DAY
     }
-    const nextRunAt = new Date(startAt.getTime() + dayIndex * 24 * 60 * 60 * 1000 + slotInDay * BATCH_STAGGER_MINUTES * 60 * 1000)
+    const nextRunAt = new Date(startAt.getTime() + dayIndex * 24 * 60 * 60 * 1000 + slotInDay * BATCH_STAGGER_MINUTES * 60 * 1000 + jitter(index))
     return { postId: chunk.postId, groupIds: chunk.groupIds, nextRunAt, batchIndex: index, dayIndex }
   })
 }

@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest"
 import { computeBoard, selectGroupsForPosition, parseGroupIds, pickAutopilotCandidates, type BoardGroupInput, type BoardPositionInput, type BoardPostInput } from "../facebook-publish-board-core"
+import { parseMemberCount } from "../facebook-playwright"
 
 const group = (id: string, city: string | null, extra: Partial<BoardGroupInput> = {}): BoardGroupInput => ({
   id, name: `דרושים ${city ?? "ארצי"} ${id}`, city, isJobRelated: true, category: "GENERAL", active: true, ...extra,
@@ -34,6 +35,63 @@ describe("selectGroupsForPosition", () => {
   it("בלי עיר - רק ארציות לפי תחום, ובלי תחום כלום", () => {
     expect(selectGroupsForPosition(groups, null, "SALES").map((g) => g.id)).toEqual(["nat-sales"])
     expect(selectGroupsForPosition(groups, null, "GENERAL")).toEqual([])
+  })
+
+  it("בוחר רק את 10 הקבוצות עם הכי הרבה חברים של העיר", () => {
+    const many = Array.from({ length: 25 }, (_, i) => group(`lod-${i}`, "לוד", { memberCount: (i + 1) * 1000 }))
+    const picked = selectGroupsForPosition(many, "לוד", "GENERAL")
+    expect(picked).toHaveLength(10)
+    expect(picked.map((g) => g.memberCount)).toEqual([25000, 24000, 23000, 22000, 21000, 20000, 19000, 18000, 17000, 16000])
+  })
+
+  it("משלב עיר + תחום: גם קבוצות מכירות וגם קבוצות העיר נכנסות ל-10, גם כשקבוצות העיר גדולות יותר", () => {
+    const pool = [
+      ...Array.from({ length: 20 }, (_, i) => group(`lod-${i}`, "לוד", { memberCount: 50_000 + i })),
+      ...Array.from({ length: 6 }, (_, i) => group(`sales-${i}`, null, { category: "SALES", memberCount: 1_000 + i })),
+    ]
+    const picked = selectGroupsForPosition(pool, "לוד", "SALES")
+    expect(picked).toHaveLength(10)
+    expect(picked.filter((g) => g.id.startsWith("sales-")).map((g) => g.id).sort()).toEqual(["sales-3", "sales-4", "sales-5"]) // 3 הגדולות מהתחום
+    expect(picked.filter((g) => g.id.startsWith("lod-"))).toHaveLength(7)
+    expect(picked[0].id).toBe("lod-19") // הגדולה ביותר ראשונה
+  })
+
+  it("קבוצת תחום ענקית עוקפת קבוצות עיר קטנות, אבל העיר עדיין מיוצגת", () => {
+    const pool = [
+      ...Array.from({ length: 12 }, (_, i) => group(`sales-${i}`, null, { category: "SALES", memberCount: 90_000 + i })),
+      ...Array.from({ length: 5 }, (_, i) => group(`lod-${i}`, "לוד", { memberCount: 500 + i })),
+    ]
+    const picked = selectGroupsForPosition(pool, "לוד", "SALES")
+    expect(picked).toHaveLength(10)
+    expect(picked.filter((g) => g.id.startsWith("lod-"))).toHaveLength(3)
+  })
+
+  it("קבוצות בלי מספר חברים ידוע נכנסות רק אחרי הקבוצות שיש להן נתון", () => {
+    const pool = [
+      ...Array.from({ length: 8 }, (_, i) => group(`unknown-${i}`, "לוד")),
+      ...Array.from({ length: 6 }, (_, i) => group(`known-${i}`, "לוד", { memberCount: 100 + i })),
+    ]
+    const picked = selectGroupsForPosition(pool, "לוד", "GENERAL").map((g) => g.id)
+    expect(picked.slice(0, 6).every((id) => id.startsWith("known-"))).toBe(true)
+    expect(picked).toHaveLength(10)
+  })
+})
+
+describe("parseMemberCount", () => {
+  it("מפענח פורמטים של פייסבוק בעברית ובאנגלית", () => {
+    expect(parseMemberCount("קבוצה ציבורית · 45.2K חברים")).toBe(45200)
+    expect(parseMemberCount("12,345 חברים")).toBe(12345)
+    expect(parseMemberCount("\u200f1.2 אלף חברים\u200f")).toBe(1200)
+    expect(parseMemberCount("Public group · 3.4M members")).toBe(3_400_000)
+    expect(parseMemberCount("987 members")).toBe(987)
+    expect(parseMemberCount("1 member")).toBe(1)
+  })
+
+  it("לא מנחש כשאין מספר צמוד למילה חברים", () => {
+    expect(parseMemberCount("חברים")).toBeNull()
+    expect(parseMemberCount("5\nחברים")).toBeNull()
+    expect(parseMemberCount("")).toBeNull()
+    expect(parseMemberCount(null)).toBeNull()
   })
 })
 

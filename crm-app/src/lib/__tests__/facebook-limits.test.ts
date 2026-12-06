@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { planBatchSchedules, planMultiPostBatches, MAX_GROUPS_PER_POST, MAX_POSTS_PER_DAY, BATCHES_PER_DAY, BATCH_STAGGER_MINUTES, DEFAULT_DELAY_MIN_SECONDS, DEFAULT_DELAY_MAX_SECONDS, CONTINUOUS_PUBLISH_MINUTES, REST_BREAK_MINUTES, PUBLISH_WINDOW_START_HOUR, PUBLISH_WINDOW_END_HOUR, isWithinPublishWindow, nextPublishWindowStart, clampDailyLimit, clampGroupsPerRun, describeBatchPlan } from "../facebook-limits"
+import { planBatchSchedules, planMultiPostBatches, MAX_GROUPS_PER_POST, MAX_POSTS_PER_DAY, BATCHES_PER_DAY, BATCH_STAGGER_MINUTES, DEFAULT_DELAY_MIN_SECONDS, DEFAULT_DELAY_MAX_SECONDS, CONTINUOUS_PUBLISH_MINUTES, REST_BREAK_MINUTES, PUBLISH_WINDOW_START_HOUR, PUBLISH_WINDOW_END_HOUR, BATCH_JITTER_MAX_MINUTES, START_JITTER_MIN_SECONDS, START_JITTER_MAX_SECONDS, noBatchJitter, isWithinPublishWindow, nextPublishWindowStart, clampDailyLimit, clampGroupsPerRun, describeBatchPlan } from "../facebook-limits"
 import { getIsraelParts } from "../israel-time"
 import { detectGroupCategory } from "../facebook-group-category"
 
@@ -51,28 +51,40 @@ describe("קצב אנושי (הגדרת הלקוח 02.12.2026)", () => {
 })
 
 describe("planBatchSchedules", () => {
-  it("לא מפצל כשיש עד 15 קבוצות", () => {
+  it("לא מפצל כשיש עד 10 קבוצות", () => {
     const start = new Date("2026-01-05T08:00:00Z")
-    const batches = planBatchSchedules(ids(15), start)
+    const batches = planBatchSchedules(ids(10), start)
     expect(batches).toHaveLength(1)
-    expect(batches[0].groupIds).toHaveLength(15)
-    expect(batches[0].nextRunAt.getTime()).toBe(start.getTime())
+    expect(batches[0].groupIds).toHaveLength(10)
+    expect(batches[0].nextRunAt.getTime()).toBe(start.getTime()) // הבאצ' הראשון תמיד בזמן שנקבע
   })
 
-  it("מפצל ל-15 קבוצות לפוסט ומפזר במרווחים קבועים", () => {
+  it("מפצל ל-10 קבוצות לפוסט ומפזר במרווחים קבועים (בלי היסט)", () => {
     const start = new Date("2026-01-05T08:00:00Z")
-    const batches = planBatchSchedules(ids(40), start)
+    const batches = planBatchSchedules(ids(25), start, undefined, noBatchJitter)
     expect(batches).toHaveLength(3)
-    expect(batches.map((b) => b.groupIds.length)).toEqual([15, 15, 10])
+    expect(batches.map((b) => b.groupIds.length)).toEqual([10, 10, 5])
     expect(batches[1].nextRunAt.getTime() - start.getTime()).toBe(BATCH_STAGGER_MINUTES * 60 * 1000)
     expect(batches.every((b) => b.groupIds.length <= MAX_GROUPS_PER_POST)).toBe(true)
   })
 
-  it("לא חורג מ-120 פרסומים ביום - באצ'ים עודפים נדחים ליום הבא", () => {
+  it("שעות לא עגולות: היסט אקראי של עד 9 דקות לכל באצ' מלבד הראשון", () => {
     const start = new Date("2026-01-05T08:00:00Z")
-    const batches = planBatchSchedules(ids(200), start)
+    const batches = planBatchSchedules(ids(60), start)
+    const offsets = batches.slice(1).map((b, i) => b.nextRunAt.getTime() - start.getTime() - (i + 1) * BATCH_STAGGER_MINUTES * 60 * 1000)
+    expect(offsets.every((o) => o >= 0 && o < BATCH_JITTER_MAX_MINUTES * 60 * 1000)).toBe(true)
+    expect(offsets.some((o) => o % (60 * 1000) !== 0)).toBe(true) // לא על דקה עגולה
+    expect(BATCH_JITTER_MAX_MINUTES).toBeLessThan(BATCH_STAGGER_MINUTES) // הסדר בין הבאצ'ים נשמר
+    expect(START_JITTER_MIN_SECONDS).toBeGreaterThan(0)
+    expect(START_JITTER_MAX_SECONDS).toBeGreaterThan(START_JITTER_MIN_SECONDS)
+  })
+
+  it("לא חורג מ-250 פרסומים ביום - באצ'ים עודפים נדחים ליום הבא", () => {
+    const start = new Date("2026-01-05T08:00:00Z")
+    const batches = planBatchSchedules(ids(330), start, undefined, noBatchJitter)
     const perDay = new Map<number, number>()
     for (const b of batches) perDay.set(b.dayIndex, (perDay.get(b.dayIndex) ?? 0) + b.groupIds.length)
+    expect(MAX_POSTS_PER_DAY).toBe(250)
     expect(perDay.get(0)).toBe(MAX_POSTS_PER_DAY)
     expect(perDay.get(1)).toBe(80)
     expect([...perDay.values()].every((n) => n <= MAX_POSTS_PER_DAY)).toBe(true)
@@ -83,7 +95,7 @@ describe("planBatchSchedules", () => {
 
   it("מתחשב במכסה שכבר נוצלה היום", () => {
     const start = new Date("2026-01-05T08:00:00Z")
-    const batches = planBatchSchedules(ids(45), start, 20) // נותרו 20 → רק באצ' אחד מלא היום
+    const batches = planBatchSchedules(ids(30), start, 15) // נותרו 15 → רק באצ' אחד מלא היום
     expect(batches[0].dayIndex).toBe(0)
     expect(batches[1].dayIndex).toBe(1)
     expect(batches[2].dayIndex).toBe(1)
@@ -96,7 +108,7 @@ describe("planBatchSchedules", () => {
 
   it("תיאור קריא", () => {
     expect(describeBatchPlan(planBatchSchedules(ids(5), new Date()))).toContain("5 קבוצות")
-    expect(describeBatchPlan(planBatchSchedules(ids(30), new Date()))).toContain("2 פוסטים")
+    expect(describeBatchPlan(planBatchSchedules(ids(20), new Date()))).toContain("2 פוסטים")
   })
 })
 
@@ -106,7 +118,7 @@ describe("clamps", () => {
     expect(clampDailyLimit(45)).toBe(45)
     expect(clampDailyLimit(undefined)).toBe(MAX_POSTS_PER_DAY)
     expect(clampGroupsPerRun(100)).toBe(MAX_GROUPS_PER_POST)
-    expect(clampGroupsPerRun(10)).toBe(10)
+    expect(clampGroupsPerRun(7)).toBe(7)
   })
 })
 
@@ -129,28 +141,28 @@ describe("detectGroupCategory", () => {
 })
 
 describe("planMultiPostBatches", () => {
-  it("10 משרות × 12 קבוצות - 8 היום, 2 מחר (תקרה גלובלית של 120/יום)", () => {
+  it("27 משרות × 8 קבוצות - 25 היום, 2 מחר (תקרה גלובלית של 250/יום)", () => {
     const start = new Date("2026-01-05T08:00:00Z")
-    const posts = Array.from({ length: 10 }, (_, i) => ({ postId: `p${i}`, groupIds: ids(12) }))
-    const batches = planMultiPostBatches(posts, start)
-    expect(batches).toHaveLength(10)
+    const posts = Array.from({ length: 27 }, (_, i) => ({ postId: `p${i}`, groupIds: ids(8) }))
+    const batches = planMultiPostBatches(posts, start, undefined, noBatchJitter)
+    expect(batches).toHaveLength(27)
     expect(batches.filter((b) => b.dayIndex === 0)).toHaveLength(BATCHES_PER_DAY)
     expect(batches.filter((b) => b.dayIndex === 1)).toHaveLength(2)
     expect(batches[0].postId).toBe("p0")
-    expect(batches[9].postId).toBe("p9")
+    expect(batches[26].postId).toBe("p26")
     expect(batches[1].nextRunAt.getTime() - batches[0].nextRunAt.getTime()).toBe(BATCH_STAGGER_MINUTES * 60 * 1000)
-    expect(batches[8].nextRunAt.getTime()).toBe(start.getTime() + 24 * 60 * 60 * 1000)
+    expect(batches[25].nextRunAt.getTime()).toBe(start.getTime() + 24 * 60 * 60 * 1000)
   })
 
-  it("פוסט עם 40 קבוצות מתפצל ל-3 באצ'ים באותו postId", () => {
-    const batches = planMultiPostBatches([{ postId: "a", groupIds: ids(40) }, { postId: "b", groupIds: ids(3) }], new Date("2026-01-05T08:00:00Z"))
+  it("פוסט עם 25 קבוצות מתפצל ל-3 באצ'ים באותו postId", () => {
+    const batches = planMultiPostBatches([{ postId: "a", groupIds: ids(25) }, { postId: "b", groupIds: ids(3) }], new Date("2026-01-05T08:00:00Z"))
     expect(batches.map((b) => b.postId)).toEqual(["a", "a", "a", "b"])
-    expect(batches.map((b) => b.groupIds.length)).toEqual([15, 15, 10, 3])
+    expect(batches.map((b) => b.groupIds.length)).toEqual([10, 10, 5, 3])
   })
 
-  it("מכבד remainingToday - כשנותרו 30 פרסומים היום רק 2 באצ'ים נכנסים היום", () => {
+  it("מכבד remainingToday - כשנותרו 20 פרסומים היום רק 2 באצ'ים נכנסים היום", () => {
     const posts = Array.from({ length: 4 }, (_, i) => ({ postId: `p${i}`, groupIds: ids(5) }))
-    const batches = planMultiPostBatches(posts, new Date("2026-01-05T08:00:00Z"), 30)
+    const batches = planMultiPostBatches(posts, new Date("2026-01-05T08:00:00Z"), 20)
     expect(batches.map((b) => b.dayIndex)).toEqual([0, 0, 1, 1])
   })
 

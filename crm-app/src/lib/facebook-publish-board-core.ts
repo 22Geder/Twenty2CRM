@@ -4,6 +4,7 @@
 
 import { detectIsraeliCityInText, matchGroupsToCity } from "./facebook-city-match"
 import { detectGroupCategory, type GroupCategoryId } from "./facebook-group-category"
+import { MAX_GROUPS_PER_POST } from "./facebook-limits"
 
 export type BoardGroupInput = {
   id: string
@@ -90,20 +91,38 @@ export function parseGroupIds(json: string | null | undefined): string[] | null 
   }
 }
 
+// כששני המאגרים קיימים (עיר + תחום) - כל אחד מקבל לפחות כמה מקומות, כדי שהפוסט באמת ישלב את שניהם
+const MIN_GROUPS_PER_POOL = 3
+
+// הגדולה ביותר קודם; קבוצה שמספר החברים שלה עדיין לא ידוע (null/0) בסוף. מיון יציב - שומר על הסדר המקורי בשוויון.
+function byMembersDesc(a: BoardGroupInput, b: BoardGroupInput): number {
+  return (b.memberCount || 0) - (a.memberCount || 0)
+}
+
 /**
- * בחירת קבוצות יעד אוטומטית למשרה: כל קבוצות הדרושים הפעילות של העיר + קבוצות ארציות (ללא עיר) מאותו תחום עיסוק.
- * משרה בלוד -> כל קבוצות "דרושים לוד". לא מנחשים עיר ולא בוחרים קבוצות לא-רלוונטיות.
+ * בחירת קבוצות יעד אוטומטית למשרה (כלל הלקוח 06.12.2026): רק `limit` (10) הקבוצות עם **הכי הרבה חברים**,
+ * מתוך שילוב של שני מאגרים רלוונטיים בלבד:
+ *   1. קבוצות הדרושים הפעילות של עיר המשרה (משרה בלוד -> קבוצות "דרושים לוד").
+ *   2. קבוצות ארציות (ללא עיר) מאותו תחום עיסוק (משרת מכירות -> קבוצות "דרושים מכירות").
+ * כששני המאגרים קיימים - כל אחד מיוצג (לפחות MIN_GROUPS_PER_POOL), והיתר מתמלא לפי מספר חברים.
+ * לא מנחשים עיר ולא בוחרים קבוצות לא-רלוונטיות.
  */
-export function selectGroupsForPosition(groups: BoardGroupInput[], city: string | null, category: GroupCategoryId): BoardGroupInput[] {
+export function selectGroupsForPosition(groups: BoardGroupInput[], city: string | null, category: GroupCategoryId, limit: number = MAX_GROUPS_PER_POST): BoardGroupInput[] {
   const active = groups.filter((g) => g.active && g.isJobRelated)
   const exactIds = new Set(matchGroupsToCity(active, city).exact)
-  const picked = active.filter((g) => exactIds.has(g.id))
-  if (category !== "GENERAL") {
-    for (const g of active) {
-      if (!g.city && g.category === category && !exactIds.has(g.id)) picked.push(g)
-    }
+  const cityPool = active.filter((g) => exactIds.has(g.id)).sort(byMembersDesc)
+  const fieldPool = category === "GENERAL" ? [] : active.filter((g) => !g.city && g.category === category && !exactIds.has(g.id)).sort(byMembersDesc)
+
+  const all = [...cityPool, ...fieldPool].sort(byMembersDesc)
+  if (all.length <= limit || cityPool.length === 0 || fieldPool.length === 0) return all.slice(0, limit)
+
+  const reserve = Math.min(MIN_GROUPS_PER_POOL, Math.floor(limit / 2))
+  const pickedIds = new Set([...cityPool.slice(0, reserve), ...fieldPool.slice(0, reserve)].map((g) => g.id))
+  for (const g of all) {
+    if (pickedIds.size >= limit) break
+    pickedIds.add(g.id)
   }
-  return picked
+  return all.filter((g) => pickedIds.has(g.id))
 }
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000

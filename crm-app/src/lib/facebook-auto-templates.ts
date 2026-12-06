@@ -47,7 +47,7 @@ export async function refreshAutoGroupTemplates(createdById: string): Promise<Au
     plans.push({ kind: "cityCategory", name: `${label} - ${city}`, groupCount: ids.length, groupIds: ids, description: `קבוצות דרושים בתחום ${label} בעיר ${city} - מתעדכנת אוטומטית בכל סנכרון` })
   }
   if (groups.length > 0) {
-    plans.push({ kind: "all", name: AUTO_TEMPLATE_ALL_NAME, groupCount: groups.length, groupIds: groups.map((g) => g.id), description: "כל קבוצות הדרושים הפעילות - בחר הכל בלחיצה אחת (יפוצל אוטומטית לפוסטים של עד 15 קבוצות)" })
+    plans.push({ kind: "all", name: AUTO_TEMPLATE_ALL_NAME, groupCount: groups.length, groupIds: groups.map((g) => g.id), description: "כל קבוצות הדרושים הפעילות - בחר הכל בלחיצה אחת (יפוצל אוטומטית לפוסטים של עד 10 קבוצות)" })
   }
 
   for (const plan of plans) {

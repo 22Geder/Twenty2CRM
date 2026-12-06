@@ -78,7 +78,7 @@ export default function FacebookSettingsPage() {
           <CardTitle className="flex items-center gap-2 text-base"><Bot className="h-5 w-5 text-amber-700" /> טייס אוטומטי</CardTitle>
           <CardDescription>
             כשאין פרסום ידני שממתין - המערכת לוקחת לבד את המשרה הבאה מלוח הפרסום (משרות חדשות קודם, אחר כך מי שפורסמה הכי מזמן)
-            ומפרסמת אותה לקבוצות הרלוונטיות בלבד. התקרות 15 קבוצות לפוסט / {MAX_POSTS_PER_DAY} פרסומים ביום נשמרות תמיד.
+            ומפרסמת אותה ל-{MAX_GROUPS_PER_POST} הקבוצות עם הכי הרבה חברים מתוך קבוצות העיר וקבוצות התחום של המשרה. התקרות {MAX_GROUPS_PER_POST} קבוצות לפוסט / {MAX_POSTS_PER_DAY} פרסומים ביום נשמרות תמיד, והפרסום יוצא בשעות לא עגולות.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-5">

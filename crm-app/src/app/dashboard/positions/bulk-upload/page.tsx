@@ -87,6 +87,11 @@ interface ParsedJob {
   warnings?: string[]
   duplicate?: { id: string; title: string; active: boolean } | null
   readiness?: JobReadinessSummary
+  enrichedFrom?: {
+    source: 'upload-doc' | 'employer-history'
+    sourceTitle: string
+    fields: string[]
+  }
 }
 
 interface JobCard {
@@ -1740,6 +1745,18 @@ function BulkPositionsContent() {
                             {isSkipped && (
                               <span className="inline-flex items-center rounded-full bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-2.5 py-0.5 text-xs font-semibold">
                                 בדילוג
+                              </span>
+                            )}
+
+                            {data.enrichedFrom && (
+                              <span
+                                title={`הושלם מ: ${data.enrichedFrom.sourceTitle} (${data.enrichedFrom.fields.join(', ')})`}
+                                className="inline-flex items-center gap-1 rounded-full bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800 px-2.5 py-0.5 text-xs font-semibold text-teal-800 dark:text-teal-200"
+                              >
+                                <Sparkles className="w-3 h-3 shrink-0" />
+                                {data.enrichedFrom.source === 'upload-doc'
+                                  ? 'שולב מקובץ Word'
+                                  : 'הושלם מהיסטוריית הלקוח'}
                               </span>
                             )}
                           </div>

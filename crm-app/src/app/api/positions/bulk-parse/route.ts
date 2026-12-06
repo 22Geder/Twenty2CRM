@@ -5,6 +5,11 @@ import { prisma } from "@/lib/prisma"
 import { parseJobTextDetailed, type ParsedJob } from "@/lib/job-import-parser"
 import { findDuplicatePosition } from "@/lib/job-position-save"
 import { assessMatchingReadiness } from "@/lib/matching-engine"
+import {
+  enrichJobsFromEmployerHistory,
+  mergeUploadRoleProfiles,
+  type HistoricalEmployerPosition,
+} from "@/lib/job-enrichment"
 
 export type { ParsedJob }
 
@@ -113,6 +118,7 @@ export async function POST(request: NextRequest) {
     const parseResult = await parseJobTextDetailed(text, {
       existingTags,
       singleBlock: Boolean(singleBlock),
+      maxBlocks: 120,
     })
 
     if (parseResult.jobs.length === 0) {
@@ -121,18 +127,62 @@ export async function POST(request: NextRequest) {
 
     const cleanEmployerId = typeof employerId === "string" && employerId.trim() ? employerId.trim() : ""
 
-    const employerActivePositions = cleanEmployerId
-      ? await prisma.position
-          .findMany({
-            where: { employerId: cleanEmployerId, active: true },
-            select: { id: true, title: true, location: true, active: true },
-            orderBy: { title: "asc" },
-          })
-          .catch(() => [])
-      : []
+    // שלב א': מיזוג חכם של שורות אקסל רזות עם תיאורי תפקיד עשירים מקובץ Word/טקסט באותה העלאה
+    const uploadMerged = Boolean(singleBlock)
+      ? { jobs: parseResult.jobs, mergedCount: 0, absorbedTemplateCount: 0 }
+      : mergeUploadRoleProfiles(parseResult.jobs)
+
+    let workingJobs = uploadMerged.jobs
+    const warnings = [...parseResult.warnings]
+    if (uploadMerged.mergedCount > 0) {
+      warnings.push(
+        `שולבו אוטומטית פרטים ותיאור תפקיד מהמסמך עבור ${uploadMerged.mergedCount} משרות מהטבלה`,
+      )
+    }
+
+    // שלב ב': השלמת תיאור/דרישות/שכר/תגיות ממשרות קודמות דומות של אותו לקוח בלבד (ללא מיקום!)
+    let employerActivePositions: Array<{ id: string; title: string; location: string | null; active: boolean }> = []
+    if (cleanEmployerId) {
+      const employerPositions = await prisma.position
+        .findMany({
+          where: { employerId: cleanEmployerId },
+          select: {
+            id: true,
+            title: true,
+            location: true,
+            active: true,
+            description: true,
+            requirements: true,
+            salaryRange: true,
+            workHours: true,
+            benefits: true,
+            employmentType: true,
+            tags: { select: { name: true } },
+          },
+          orderBy: [{ active: "desc" }, { updatedAt: "desc" }],
+          take: 250,
+        })
+        .catch(() => [])
+
+      employerActivePositions = employerPositions
+        .filter((p) => p.active)
+        .map((p) => ({ id: p.id, title: p.title, location: p.location, active: p.active }))
+        .sort((a, b) => a.title.localeCompare(b.title, "he"))
+
+      const historyEnriched = enrichJobsFromEmployerHistory(
+        workingJobs,
+        employerPositions as HistoricalEmployerPosition[],
+      )
+      workingJobs = historyEnriched.jobs
+      if (historyEnriched.enrichedCount > 0) {
+        warnings.push(
+          `הושלמו אוטומטית תיאור, דרישות ותגיות ל-${historyEnriched.enrichedCount} משרות ממשרות דומות קודמות של הלקוח (ללא שינוי מיקום)`,
+        )
+      }
+    }
 
     const enrichedJobs: BulkParsedJobResponse[] = []
-    for (const job of parseResult.jobs) {
+    for (const job of workingJobs.slice(0, 100)) {
       let duplicate: { id: string; title: string; active: boolean } | null = null
       if (cleanEmployerId) {
         duplicate = await findDuplicatePosition(cleanEmployerId, job.title, job.location).catch(() => null)
@@ -149,7 +199,7 @@ export async function POST(request: NextRequest) {
       success: true,
       total: enrichedJobs.length,
       detectedBlocks: parseResult.detectedBlocks,
-      warnings: parseResult.warnings,
+      warnings,
       jobs: enrichedJobs,
       employerActivePositions,
     })

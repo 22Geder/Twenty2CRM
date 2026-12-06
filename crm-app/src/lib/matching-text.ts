@@ -58,7 +58,7 @@ export const MATCHING_CONCEPTS: readonly MatchingConcept[] = [
   { id: 'product_specialist', label: 'מומחיות מוצר', kind: 'role', family: 'sales', aliases: ['מומחה מוצר', 'מומחית מוצר', 'מומחה עסקה', 'מומחית עסקה', 'product specialist'] },
   { id: 'showroom_host', label: 'דיילות אולם תצוגה', kind: 'role', family: 'sales', aliases: ['דייל', 'דיילת', 'דיילים', 'דיילות', 'דייל אולם תצוגה', 'דיילת אולם תצוגה', 'showroom host'] },
   { id: 'sales', label: 'מכירות', kind: 'role', family: 'sales', aliases: ['מכירות', 'נציג מכירות', 'נציגת מכירות', 'איש מכירות', 'אשת מכירות', 'אנשי מכירות', 'תומך מכירה', 'תומכת מכירה', 'תומכי מכירה', 'אולם תצוגה', 'sales representative', 'sales associate', 'salesperson', 'sales support'] },
-  { id: 'sales_clerk', label: 'מכירה בחנות', kind: 'role', family: 'retail', aliases: ['מוכרן', 'מוכרנית', 'מוכרנים', 'מוכר בחנות', 'מוכרת בחנות', 'קמעונאות', 'sales clerk', 'shop assistant', 'retail sales'] },
+  { id: 'sales_clerk', label: 'מכירה בחנות', kind: 'role', family: 'retail', aliases: ['מוכרן', 'מוכרנית', 'מוכרנים', 'מוכרניות', 'מוכר בחנות', 'מוכרת בחנות', 'קמעונאות', 'sales clerk', 'shop assistant', 'retail sales'] },
   { id: 'store_manager', label: 'ניהול סניף', kind: 'role', family: 'retail', aliases: ['מנהל סניף', 'מנהלת סניף', 'ניהול סניף', 'מנהל חנות', 'מנהלת חנות', 'store manager', 'branch manager'] },
   { id: 'deputy_store_manager', label: 'סגנות ניהול סניף', kind: 'role', family: 'retail', aliases: ['סגן מנהל', 'סגנית מנהל', 'סגן מנהלת', 'סגנית מנהלת', 'סגן מנהל סניף', 'סגנית מנהל סניף', 'סגן מנהל חנות', 'סגנית מנהל חנות', 'assistant store manager', 'deputy manager'] },
   { id: 'cashier_supervisor', label: 'אחריות קו קופות', kind: 'role', family: 'retail', aliases: ['אחראי קו קופות', 'אחראית קו קופות', 'אחראי קופות', 'אחראית קופות', 'head cashier'] },
@@ -77,7 +77,7 @@ export const MATCHING_CONCEPTS: readonly MatchingConcept[] = [
   { id: 'banker', label: 'בנקאות', kind: 'role', family: 'banking', aliases: ['בנקאי', 'בנקאית', 'בנקאות', 'banker', 'personal banker'] },
   { id: 'teller', label: 'טלר', kind: 'role', family: 'banking', aliases: ['טלר', 'טלרית', 'טלרים', 'teller', 'bank teller', 'קופאי בנק', 'קופאית בנק'] },
   { id: 'mortgages', label: 'משכנתאות', kind: 'skill', aliases: ['משכנתאות', 'משכנתא', 'mortgage', 'mortgages'] },
-  { id: 'cashier', label: 'קופאות', kind: 'role', family: 'retail', aliases: ['קופאי', 'קופאית', 'קופאים', 'קופאות', 'cashier'] },
+  { id: 'cashier', label: 'קופאות', kind: 'role', family: 'retail', aliases: ['קופאי', 'קופאית', 'קופאים', 'קופאיות', 'קופאות', 'cashier'] },
   { id: 'bookkeeper', label: 'הנהלת חשבונות', kind: 'role', family: 'finance', aliases: ['מנהל חשבונות', 'מנהלת חשבונות', 'הנהלת חשבונות', 'הנהח', 'bookkeeper', 'bookkeeping'] },
   // "גובה" לא נכלל בכוונה: דו-משמעי (גובה = height).
   { id: 'collections', label: 'גביית חובות', kind: 'role', family: 'finance', aliases: ['גבייה', 'גביה', 'גביית חובות', 'נציג גבייה', 'נציגת גבייה', 'אחראי גבייה', 'אחראית גבייה', 'מנהל גבייה', 'מנהלת גבייה', 'רכז גבייה', 'רכזת גבייה', 'גבייה משפטית', 'debt collection', 'collections specialist', 'collection agent'] },
@@ -150,10 +150,10 @@ function tokenKey(text: string): string {
   const key = text.normalize('NFKC').toLowerCase()
     .replace(/[\u0591-\u05bd\u05bf-\u05c7\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')
     .replace(/["'״׳’`]/g, '').replace(/[ךםןףץ]/g, char => FINALS[char])
-  // "נציג.ת", "נציגי.ות": סיומת מגדר אינה מילה נפרדת ואינה משנה את המקצוע.
+  // "נציג.ת", "נציגי.ות": סיומת מגדר אינה מילה נפרדת ואינה משנה את המקצוע (שומרים "אי" במילים כמו קופאי.ות).
   const gendered = key.match(/^([א-ת]{2,})\.(ת|ית|ות|יות|ימ)$/)
   if (!gendered) return key
-  return gendered[2] === 'ות' && gendered[1].endsWith('י') ? gendered[1].slice(0, -1) : gendered[1]
+  return gendered[2] === 'ות' && gendered[1].endsWith('י') && !gendered[1].endsWith('אי') ? gendered[1].slice(0, -1) : gendered[1]
 }
 
 function tokenize(text: string): Token[] {
@@ -167,7 +167,7 @@ function tokenize(text: string): Token[] {
     const previous = tokens[tokens.length - 1]
     if (previous && ['ת', 'ית', 'ימ', 'ות', 'יות'].includes(key) && text.slice(previous.end, start) === '/') {
       previous.end = end
-      if (key === 'ות' && previous.key.endsWith('י') && previous.key.length > 3) previous.key = previous.key.slice(0, -1)
+      if (key === 'ות' && previous.key.endsWith('י') && !previous.key.endsWith('אי') && previous.key.length > 3) previous.key = previous.key.slice(0, -1)
     } else tokens.push({ key, start, end })
   }
   return tokens

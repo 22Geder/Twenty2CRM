@@ -88,6 +88,14 @@ describe("splitJobBlocks", () => {
     expect(result.blocks[0]).toContain("רישיון מונית\nניסיון")
   })
 
+  it("מפריד נכון בין גיליון Excel לבין מסמך Word שצורף אחרי --- בלי לבלוע את ה-Word כשורות CSV", () => {
+    const combined = `[גיליון: משרות]\nמשרה,מיקום סניף,שכר\nקופאית,ראשון לציון,עד 45\nמחסנאי,פולג,עד 50\n\n---\n\nקופאי/ת לרשת אייס\nתיאור התפקיד:\nביצוע חשבון ללקוחות ומכירת מוצרי קופה.\nדרישות:\n• ניסיון בקופה – יתרון`
+    const result = splitJobBlocksDetailed(combined, { maxBlocks: 100 })
+    expect(result.blocks).toHaveLength(3)
+    expect(extractLabeledFields(result.blocks[0]).location).toBe("ראשון לציון")
+    expect(result.blocks[2]).toContain("ביצוע חשבון ללקוחות")
+  })
+
   it("מגביל ל-50 ומסמן truncated", () => {
     const text = Array.from({ length: 60 }, (_, i) => `משרה ${i + 1} `.repeat(8)).join("\n---\n")
     const result = splitJobBlocksDetailed(text)

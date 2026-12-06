@@ -5,11 +5,18 @@ import {
   composeSections,
   extractJobStructure,
   isGroundedInSource,
+  isMeaningfulJobTag,
   isTagGrounded,
   normalizeJobText,
   splitJobBlocksDetailed,
   type JobLineAnalysis,
 } from "@/lib/job-text-extractors"
+
+export interface JobEnrichmentSource {
+  source: "upload-doc" | "employer-history"
+  sourceTitle: string
+  fields: string[]
+}
 
 export interface ParsedJob {
   title: string
@@ -31,6 +38,7 @@ export interface ParsedJob {
   contactEmail?: string
   warnings?: string[]
   duplicate?: { id: string; title: string; active: boolean } | null
+  enrichedFrom?: JobEnrichmentSource
 }
 
 export interface ParseJobTextOptions {
@@ -39,6 +47,7 @@ export interface ParseJobTextOptions {
   existingTags?: string[]
   useAi?: boolean
   singleBlock?: boolean
+  maxBlocks?: number
 }
 
 export interface ParseJobTextResult {
@@ -71,24 +80,38 @@ interface Draft {
 
 type AiItem = Record<string, unknown>
 
+function isPureTabularKeyValueDraft(draft: Draft): boolean {
+  if (!draft.job.title || /^משרה \d+$/.test(draft.job.title) || !draft.job.location) return false
+  const nonEmpty = draft.rawLines.map((l) => l.trim()).filter(Boolean)
+  if (nonEmpty.length < 2 || nonEmpty.length > 10) return false
+  return nonEmpty.every((line) => /^[^:：\n]{1,35}\s*[:：]\s*\S/u.test(line))
+}
+
 export async function parseJobTextDetailed(text: string, options: ParseJobTextOptions = {}): Promise<ParseJobTextResult> {
   const warnings: string[] = []
-  const split = splitJobBlocksDetailed(text, { singleBlock: options.singleBlock })
+  const split = splitJobBlocksDetailed(text, {
+    singleBlock: options.singleBlock,
+    maxBlocks: options.maxBlocks,
+  })
   if (split.truncated) warnings.push(`זוהו יותר מ-${split.blocks.length} משרות - נטענו רק הראשונות`)
   if (split.blocks.length === 0) return { jobs: [], warnings, detectedBlocks: 0 }
 
-  const existingTags = (options.existingTags || []).map(cleanTagName).filter(Boolean)
+  const existingTags = (options.existingTags || []).map(cleanTagName).filter(isMeaningfulJobTag)
   const drafts = split.blocks.map((block, index) => buildDraft(block, index, existingTags))
 
   const wantsAi = options.useAi !== false
   if (wantsAi && !process.env.GEMINI_API_KEY) {
     warnings.push("מפתח Gemini לא מוגדר - בוצע חילוץ אוטומטי בלבד")
   } else if (wantsAi) {
+    // בגיליון גדול של שורות מפתח:ערך טהורות שכבר חולצו דטרמיניסטית, מריצים AI רק על בלוקי טקסט חופשי (כגון Word/PDF)
+    const aiTargets = drafts.length > 10
+      ? drafts.filter((d) => !isPureTabularKeyValueDraft(d))
+      : drafts
     let failed = 0
-    for (let i = 0; i < drafts.length; i += AI_BATCH_SIZE) {
-      const batch = drafts.slice(i, i + AI_BATCH_SIZE)
+    for (let i = 0; i < aiTargets.length; i += AI_BATCH_SIZE) {
+      const batch = aiTargets.slice(i, i + AI_BATCH_SIZE)
       failed += await enrichBatch(batch, existingTags)
-      if (i + AI_BATCH_SIZE < drafts.length) await new Promise((resolve) => setTimeout(resolve, 300))
+      if (i + AI_BATCH_SIZE < aiTargets.length) await new Promise((resolve) => setTimeout(resolve, 300))
     }
     if (failed > 0) warnings.push(`${failed} משרות עובדו ללא AI (חילוץ אוטומטי בלבד) - מומלץ לבדוק אותן`)
   }
@@ -340,7 +363,7 @@ function mergeAiItem(draft: Draft, item: AiItem): void {
   const rejected = new Set<string>(job.rejectedTags || [])
   const accept = (names: string[], into: string[]) => {
     for (const name of names) {
-      if (!isTagGrounded(name, block)) { rejected.add(name); continue }
+      if (!isMeaningfulJobTag(name) || !isTagGrounded(name, block)) { rejected.add(name); continue }
       const exists = [...job.tags, ...job.suggestedTags, ...into].some((t) => t.toLowerCase() === name.toLowerCase())
       if (!exists) into.push(name)
     }

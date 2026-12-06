@@ -22,6 +22,7 @@ describe('evaluateMatchingLocation — חוזה ושמות ערים', () => {
     ['Tel Aviv', 'תל אביב'], ['PETAH TIKVAH', 'פתח תקווה'], ['Beer Sheva', 'באר שבע'],
     ['Ramat Hasharon', 'רמת השרון'], ['Modiin Illit', 'מודיעין עילית'],
     ['נצרת עילית', 'נוף הגליל'], ['תל אביב-יפו', 'תל אביב'],
+    ['פולג', 'נתניה'], ['תלפיות', 'ירושלים'], ['חוצות המפרץ', 'חיפה'],
     ['\u200f  גַּן  יַבְנֶה ', 'גן יבנה'], ['כפר חב״ד', 'כפר חב״ד'],
   ])('מנרמל %s לעיר המלאה %s ללא התאמת תת־מחרוזת', (alias, city) => {
     expect(evaluateMatchingLocation({ candidateCity: alias, positionLocation: city })).toMatchObject({
@@ -45,6 +46,7 @@ describe('evaluateMatchingLocation — חוזה ושמות ערים', () => {
 
   it('נצרת אינה נוף הגליל וקריית ים אינה ירושלים', () => {
     expect(evaluateMatchingLocation({ candidateCity: 'נצרת', positionLocation: 'נצרת עילית' })).toMatchObject({ matchType: 'nearby', isExactCity: false })
+    expect(evaluateMatchingLocation({ candidateCity: 'נצרת', positionLocation: 'עילוט' })).toMatchObject({ matchType: 'nearby', eligible: true })
     expect(evaluateMatchingLocation({ candidateCity: 'קריית ים', positionLocation: 'ירושלים' })).toMatchObject({ matchType: 'far', eligible: false })
   })
 

@@ -28,8 +28,8 @@ type SmallKind = "salaryRange" | "workHours" | "transportation"
 export type LineKind = "drop" | "title" | SectionKind | SmallKind
 
 const FIELD_SOURCES: Record<FieldKey, string> = {
-  title: String.raw`שם\s*ה?(?:משרה|תפקיד)|משרה|תפקיד|כותרת|תואר|job\s*title|title|position`,
-  location: String.raw`מיקום(?:\s*המשרה)?|מקום\s*ה?עבודה|אזור(?:\s*עבודה)?|עיר|יישוב|location|city`,
+  title: String.raw`שם\s*ה?(?:משרה|תפקיד)|משרה|תפקיד|כותרת|תואר|עיסוק|פרופיל(?:\s*משרה)?|job\s*title|title|position`,
+  location: String.raw`מיקום(?:\s*ה?(?:משרה|סניף|חנות))?|מקום\s*ה?עבודה|סניף|אזור(?:\s*עבודה)?|עיר|יישוב|location|city|branch`,
   salaryRange: String.raw`טווח\s*שכר|שכר(?:\s*(?:שעתי|חודשי|ברוטו|נטו))?|תנאי\s*שכר|salary`,
   workHours: String.raw`שעות(?:\s*(?:העבודה|עבודה|פעילות))?|משמרות|משמרת|ימי\s*עבודה|hours`,
   contact: String.raw`איש(?:\/ת|\/אשת)?\s*קשר|אשת\s*קשר|ה?מגייס(?:ת|\/ת)?|contact(?:\s*person)?|recruiter`,
@@ -405,7 +405,7 @@ function splitBySignals(text: string): string[] {
   return blocks.map((b) => b.join("\n\n"))
 }
 
-const HEADER_TITLE_CELL = /^(?:שם\s*)?ה?(?:משרה|תפקיד|תואר)$|^(?:job\s*)?(?:title|position)$/i
+const HEADER_TITLE_CELL = /^(?:שם\s*)?ה?(?:משרה|תפקיד|תואר|עיסוק|פרופיל(?:\s*משרה)?)$|^(?:job\s*)?(?:title|position|role)$/i
 
 function parseDelimited(text: string, delimiter: string): string[][] {
   const rows: string[][] = []
@@ -456,7 +456,11 @@ function splitPlain(text: string): { blocks: string[]; method: SplitMethod } {
   return { blocks: bySignals, method: bySignals.length > 1 ? "paragraphs" : "single" }
 }
 
-export function splitJobBlocksDetailed(text: string, options?: { singleBlock?: boolean }): SplitResult {
+export function splitJobBlocksDetailed(
+  text: string,
+  options?: { singleBlock?: boolean; maxBlocks?: number },
+): SplitResult {
+  const maxBlocks = options?.maxBlocks ?? MAX_JOB_BLOCKS
   const normalized = normalizeJobText(text)
   if (!normalized) return { blocks: [], method: "single", truncated: false }
   if (options?.singleBlock) return { blocks: [normalized], method: "single", truncated: false }
@@ -467,8 +471,22 @@ export function splitJobBlocksDetailed(text: string, options?: { singleBlock?: b
   if (/^\[גיליון:[^\]\n]*\]\s*$/m.test(normalized)) {
     method = "spreadsheet"
     blocks = []
-    for (const segment of normalized.split(/^\[גיליון:[^\]\n]*\]\s*$/m).map((s) => s.trim()).filter(Boolean)) {
-      blocks.push(...(splitSpreadsheet(segment) ?? splitPlain(segment).blocks))
+    const sheetParts = normalized.split(/(?=^\[גיליון:[^\]\n]*\]\s*$)/m).map((s) => s.trim()).filter(Boolean)
+    for (const part of sheetParts) {
+      if (/^\[גיליון:[^\]\n]*\]\s*(?:\n|$)/.test(part)) {
+        const withoutHeader = part.replace(/^\[גיליון:[^\]\n]*\]\s*\n?/, "").trim()
+        // אם אחרי הגיליון צורף קובץ נוסף (כמו Word/PDF) עם מפריד ---, מפרידים אותו כדי שלא ייבלע כשורות CSV
+        const subSegments = withoutHeader.split(/\n\s*-{3,}\s*\n/).map((s) => s.trim()).filter(Boolean)
+        subSegments.forEach((sub, idx) => {
+          if (idx === 0) {
+            blocks.push(...(splitSpreadsheet(sub) ?? splitPlain(sub).blocks))
+          } else {
+            blocks.push(...(splitSpreadsheet(sub) ?? splitPlain(sub).blocks))
+          }
+        })
+      } else {
+        blocks.push(...splitPlain(part).blocks)
+      }
     }
   } else {
     const sheet = splitSpreadsheet(normalized)
@@ -483,9 +501,9 @@ export function splitJobBlocksDetailed(text: string, options?: { singleBlock?: b
   const filtered = blocks.map((b) => b.trim()).filter((b) => b.length > MIN_BLOCK_LENGTH)
   const finalBlocks = filtered.length ? filtered : (normalized.length >= 10 ? [normalized] : [])
   return {
-    blocks: finalBlocks.slice(0, MAX_JOB_BLOCKS),
+    blocks: finalBlocks.slice(0, maxBlocks),
     method,
-    truncated: finalBlocks.length > MAX_JOB_BLOCKS,
+    truncated: finalBlocks.length > maxBlocks,
   }
 }
 
@@ -544,6 +562,17 @@ const KEYWORD_STOPWORDS = new Set([
 
 export function cleanTagName(name: string): string {
   return (name || "").replace(/\s+/g, " ").trim().slice(0, 50)
+}
+
+const JUNK_TAG_RE = /^(?:[\d.,\-+/₪$%kK\s]+|\d{1,2}[./-]\d{1,2}(?:[./-]\d{2,4})?|(?:עד\s*)?\d[\d.,\-–\s]*(?:₪|ש["״]?ח)?(?:\s*(?:לשעה|שעתי|חודשי|ברוטו|נטו))?)$/i
+
+export function isMeaningfulJobTag(tag: string): boolean {
+  const clean = cleanTagName(tag)
+  if (clean.length < 2) return false
+  if (JUNK_TAG_RE.test(clean)) return false
+  // חייבת להכיל לפחות 2 אותיות (עברית או אנגלית) כדי למנוע תגיות מספריות כמו "2026" או "000"
+  const letters = clean.match(/[\p{Script=Hebrew}A-Za-z]/gu) || []
+  return letters.length >= 2
 }
 
 export function buildPositionKeywords(

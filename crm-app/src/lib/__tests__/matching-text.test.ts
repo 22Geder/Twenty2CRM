@@ -103,6 +103,7 @@ describe('כותרות משרה אמיתיות: סיומות מגדר ומקצו
     ['נציג/ת גבייה', 'collections'], ['אחראי/ת גבייה משפטי/ת', 'collections'], ['ניסיון בגבייה טלפונית', 'collections'],
     ['טכנאי/ת שטח ברי מים – סניף מודיעין', 'field_technician'], ['טכנאי/ת ברי מים – מעבדת תיקונים', 'field_technician'],
     ['טכנאי מיזוג אוויר', 'field_technician'],
+    ['קופאיות', 'cashier'], ['קופאי.ות', 'cashier'], ['קופאים.ות', 'cashier'], ['מוכרניות', 'sales_clerk'],
   ])('%s → מקצוע %s', (title, concept) => {
     const roles = extractMatchingConcepts(title).filter(item => item.assertion === 'positive')
     expect(roles.map(item => item.concept)).toContain(concept)

@@ -1,5 +1,23 @@
-import { describe, it, expect } from "vitest"
+import { beforeEach, describe, it, expect, vi } from "vitest"
+
+const prismaMock = vi.hoisted(() => ({
+  position: {
+    findUnique: vi.fn(),
+    findMany: vi.fn(),
+  },
+  facebookPost: {
+    findMany: vi.fn(),
+    updateMany: vi.fn(),
+  },
+  facebookSchedule: {
+    updateMany: vi.fn(),
+  },
+}))
+
+vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }))
+
 import { computeBoard, selectGroupsForPosition, parseGroupIds, pickAutopilotCandidates, type BoardGroupInput, type BoardPositionInput, type BoardPostInput } from "../facebook-publish-board-core"
+import { isPositionActiveForFacebook, pauseFacebookPublishingForPositions, pauseStalePositionFacebookSchedules } from "../facebook-publish-board"
 import { parseMemberCount } from "../facebook-playwright"
 
 const group = (id: string, city: string | null, extra: Partial<BoardGroupInput> = {}): BoardGroupInput => ({
@@ -196,3 +214,79 @@ describe("pickAutopilotCandidates", () => {
     expect(pickAutopilotCandidates(quiet, { now, republishAfterDays: 3 })).toEqual([])
   })
 })
+
+describe("חסימת משרות אופליין מפרסום בקבוצות פייסבוק", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it("isPositionActiveForFacebook מתיר פוסט ידני ללא positionId ובודק active=true ו-closedAt=null למשרה מקושרת", async () => {
+    expect(await isPositionActiveForFacebook(null)).toBe(true)
+    expect(await isPositionActiveForFacebook(undefined)).toBe(true)
+    expect(await isPositionActiveForFacebook("   ")).toBe(true)
+    expect(prismaMock.position.findUnique).not.toHaveBeenCalled()
+
+    prismaMock.position.findUnique.mockResolvedValueOnce({ active: true, closedAt: null })
+    expect(await isPositionActiveForFacebook("pos-active")).toBe(true)
+
+    prismaMock.position.findUnique.mockResolvedValueOnce({ active: false, closedAt: new Date("2026-12-01") })
+    expect(await isPositionActiveForFacebook("pos-offline")).toBe(false)
+
+    prismaMock.position.findUnique.mockResolvedValueOnce({ active: true, closedAt: new Date("2026-12-01") })
+    expect(await isPositionActiveForFacebook("pos-closed")).toBe(false)
+
+    prismaMock.position.findUnique.mockResolvedValueOnce(null)
+    expect(await isPositionActiveForFacebook("pos-deleted")).toBe(false)
+  })
+
+  it("pauseFacebookPublishingForPositions עוצר תזמונים חיים עם POSITION_INACTIVE ומחזיר פוסטים SCHEDULED ל-DRAFT", async () => {
+    expect(await pauseFacebookPublishingForPositions(["", "  "])).toEqual({
+      pausedSchedules: 0,
+      revertedPosts: 0,
+    })
+
+    prismaMock.facebookPost.findMany.mockResolvedValueOnce([{ id: "post-a" }, { id: "post-b" }])
+    prismaMock.facebookSchedule.updateMany.mockResolvedValueOnce({ count: 3 })
+    prismaMock.facebookPost.updateMany.mockResolvedValueOnce({ count: 1 })
+
+    const res = await pauseFacebookPublishingForPositions(["pos-1", "pos-1", "pos-2"])
+    expect(res).toEqual({ pausedSchedules: 3, revertedPosts: 1 })
+
+    expect(prismaMock.facebookPost.findMany).toHaveBeenCalledWith({
+      where: { positionId: { in: ["pos-1", "pos-2"] } },
+      select: { id: true },
+    })
+    expect(prismaMock.facebookSchedule.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({
+        postId: { in: ["post-a", "post-b"] },
+        status: { notIn: ["COMPLETED", "FAILED"] },
+      }),
+      data: {
+        active: false,
+        status: "PAUSED",
+        blockedReason: "POSITION_INACTIVE",
+      },
+    })
+    expect(prismaMock.facebookPost.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["post-a", "post-b"] }, status: "SCHEDULED" },
+      data: { status: "DRAFT" },
+    })
+  })
+
+  it("pauseStalePositionFacebookSchedules מאתר תזמונים חיים של משרות שכבו ועוצר רק אותם", async () => {
+    prismaMock.facebookPost.findMany
+      .mockResolvedValueOnce([{ positionId: "pos-live" }, { positionId: "pos-dead" }])
+      .mockResolvedValueOnce([{ id: "post-dead" }])
+    prismaMock.position.findMany.mockResolvedValueOnce([{ id: "pos-live" }])
+    prismaMock.facebookSchedule.updateMany.mockResolvedValueOnce({ count: 2 })
+    prismaMock.facebookPost.updateMany.mockResolvedValueOnce({ count: 1 })
+
+    const res = await pauseStalePositionFacebookSchedules()
+    expect(res).toEqual({ pausedSchedules: 2 })
+    expect(prismaMock.facebookPost.findMany).toHaveBeenNthCalledWith(2, {
+      where: { positionId: { in: ["pos-dead"] } },
+      select: { id: true },
+    })
+  })
+})
+

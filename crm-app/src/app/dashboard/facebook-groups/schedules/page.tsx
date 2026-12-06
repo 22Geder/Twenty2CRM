@@ -35,6 +35,7 @@ export default function FacebookSchedulesPage() {
   const [schedules, setSchedules] = useState<Schedule[]>([])
   const [loading, setLoading] = useState(true)
   const [busyId, setBusyId] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
   const [filter, setFilter] = useState<Filter>("upcoming")
 
   const load = () => {
@@ -48,12 +49,17 @@ export default function FacebookSchedulesPage() {
 
   const toggleActive = async (id: string, active: boolean) => {
     setBusyId(id)
+    setActionError(null)
     try {
-      await fetch(`/api/facebook/schedules/${id}`, {
+      const res = await fetch(`/api/facebook/schedules/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ active }),
       })
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}))
+        setActionError(errData.error || "עדכון התזמון נכשל")
+      }
       load()
     } finally {
       setBusyId(null)
@@ -128,6 +134,13 @@ export default function FacebookSchedulesPage() {
         ]}
       />
 
+      {actionError && (
+        <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-700">
+          <AlertTriangle className="h-4 w-4 shrink-0" />
+          <span>{actionError}</span>
+        </div>
+      )}
+
       {visible.length === 0 ? (
         <EmptyState icon={Activity} title="אין תזמונים בתצוגה זו" description="צור פרסום חדש - בחירת ״בחר הכל״ תפזר אותו אוטומטית על פני הימים הקרובים." actionHref="/dashboard/facebook-groups/posts/new" actionLabel="פרסום חדש" />
       ) : (
@@ -158,7 +171,19 @@ export default function FacebookSchedulesPage() {
                           <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-[var(--text-muted)]">
                             <span className="flex items-center gap-1"><Users className="h-3 w-3" /> {schedule.groupIds.length} קבוצות</span>
                             {schedule.blockedReason && (
-                              <span className="flex items-center gap-1 text-rose-600"><AlertTriangle className="h-3 w-3" /> {schedule.blockedReason === "SESSION_EXPIRED" ? "החיבור לפייסבוק פג - יש להתחבר מחדש" : "חשד לחסימה - הפרסום הושהה"}</span>
+                              <span
+                                className={cn(
+                                  "flex items-center gap-1",
+                                  schedule.blockedReason === "POSITION_INACTIVE" ? "text-amber-700 font-semibold" : "text-rose-600"
+                                )}
+                              >
+                                <AlertTriangle className="h-3 w-3" />
+                                {schedule.blockedReason === "POSITION_INACTIVE"
+                                  ? "המשרה באופליין — הפרסום נעצר אוטומטית"
+                                  : schedule.blockedReason === "SESSION_EXPIRED"
+                                    ? "החיבור לפייסבוק פג - יש להתחבר מחדש"
+                                    : "חשד לחסימה - הפרסום הושהה"}
+                              </span>
                             )}
                           </p>
                         </div>

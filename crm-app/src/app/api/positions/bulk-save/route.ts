@@ -4,7 +4,8 @@ import { authOptions } from "@/app/api/auth/[...nextauth]/route"
 import { prisma } from "@/lib/prisma"
 import type { ParsedJob } from "@/lib/job-import-parser"
 import { saveParsedJob, type DuplicateHandlingMode } from "@/lib/job-position-save"
-import { syncPositionToWebsite } from "@/lib/twenty2jobs-sync"
+import { pauseFacebookPublishingForPositions } from "@/lib/facebook-publish-board"
+import { syncPositionToWebsite, deactivatePositionOnWebsite } from "@/lib/twenty2jobs-sync"
 
 interface JobSavePayload extends Partial<ParsedJob> {
   title: string
@@ -18,9 +19,16 @@ export interface BulkSaveItemResult {
   error?: string
 }
 
+export interface DeactivatedPositionSummary {
+  id: string
+  title: string
+  location: string | null
+}
+
 // ═══════════════════════════════════════════════════════
 //  POST /api/positions/bulk-save
 //  מקבל מערך של משרות ושומר / מעדכן אותן ב-DB תחת הלקוח הנבחר
+//  ומעביר אוטומטית לאופליין משרות פעילות של הלקוח שלא הופיעו בעדכון
 // ═══════════════════════════════════════════════════════
 export async function POST(request: NextRequest) {
   try {
@@ -36,20 +44,40 @@ export async function POST(request: NextRequest) {
       recruiterId,
       active = false,
       onDuplicate = "update",
+      deactivateMissing,
+      keepActivePositionIds,
     }: {
       jobs?: JobSavePayload[]
       employerId?: string
       recruiterId?: string
       active?: boolean
       onDuplicate?: DuplicateHandlingMode
+      deactivateMissing?: boolean
+      keepActivePositionIds?: unknown
     } = body ?? {}
 
-    if (!Array.isArray(jobs) || jobs.length === 0) {
+    const isActive = Boolean(active)
+    const effectiveDeactivateMissing =
+      typeof deactivateMissing === "boolean" ? deactivateMissing : isActive
+
+    const rawKeepIds = Array.isArray(keepActivePositionIds)
+      ? [
+          ...new Set(
+            keepActivePositionIds
+              .filter((id): id is string => typeof id === "string")
+              .map((id) => id.trim())
+              .filter(Boolean)
+          ),
+        ]
+      : []
+
+    const jobList = Array.isArray(jobs) ? jobs : null
+    if (!jobList || (jobList.length === 0 && (!effectiveDeactivateMissing || rawKeepIds.length === 0))) {
       return NextResponse.json({ error: "יש לספק מערך משרות" }, { status: 400 })
     }
 
-    if (jobs.length > 50) {
-      return NextResponse.json({ error: "מקסימום 50 משרות בפעם אחת" }, { status: 400 })
+    if (jobList.length > 100) {
+      return NextResponse.json({ error: "מקסימום 100 משרות בפעם אחת" }, { status: 400 })
     }
 
     if (!employerId || typeof employerId !== "string") {
@@ -80,9 +108,22 @@ export async function POST(request: NextRequest) {
         ? onDuplicate
         : "update"
 
+    const presentPositionIds = new Set<string>()
+    if (rawKeepIds.length > 0) {
+      const validKeptPositions = await prisma.position
+        .findMany({
+          where: { employerId, id: { in: rawKeepIds } },
+          select: { id: true },
+        })
+        .catch(() => [])
+      for (const kept of validKeptPositions) {
+        presentPositionIds.add(kept.id)
+      }
+    }
+
     const results: BulkSaveItemResult[] = []
 
-    for (const rawJob of jobs) {
+    for (const rawJob of jobList) {
       const title = typeof rawJob?.title === "string" ? rawJob.title.trim() : ""
       if (!title) {
         results.push({ id: "", title: "(ללא שם)", status: "error", error: "חסר שם משרה" })
@@ -118,7 +159,7 @@ export async function POST(request: NextRequest) {
       const saveResult = await saveParsedJob(parsedJob, {
         employerId,
         recruiterId: resolvedRecruiterId,
-        active: Boolean(active),
+        active: isActive,
         onDuplicate: duplicateAction,
       })
 
@@ -132,10 +173,12 @@ export async function POST(request: NextRequest) {
         continue
       }
 
+      presentPositionIds.add(saveResult.id)
+
       if (
         (saveResult.status === "saved" || saveResult.status === "updated") &&
         process.env.TWENTY2JOBS_AUTO_SYNC === "true" &&
-        Boolean(active)
+        isActive
       ) {
         syncPositionToWebsite(saveResult.id).catch((err: unknown) => {
           console.log("Sync warning:", err instanceof Error ? err.message : "unknown")
@@ -154,12 +197,59 @@ export async function POST(request: NextRequest) {
     const duplicates = results.filter((r) => r.status === "duplicate").length
     const failed = results.filter((r) => r.status === "error").length
 
+    // כלל ברזל לבטיחות: אם נשלחו משרות לשמירה וכולן נכשלו, או שאין אף משרה נוכחת תקפה — לא מכבים שום משרה קיימת
+    const allSubmittedFailed = jobList.length > 0 && saved === 0 && updated === 0 && duplicates === 0
+    const shouldDeactivateMissing =
+      effectiveDeactivateMissing && !allSubmittedFailed && presentPositionIds.size > 0
+
+    let deactivatedPositions: DeactivatedPositionSummary[] = []
+    let pausedFacebookSchedules = 0
+
+    if (shouldDeactivateMissing) {
+      const missingActivePositions = await prisma.position.findMany({
+        where: {
+          employerId,
+          active: true,
+          id: { notIn: [...presentPositionIds] },
+        },
+        select: { id: true, title: true, location: true },
+        orderBy: { title: "asc" },
+      })
+
+      if (missingActivePositions.length > 0) {
+        const deactivatedIds = missingActivePositions.map((p) => p.id)
+        await prisma.position.updateMany({
+          where: { id: { in: deactivatedIds } },
+          data: { active: false, closedAt: new Date() },
+        })
+        deactivatedPositions = missingActivePositions
+
+        try {
+          const fbRes = await pauseFacebookPublishingForPositions(deactivatedIds)
+          pausedFacebookSchedules = fbRes.pausedSchedules
+        } catch (fbErr) {
+          console.error("[bulk-save] עצירת תזמוני פייסבוק למשרות שעברו לאופליין נכשלה:", fbErr)
+        }
+
+        if (process.env.TWENTY2JOBS_AUTO_SYNC === "true") {
+          for (const posId of deactivatedIds) {
+            deactivatePositionOnWebsite(posId).catch((err: unknown) => {
+              console.log("Deactivate sync warning:", err instanceof Error ? err.message : "unknown")
+            })
+          }
+        }
+      }
+    }
+
     return NextResponse.json({
       success: true,
       saved,
       updated,
       duplicates,
       failed,
+      deactivated: deactivatedPositions.length,
+      deactivatedPositions,
+      pausedFacebookSchedules,
       results,
     })
   } catch (error) {

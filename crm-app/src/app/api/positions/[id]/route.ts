@@ -3,35 +3,8 @@ import { getServerSession } from "next-auth"
 import { authOptions } from "@/app/api/auth/[...nextauth]/route"
 import { prisma } from "@/lib/prisma"
 import { syncPositionToWebsite, deactivatePositionOnWebsite } from "@/lib/twenty2jobs-sync"
+import { pauseFacebookPublishingForPositions } from "@/lib/facebook-publish-board"
 import { assessMatchingReadiness } from "@/lib/matching-engine"
-
-function generatePositionKeywords(input: string, maxKeywords = 30): string[] {
-  const stopwords = new Set([
-    // Hebrew
-    'של', 'עם', 'על', 'אל', 'את', 'אני', 'אנחנו', 'הוא', 'היא', 'הם', 'הן',
-    'זה', 'זו', 'אלה', 'כמו', 'גם', 'או', 'אם', 'כי', 'אבל', 'יותר', 'פחות',
-    'ניסיון', 'שנים', 'שנה', 'תפקיד', 'תפקידים', 'עבודה', 'משרה', 'משרות',
-    'דרישות', 'אחריות', 'יתרון', 'חובה', 'כולל', 'כוללת', 'מתאים', 'מתאימה',
-    // English
-    'and', 'or', 'the', 'a', 'an', 'to', 'in', 'for', 'with', 'on', 'of', 'as',
-    'experience', 'years', 'year', 'requirements', 'responsibilities', 'role', 'work',
-  ])
-
-  const tokens = (input || '')
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/u)
-    .map(t => t.trim())
-    .filter(t => t.length >= 3 && !stopwords.has(t))
-
-  const counts = new Map<string, number>()
-  for (const tok of tokens) counts.set(tok, (counts.get(tok) || 0) + 1)
-
-  return [...counts.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .map(([t]) => t)
-    .filter((t, idx, arr) => arr.indexOf(t) === idx)
-    .slice(0, maxKeywords)
-}
 
 // GET /api/positions/[id] - קבלת משרה ספציפית
 export async function GET(
@@ -149,24 +122,35 @@ export async function PUT(
       )
     }
 
+    const resolvedClosedAt =
+      closedAt !== undefined
+        ? closedAt
+          ? new Date(closedAt)
+          : null
+        : active === true
+          ? null
+          : active === false && existingPosition.active
+            ? new Date()
+            : undefined
+
     // Build the update data object
-    const updateData: any = {
+    const updateData: Record<string, unknown> = {
       title,
       description,
       requirements,
       location,
       salaryRange,
       employmentType,
-      departmentId: departmentId || null,
+      departmentId: departmentId === undefined ? undefined : departmentId || null,
       employerId,
-      recruiterId: recruiterId || null,
+      recruiterId: recruiterId === undefined ? undefined : recruiterId || null,
       imageUrl,
       active,
       ruTitle,
       ruDescription,
       openings: openings ? parseInt(openings) : undefined,
       priority: priority ? parseInt(priority) : undefined,
-      closedAt: closedAt ? new Date(closedAt) : undefined,
+      closedAt: resolvedClosedAt,
       keywords,
       contactEmail,
       contactName,
@@ -204,9 +188,17 @@ export async function PUT(
       },
     })
 
+    if (!position.active || position.closedAt) {
+      try {
+        await pauseFacebookPublishingForPositions([id])
+      } catch (fbErr) {
+        console.error("[positions/[id]] pauseFacebookPublishing failed:", fbErr)
+      }
+    }
+
     // 🔄 Auto-sync to Twenty2Jobs website (async, don't wait)
     if (process.env.TWENTY2JOBS_AUTO_SYNC === 'true') {
-      if (position.active) {
+      if (position.active && !position.closedAt) {
         syncPositionToWebsite(id).catch(err => console.log('Sync warning:', err.message))
       } else {
         deactivatePositionOnWebsite(id).catch(err => console.log('Deactivate warning:', err.message))
@@ -221,6 +213,13 @@ export async function PUT(
       { status: 500 }
     )
   }
+}
+
+export async function PATCH(
+  request: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  return PUT(request, context)
 }
 
 // DELETE /api/positions/[id] - מחיקת משרה
@@ -274,6 +273,16 @@ export async function DELETE(
     await prisma.position.delete({
       where: { id },
     })
+
+    try {
+      await pauseFacebookPublishingForPositions([id])
+    } catch (fbErr) {
+      console.error("[positions/[id]] pauseFacebookPublishing on delete failed:", fbErr)
+    }
+
+    if (process.env.TWENTY2JOBS_AUTO_SYNC === 'true') {
+      deactivatePositionOnWebsite(id).catch(err => console.log('Deactivate warning:', err.message))
+    }
 
     return NextResponse.json({ message: "Position deleted successfully" })
   } catch (error) {

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 import { requireApiUser } from "@/lib/api-authorization"
-import { buildBoard } from "@/lib/facebook-publish-board"
+import { buildBoard, pauseStalePositionFacebookSchedules } from "@/lib/facebook-publish-board"
 
 const headers = { "Cache-Control": "private, no-store" }
 
@@ -10,6 +10,7 @@ export async function GET() {
   if ("response" in authorization) return authorization.response
 
   try {
+    await pauseStalePositionFacebookSchedules().catch(() => {})
     const board = await buildBoard(authorization.user.id)
     return NextResponse.json(board, { headers })
   } catch {

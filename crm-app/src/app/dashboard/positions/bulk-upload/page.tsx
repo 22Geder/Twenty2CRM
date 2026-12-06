@@ -31,6 +31,8 @@ import {
   Circle,
   ChevronsUpDown,
   Wallet,
+  PowerOff,
+  RefreshCw,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -124,6 +126,9 @@ interface SaveSummary {
   updated: number
   duplicates: number
   failed: number
+  deactivated: number
+  deactivatedPositions: Array<{ id: string; title: string; location?: string | null }>
+  pausedFacebookSchedules: number
 }
 
 interface EmployerPositionBrief {
@@ -245,6 +250,7 @@ function BulkPositionsContent() {
   const [isLoadingEmployers, setIsLoadingEmployers] = useState(true)
   const [selectedEmployerId, setSelectedEmployerId] = useState(initialEmployerParam)
   const [activeMode, setActiveMode] = useState(true)
+  const [deactivateMissing, setDeactivateMissing] = useState(true)
   const [singleBlock, setSingleBlock] = useState(false)
   const [isParsing, setIsParsing] = useState(false)
   const [parseError, setParseError] = useState('')
@@ -255,6 +261,7 @@ function BulkPositionsContent() {
 
   // Step 2 state
   const [jobs, setJobs] = useState<JobCard[]>([])
+  const [employerActivePositions, setEmployerActivePositions] = useState<EmployerPositionBrief[]>([])
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set())
   const [reviewFilter, setReviewFilter] = useState<ReviewFilter>('all')
   const [reviewSearch, setReviewSearch] = useState('')
@@ -317,12 +324,15 @@ function BulkPositionsContent() {
         ? empData.positions
         : []
 
+      const sortedPositions = [...existingPositions].sort((a, b) => Number(b.active) - Number(a.active))
+      setEmployerActivePositions(sortedPositions.filter((pos) => pos.active))
+
       setJobs((prev) =>
         prev.map((card) => {
           const merged = { ...card.parsed, ...(card.editData || {}) }
           const titleNorm = (merged.title || '').trim().toLowerCase()
           const locNorm = (merged.location || '').trim().toLowerCase()
-          const match = existingPositions.find((pos) => {
+          const match = sortedPositions.find((pos) => {
             const posTitle = (pos.title || '').trim().toLowerCase()
             const posLoc = (pos.location || '').trim().toLowerCase()
             return posTitle === titleNorm && posLoc === locNorm
@@ -475,6 +485,10 @@ function BulkPositionsContent() {
         setParseWarnings(data.warnings)
       }
 
+      setEmployerActivePositions(
+        Array.isArray(data.employerActivePositions) ? data.employerActivePositions : []
+      )
+
       const cards: JobCard[] = (data.jobs || []).map((j: ParsedJob, idx: number) => ({
         id: `job-${idx}-${Date.now()}`,
         parsed: j,
@@ -579,6 +593,7 @@ function BulkPositionsContent() {
         tags: mergedTags,
         suggestedTags: mergedSuggested,
         originalText: [d1.originalText, d2.originalText].filter(Boolean).join('\n\n'),
+        duplicate: d1.duplicate || d2.duplicate || null,
       }
 
       const nextList = [...prev]
@@ -618,6 +633,8 @@ function BulkPositionsContent() {
   const resetForMoreUploads = () => {
     setStep('input')
     setJobs([])
+    setEmployerActivePositions([])
+    setDeactivateMissing(true)
     setExpandedIds(new Set())
     setReviewFilter('all')
     setReviewSearch('')
@@ -628,6 +645,23 @@ function BulkPositionsContent() {
     setParseError('')
     setParseWarnings([])
   }
+
+  // משרות קיימות של הלקוח שמופיעות בקובץ העדכון (גם אם המגייס סימן אותן בדילוג כי הן כפולות) — לא יעברו לאופליין
+  const keepActivePositionIds = useMemo(() => {
+    const ids = new Set<string>()
+    for (const j of jobs) {
+      if (j.parsed.duplicate?.id) {
+        ids.add(j.parsed.duplicate.id)
+      }
+    }
+    return Array.from(ids)
+  }, [jobs])
+
+  // משרות פעילות קיימות של הלקוח שאינן מופיעות בעדכון ולכן יעברו לאופליין בשמירת סנכרון מלא
+  const positionsToDeactivate = useMemo(() => {
+    const keepSet = new Set(keepActivePositionIds)
+    return employerActivePositions.filter((pos) => pos.active && !keepSet.has(pos.id))
+  }, [employerActivePositions, keepActivePositionIds])
 
   // ── שמירה / עדכון ב-DB ──────────────────────────────────
   const handleSave = async () => {
@@ -640,7 +674,13 @@ function BulkPositionsContent() {
     const toSave = jobs.filter(
       (j) => (j.status === 'confirmed' || j.status === 'pending') && j.duplicateAction !== 'skip'
     )
-    if (toSave.length === 0) {
+    const canSyncOfflineOnly =
+      activeMode &&
+      deactivateMissing &&
+      keepActivePositionIds.length > 0 &&
+      positionsToDeactivate.length > 0
+
+    if (toSave.length === 0 && !canSyncOfflineOnly) {
       setSaveError('אין משרות פעילות לשמירה — אשרו או שחזרו לפחות משרה אחת שאינה בדילוג')
       return
     }
@@ -662,6 +702,8 @@ function BulkPositionsContent() {
           employerId: selectedEmployerId,
           active: activeMode,
           onDuplicate: 'update',
+          deactivateMissing: activeMode ? deactivateMissing : false,
+          keepActivePositionIds,
         }),
       })
 
@@ -696,6 +738,9 @@ function BulkPositionsContent() {
         updated: Number(data.updated || 0),
         duplicates: Number(data.duplicates || 0),
         failed: Number(data.failed || 0),
+        deactivated: Number(data.deactivated || 0),
+        deactivatedPositions: Array.isArray(data.deactivatedPositions) ? data.deactivatedPositions : [],
+        pausedFacebookSchedules: Number(data.pausedFacebookSchedules || 0),
       })
       setStep('done')
     } catch {
@@ -802,6 +847,9 @@ function BulkPositionsContent() {
   const updatedCount = saveResults?.updated ?? 0
   const duplicateSkippedCount = saveResults?.duplicates ?? 0
   const failedCount = saveResults?.failed ?? 0
+  const deactivatedCount = saveResults?.deactivated ?? 0
+  const deactivatedPositionsList = saveResults?.deactivatedPositions ?? []
+  const pausedFacebookSchedulesCount = saveResults?.pausedFacebookSchedules ?? 0
 
   const stepIndex = step === 'input' ? 1 : step === 'review' ? 2 : 3
 
@@ -979,6 +1027,52 @@ function BulkPositionsContent() {
                     : 'המשרות יישמרו כטיוטה פנימית ללא הפעלה במנוע ההתאמות.'}
                 </p>
               </div>
+
+              {/* Segmented: סנכרון משרות חסרות של הלקוח (כאשר שומרים כפעילות) */}
+              {activeMode && (
+                <div className="space-y-2">
+                  <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    סנכרון מול משרות קיימות של הלקוח
+                  </span>
+                  <div
+                    role="radiogroup"
+                    aria-label="סנכרון מול משרות קיימות של הלקוח"
+                    className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 p-1"
+                  >
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={deactivateMissing}
+                      onClick={() => setDeactivateMissing(true)}
+                      className={`min-h-11 rounded-lg px-2.5 text-xs font-semibold transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600/40 ${
+                        deactivateMissing
+                          ? 'bg-white dark:bg-slate-900 text-teal-900 dark:text-teal-200 shadow-xs border border-slate-200/80 dark:border-slate-700'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      סנכרון מלא (חסרות לאופליין)
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={!deactivateMissing}
+                      onClick={() => setDeactivateMissing(false)}
+                      className={`min-h-11 rounded-lg px-2.5 text-xs font-semibold transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600/40 ${
+                        !deactivateMissing
+                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs border border-slate-200/80 dark:border-slate-700'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      הוספה ועדכון בלבד
+                    </button>
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                    {deactivateMissing
+                      ? 'משרות של הלקוח שלא מופיעות בעדכון יעברו לאופליין ויוסרו מפרסום בקבוצות פייסבוק.'
+                      : 'משאיר משרות פעילות קיימות של הלקוח ללא שינוי.'}
+                  </p>
+                </div>
+              )}
 
               {/* Segmented: אופן קריאת המסמך */}
               <div className="space-y-2">
@@ -1384,6 +1478,86 @@ function BulkPositionsContent() {
                   <span>{warning}</span>
                 </div>
               ))}
+            </div>
+          )}
+
+          {/* כרטיס שקיפות סנכרון משרות קיימות של הלקוח */}
+          {activeMode && deactivateMissing && positionsToDeactivate.length > 0 && (
+            <section className="rounded-2xl border border-amber-200/90 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 p-4 space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-800 flex items-center justify-center shrink-0">
+                    <PowerOff className="w-4 h-4 text-amber-700 dark:text-amber-400" />
+                  </div>
+                  <div className="space-y-0.5 min-w-0">
+                    <p className="text-sm font-semibold text-amber-950 dark:text-amber-100 tabular-nums">
+                      {positionsToDeactivate.length} משרות פעילות של הלקוח לא נמצאות בעדכון ויעברו לאופליין
+                    </p>
+                    <p className="text-xs text-amber-900/80 dark:text-amber-200/80">
+                      בעת השמירה הן ייסגרו להתאמת מועמדים ויוסרו אוטומטית מלוח הפרסום והתזמונים בקבוצות פייסבוק.
+                    </p>
+                  </div>
+                </div>
+
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setDeactivateMissing(false)}
+                  className="min-h-9 rounded-xl border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 text-amber-900 dark:text-amber-200 hover:bg-amber-100/50 text-xs font-semibold px-3.5 shrink-0 motion-reduce:transition-none"
+                >
+                  עבור להוספה בלבד
+                </Button>
+              </div>
+
+              <details className="group rounded-xl border border-amber-200/80 dark:border-amber-800/80 bg-white/80 dark:bg-slate-900/70 px-3.5 py-2.5 text-xs">
+                <summary className="cursor-pointer font-semibold text-amber-900 dark:text-amber-200 flex items-center justify-between gap-2 list-none select-none tabular-nums">
+                  <span>צפייה במשרות שיעברו לאופליין ({positionsToDeactivate.length})</span>
+                  <ChevronDown className="w-4 h-4 text-amber-700 dark:text-amber-400 transition-transform group-open:rotate-180 motion-reduce:transition-none shrink-0" />
+                </summary>
+                <ul className="mt-2.5 pt-2.5 border-t border-amber-100 dark:border-amber-900/60 divide-y divide-slate-100 dark:divide-slate-800 max-h-48 overflow-y-auto">
+                  {positionsToDeactivate.map((pos) => (
+                    <li key={pos.id} className="py-1.5 flex items-center justify-between gap-3 text-slate-700 dark:text-slate-200">
+                      <span className="font-semibold truncate">{pos.title}</span>
+                      {pos.location && (
+                        <span className="inline-flex items-center gap-1 text-slate-500 dark:text-slate-400 shrink-0">
+                          <MapPin className="w-3 h-3" />
+                          <span>{pos.location}</span>
+                        </span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            </section>
+          )}
+
+          {activeMode && deactivateMissing && positionsToDeactivate.length === 0 && employerActivePositions.length > 0 && (
+            <div className="rounded-2xl border border-emerald-200/80 dark:border-emerald-800 bg-emerald-50/60 dark:bg-emerald-950/30 px-4 py-3 flex items-center justify-between gap-3 flex-wrap text-xs text-emerald-900 dark:text-emerald-200">
+              <div className="flex items-center gap-2 font-semibold tabular-nums">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span>
+                  כל המשרות הפעילות הקיימות של הלקוח ({employerActivePositions.length}) נמצאות בעדכון — אף משרה לא תעבור לאופליין.
+                </span>
+              </div>
+            </div>
+          )}
+
+          {activeMode && !deactivateMissing && employerActivePositions.length > 0 && (
+            <div className="rounded-2xl border border-slate-200/80 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs shadow-xs">
+              <div className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
+                <RefreshCw className="w-4 h-4 text-slate-400 shrink-0" />
+                <span>
+                  מצב <span className="font-semibold text-slate-900 dark:text-slate-100">הוספה ועדכון בלבד</span> — משרות פעילות קיימות של הלקוח שלא הופיעו בקובץ יישארו פעילות.
+                </span>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setDeactivateMissing(true)}
+                className="min-h-9 rounded-xl border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-teal-800 dark:text-teal-300 hover:bg-slate-50 text-xs font-semibold px-3.5 shrink-0 motion-reduce:transition-none"
+              >
+                הפעל סנכרון מלא
+              </Button>
             </div>
           )}
 
@@ -2169,6 +2343,14 @@ function BulkPositionsContent() {
                 <span className="text-sky-700 dark:text-sky-400 font-semibold">
                   {existingToUpdateCount} קיימות יעודכנו
                 </span>
+                {activeMode && deactivateMissing && positionsToDeactivate.length > 0 && (
+                  <>
+                    <span>·</span>
+                    <span className="text-amber-700 dark:text-amber-400 font-semibold tabular-nums">
+                      {positionsToDeactivate.length} יעברו לאופליין
+                    </span>
+                  </>
+                )}
                 {skippedCount > 0 && (
                   <>
                     <span>·</span>
@@ -2181,7 +2363,17 @@ function BulkPositionsContent() {
             <Button
               type="button"
               onClick={handleSave}
-              disabled={isSaving || confirmedCount === 0 || !selectedEmployerId}
+              disabled={
+                isSaving ||
+                !selectedEmployerId ||
+                (confirmedCount === 0 &&
+                  !(
+                    activeMode &&
+                    deactivateMissing &&
+                    keepActivePositionIds.length > 0 &&
+                    positionsToDeactivate.length > 0
+                  ))
+              }
               className="min-h-12 px-7 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-semibold text-sm gap-2 tabular-nums motion-reduce:transition-none disabled:opacity-50"
             >
               {isSaving ? (
@@ -2226,8 +2418,8 @@ function BulkPositionsContent() {
           <div
             className={`grid gap-3 ${
               duplicateSkippedCount > 0 || failedCount > 0
-                ? 'grid-cols-1 sm:grid-cols-3'
-                : 'grid-cols-1 sm:grid-cols-2'
+                ? 'grid-cols-2 sm:grid-cols-4'
+                : 'grid-cols-1 sm:grid-cols-3'
             }`}
           >
             <div className="rounded-2xl border border-emerald-200/80 dark:border-emerald-800 bg-emerald-50/50 dark:bg-emerald-950/30 p-4">
@@ -2248,6 +2440,15 @@ function BulkPositionsContent() {
               </div>
             </div>
 
+            <div className="rounded-2xl border border-amber-200/80 dark:border-amber-800 bg-amber-50/50 dark:bg-amber-950/30 p-4">
+              <div className="text-3xl font-semibold tabular-nums text-amber-700 dark:text-amber-400">
+                {deactivatedCount}
+              </div>
+              <div className="text-xs font-semibold text-amber-900 dark:text-amber-200 mt-1">
+                הועברו לאופליין
+              </div>
+            </div>
+
             {(duplicateSkippedCount > 0 || failedCount > 0) && (
               <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-4">
                 <div
@@ -2265,6 +2466,45 @@ function BulkPositionsContent() {
               </div>
             )}
           </div>
+
+          {/* פירוט משרות שהועברו לאופליין והוסרו מלוח פייסבוק */}
+          {(deactivatedPositionsList.length > 0 || pausedFacebookSchedulesCount > 0) && (
+            <div className="rounded-2xl border border-amber-200/80 dark:border-amber-800 bg-amber-50/50 dark:bg-amber-950/20 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-amber-950 dark:text-amber-100">
+                  <PowerOff className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
+                  <span>משרות שהועברו לאופליין והוסרו מלוח הפרסום בקבוצות פייסבוק</span>
+                </div>
+                {pausedFacebookSchedulesCount > 0 && (
+                  <span className="rounded-full bg-amber-100 dark:bg-amber-900/60 px-2.5 py-0.5 text-xs font-semibold text-amber-900 dark:text-amber-200 tabular-nums">
+                    {pausedFacebookSchedulesCount} תזמוני פייסבוק נעצרו
+                  </span>
+                )}
+              </div>
+
+              {deactivatedPositionsList.length > 0 && (
+                <ul className="divide-y divide-amber-200/60 dark:divide-amber-800/60 max-h-44 overflow-y-auto text-xs">
+                  {deactivatedPositionsList.map((pos) => (
+                    <li key={pos.id} className="py-2 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                          {pos.title}
+                        </span>
+                        {pos.location && (
+                          <span className="text-slate-500 dark:text-slate-400 shrink-0">
+                            · {pos.location}
+                          </span>
+                        )}
+                      </div>
+                      <span className="rounded-full bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-800 px-2.5 py-0.5 text-amber-800 dark:text-amber-300 font-semibold shrink-0">
+                        באופליין · הוסר מפייסבוק
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
 
           {/* רשימת המשרות שנשמרו / עודכנו */}
           {jobs.some((j) => j.status === 'saved' || j.status === 'updated' || j.status === 'error') && (

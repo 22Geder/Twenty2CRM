@@ -1,41 +1,74 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { useRouter, useParams } from "next/navigation"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import { 
-  Save, 
-  X, 
-  MapPin, 
-  Building2, 
+import {
+  MapPin,
+  Building2,
   Users,
   Edit,
   Trash2,
-  Calendar,
   DollarSign,
   Tag,
-  Facebook
+  Facebook,
 } from "lucide-react"
 import Link from "next/link"
 import { MatchingCandidatesSidebar } from "@/components/matching-candidates-sidebar"
+
+interface PositionApplicationItem {
+  id: string
+  status: string
+  appliedAt?: string | null
+  candidate?: {
+    id: string
+    name: string
+    email?: string | null
+  } | null
+}
+
+interface PositionTagItem {
+  id: string
+  name: string
+  color?: string | null
+}
+
+interface PositionDetailsData {
+  id: string
+  title: string
+  description?: string | null
+  requirements?: string | null
+  location?: string | null
+  salaryRange?: string | null
+  benefits?: string | null
+  workHours?: string | null
+  employmentType?: string | null
+  openings?: number
+  active: boolean
+  closedAt?: string | null
+  ruTitle?: string | null
+  ruDescription?: string | null
+  createdAt?: string | null
+  employer?: { id: string; name: string } | null
+  department?: { id: string; name: string } | null
+  recruiter?: { id: string; name: string; email?: string | null } | null
+  applications?: PositionApplicationItem[]
+  tags?: PositionTagItem[]
+  interviews?: Array<{ id: string }>
+  _count?: { interviews?: number }
+}
 
 export default function PositionDetailsPage() {
   const router = useRouter()
   const params = useParams()
   const positionId = params.id as string
-  const [position, setPosition] = useState<any>(null)
+  const [position, setPosition] = useState<PositionDetailsData | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
 
-  useEffect(() => {
-    if (positionId) {
-      fetchPosition()
-    }
-  }, [positionId])
-
-  const fetchPosition = async () => {
+  const fetchPosition = useCallback(async () => {
     try {
       const response = await fetch(`/api/positions/${positionId}`)
       if (!response.ok) {
@@ -50,14 +83,20 @@ export default function PositionDetailsPage() {
       if (!data || typeof data !== "object") {
         throw new Error("תגובה לא תקינה מהשרת")
       }
-      setPosition(data)
-    } catch (err: any) {
+      setPosition(data as PositionDetailsData)
+    } catch (err: unknown) {
       console.error("fetchPosition error:", err)
-      setError(err.message)
+      setError(err instanceof Error ? err.message : "שגיאה בטעינת המשרה")
     } finally {
       setLoading(false)
     }
-  }
+  }, [positionId])
+
+  useEffect(() => {
+    if (positionId) {
+      fetchPosition()
+    }
+  }, [positionId, fetchPosition])
 
   const handleDelete = async () => {
     if (!confirm("האם אתה בטוח שברצונך למחוק את המשרה? פעולה זו לא ניתנת לביטול.")) {
@@ -93,12 +132,13 @@ export default function PositionDetailsPage() {
       }
 
       router.push("/dashboard/positions")
-    } catch (err: any) {
-      setError(err.message)
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "שגיאה במחיקת המשרה")
     }
   }
 
   const toggleActive = async () => {
+    if (!position) return
     try {
       const response = await fetch(`/api/positions/${positionId}`, {
         method: "PUT",
@@ -115,8 +155,8 @@ export default function PositionDetailsPage() {
       }
 
       await fetchPosition()
-    } catch (err: any) {
-      setError(err.message)
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "שגיאה בעדכון המשרה")
     }
   }
 
@@ -146,7 +186,7 @@ export default function PositionDetailsPage() {
     )
   }
 
-  const applicationsByStatus = position.applications?.reduce((acc: any, app: any) => {
+  const applicationsByStatus = position.applications?.reduce<Record<string, number>>((acc, app) => {
     acc[app.status] = (acc[app.status] || 0) + 1
     return acc
   }, {})
@@ -157,12 +197,12 @@ export default function PositionDetailsPage() {
       <MatchingCandidatesSidebar 
         positionId={positionId} 
         positionTitle={position.title}
-        positionLocation={position.location}
-        positionDescription={position.description}
-        positionRequirements={position.requirements}
-        positionSalary={position.salaryRange}
-        positionBenefits={position.benefits}
-        positionWorkHours={position.workHours}
+        positionLocation={position.location ?? undefined}
+        positionDescription={position.description ?? undefined}
+        positionRequirements={position.requirements ?? undefined}
+        positionSalary={position.salaryRange ?? undefined}
+        positionBenefits={position.benefits ?? undefined}
+        positionWorkHours={position.workHours ?? undefined}
         employerName={position.employer?.name}
       />
       
@@ -179,16 +219,23 @@ export default function PositionDetailsPage() {
               {position.employer?.name || "ללא מעסיק"} • {position.location || "מיקום לא צוין"}
             </p>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button variant="outline" onClick={toggleActive}>
               {position.active ? "הפוך לטיוטה" : "הפעל משרה"}
             </Button>
-            <Link href={`/dashboard/facebook-groups/posts/new?positionId=${positionId}`}>
-              <Button variant="outline">
-                <Facebook className="ml-2 h-4 w-4" />
-                פרסם בקבוצות פייסבוק
-              </Button>
-            </Link>
+            {position.active && !position.closedAt ? (
+              <Link href={`/dashboard/facebook-groups/posts/new?positionId=${positionId}`}>
+                <Button variant="outline">
+                  <Facebook className="me-2 h-4 w-4" />
+                  פרסם בקבוצות פייסבוק
+                </Button>
+              </Link>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-500">
+                <Facebook className="h-3.5 w-3.5 text-slate-400" />
+                באופליין — מוסתרת מפייסבוק
+              </span>
+            )}
             <Link href={`/dashboard/positions/${positionId}/edit`}>
               <Button variant="outline">
                 <Edit className="ml-2 h-4 w-4" />
@@ -267,7 +314,10 @@ export default function PositionDetailsPage() {
               </CardHeader>
               <CardContent>
                 <div className="space-y-3">
-                  {position.applications.slice(0, 5).filter((app: any) => app.candidate).map((app: any) => (
+                  {position.applications
+                    .slice(0, 5)
+                    .filter((app): app is PositionApplicationItem & { candidate: NonNullable<PositionApplicationItem["candidate"]> } => Boolean(app.candidate))
+                    .map((app) => (
                     <div key={app.id} className="flex items-center justify-between p-3 border rounded-lg">
                       <div>
                         <Link
@@ -383,7 +433,7 @@ export default function PositionDetailsPage() {
             <CardContent>
               {position.tags && position.tags.length > 0 ? (
                 <div className="flex flex-wrap gap-2">
-                  {position.tags.map((tag: any) => (
+                  {position.tags.map((tag) => (
                     <Badge 
                       key={tag.id} 
                       variant="outline"
@@ -402,7 +452,7 @@ export default function PositionDetailsPage() {
               )}
               <Link href={`/dashboard/positions/${positionId}/edit`} className="mt-3 block">
                 <Button variant="outline" size="sm" className="w-full">
-                  <Edit className="ml-2 h-3 w-3" />
+                  <Edit className="me-2 h-3 w-3" />
                   ערוך תיוגים
                 </Button>
               </Link>
@@ -415,7 +465,7 @@ export default function PositionDetailsPage() {
             </CardHeader>
             <CardContent className="space-y-3">
               <div>
-                <p className="text-sm text-muted-foreground">סה"כ מועמדויות</p>
+                <p className="text-sm text-muted-foreground">סה״כ מועמדויות</p>
                 <p className="text-2xl font-bold">{position.applications?.length || 0}</p>
               </div>
               <div>
@@ -426,7 +476,7 @@ export default function PositionDetailsPage() {
                 <div>
                   <p className="text-sm text-muted-foreground mb-2">פילוח לפי סטטוס</p>
                   <div className="space-y-1">
-                    {Object.entries(applicationsByStatus).map(([status, count]: [string, any]) => (
+                    {Object.entries(applicationsByStatus).map(([status, count]) => (
                       <div key={status} className="flex justify-between text-sm">
                         <span>{status}</span>
                         <span className="font-semibold">{count}</span>

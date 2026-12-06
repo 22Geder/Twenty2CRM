@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma"
 import { isRateLimited } from "@/lib/facebook-rate-limit"
 import { resolveTargetGroupIds, createBatchedSchedules } from "@/lib/facebook-schedule-create"
 import { describeBatchPlan } from "@/lib/facebook-limits"
+import { isPositionActiveForFacebook, pauseFacebookPublishingForPositions } from "@/lib/facebook-publish-board"
 
 const headers = { "Cache-Control": "private, no-store" }
 
@@ -77,6 +78,14 @@ export async function POST(request: NextRequest) {
 
     const post = await prisma.facebookPost.findFirst({ where: { id: data.postId, createdById: authorization.user.id } })
     if (!post) return NextResponse.json({ error: "פוסט לא נמצא" }, { status: 404, headers })
+
+    if (post.positionId && !(await isPositionActiveForFacebook(post.positionId))) {
+      await pauseFacebookPublishingForPositions([post.positionId]).catch(() => {})
+      return NextResponse.json(
+        { error: "המשרה עברה לאופליין ולא ניתן לתזמן פרסום עבורה בקבוצות פייסבוק" },
+        { status: 409, headers }
+      )
+    }
 
     const resolved = await resolveTargetGroupIds(authorization.user.id, { groupIds: data.groupIds, groupTemplateId: data.groupTemplateId })
     if ("error" in resolved) return NextResponse.json({ error: resolved.error }, { status: resolved.status, headers })

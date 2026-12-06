@@ -206,18 +206,65 @@ describe("saveParsedJob", () => {
     const result = await saveParsedJob(baseJob(), { employerId: "emp-1" })
     expect(result).toEqual({ status: "error", error: "שמירת המשרה נכשלה" })
   })
+  it("onDuplicate='update' עם active=true מאפס closedAt=null כדי להחזיר משרה מאופליין לפעילות", async () => {
+    prismaMock.position.findFirst.mockResolvedValue({ id: "offline-pos-1", title: "נהג מונית", active: false })
+    prismaMock.position.findUnique.mockResolvedValue({
+      id: "offline-pos-1",
+      title: "נהג מונית",
+      location: "חיפה",
+      openings: 1,
+      recruiterId: "user-1",
+      active: false,
+      tags: [],
+    })
+
+    await saveParsedJob(baseJob(), {
+      employerId: "emp-1",
+      active: true,
+      onDuplicate: "update",
+    })
+
+    const updateCall = prismaMock.position.update.mock.calls[0][0]
+    expect(updateCall.data.active).toBe(true)
+    expect(updateCall.data.closedAt).toBeNull()
+  })
+
+  it("onDuplicate='update' עם active=false על משרה פעילה מגדיר closedAt", async () => {
+    prismaMock.position.findFirst.mockResolvedValue({ id: "active-pos-1", title: "נהג מונית", active: true })
+    prismaMock.position.findUnique.mockResolvedValue({
+      id: "active-pos-1",
+      title: "נהג מונית",
+      location: "חיפה",
+      openings: 1,
+      recruiterId: "user-1",
+      active: true,
+      tags: [],
+    })
+
+    await saveParsedJob(baseJob(), {
+      employerId: "emp-1",
+      active: false,
+      onDuplicate: "update",
+    })
+
+    const updateCall = prismaMock.position.update.mock.calls[0][0]
+    expect(updateCall.data.active).toBe(false)
+    expect(updateCall.data.closedAt).toBeInstanceOf(Date)
+  })
 })
 
 describe("findDuplicatePosition", () => {
   beforeEach(() => vi.resetAllMocks())
 
-  it("מחפש לפי מעסיק ושם משרה ללא רגישות לאותיות", async () => {
+  it("מחפש לפי מעסיק ושם משרה ללא רגישות לאותיות ומתעדף משרה פעילה ועדכנית (orderBy)", async () => {
     prismaMock.position.findFirst.mockResolvedValue(null)
     await findDuplicatePosition("emp-1", " נהג מונית ", "חיפה")
-    expect(prismaMock.position.findFirst.mock.calls[0][0].where).toMatchObject({
+    const callArg = prismaMock.position.findFirst.mock.calls[0][0]
+    expect(callArg.where).toMatchObject({
       employerId: "emp-1",
       title: { equals: "נהג מונית", mode: "insensitive" },
       location: { equals: "חיפה", mode: "insensitive" },
     })
+    expect(callArg.orderBy).toEqual([{ active: "desc" }, { updatedAt: "desc" }])
   })
 })

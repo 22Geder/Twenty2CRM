@@ -121,6 +121,16 @@ export async function POST(request: NextRequest) {
 
     const cleanEmployerId = typeof employerId === "string" && employerId.trim() ? employerId.trim() : ""
 
+    const employerActivePositions = cleanEmployerId
+      ? await prisma.position
+          .findMany({
+            where: { employerId: cleanEmployerId, active: true },
+            select: { id: true, title: true, location: true, active: true },
+            orderBy: { title: "asc" },
+          })
+          .catch(() => [])
+      : []
+
     const enrichedJobs: BulkParsedJobResponse[] = []
     for (const job of parseResult.jobs) {
       let duplicate: { id: string; title: string; active: boolean } | null = null
@@ -141,6 +151,7 @@ export async function POST(request: NextRequest) {
       detectedBlocks: parseResult.detectedBlocks,
       warnings: parseResult.warnings,
       jobs: enrichedJobs,
+      employerActivePositions,
     })
   } catch (error) {
     console.error("bulk-parse error:", error)

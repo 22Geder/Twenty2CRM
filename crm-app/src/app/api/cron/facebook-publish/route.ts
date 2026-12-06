@@ -7,7 +7,7 @@ import { launchFacebookBrowser, createFacebookContext, publishPostToGroup, scrap
 import { ensureRecruiterPhoneInPost } from "@/lib/facebook-job-post"
 import { CLIENT_POST_SOURCE, ensureClientPhoneInPost } from "@/lib/facebook-client-post"
 import { clampDailyLimit, clampGroupsPerRun, DEFAULT_DELAY_MIN_SECONDS, DEFAULT_DELAY_MAX_SECONDS, CONTINUOUS_PUBLISH_MINUTES, REST_BREAK_MINUTES, isWithinPublishWindow, nextPublishWindowStart, PUBLISH_WINDOW_START_HOUR, PUBLISH_WINDOW_END_HOUR, START_JITTER_MIN_SECONDS, START_JITTER_MAX_SECONDS } from "@/lib/facebook-limits"
-import { runAutopilot } from "@/lib/facebook-publish-board"
+import { runAutopilot, isPositionActiveForFacebook, pauseFacebookPublishingForPositions } from "@/lib/facebook-publish-board"
 
 // Force Node.js runtime (not Edge) - נדרש ל-Playwright ול-Prisma.
 export const runtime = "nodejs"
@@ -107,6 +107,21 @@ export async function GET(request: NextRequest) {
     include: { post: true },
   }
   let schedule = await prisma.facebookSchedule.findFirst(dueScheduleQuery)
+  let pausedInactiveSchedules = 0
+  let guardChecks = 0
+  while (schedule && schedule.post?.positionId && guardChecks < 20) {
+    guardChecks++
+    const activeForFb = await isPositionActiveForFacebook(schedule.post.positionId)
+    if (activeForFb) break
+    await pauseFacebookPublishingForPositions([schedule.post.positionId]).catch(() => {})
+    await prisma.facebookSchedule.update({
+      where: { id: schedule.id },
+      data: { active: false, status: "PAUSED", blockedReason: "POSITION_INACTIVE" },
+    }).catch(() => {})
+    pausedInactiveSchedules++
+    schedule = await prisma.facebookSchedule.findFirst(dueScheduleQuery)
+  }
+
   let autopilot: Awaited<ReturnType<typeof runAutopilot>> | null = null
   if (!schedule) {
     // אין עבודה ידנית שממתינה - הטייס האוטומטי בוחר את המשרה הבאה מהלוח (חדשות קודם) ומתזמן אותה "עכשיו"
@@ -115,13 +130,30 @@ export async function GET(request: NextRequest) {
       if (autopilot.enqueued) {
         console.log(`📘 Facebook autopilot: queued "${autopilot.title}" to ${autopilot.groupCount} groups`)
         schedule = await prisma.facebookSchedule.findFirst(dueScheduleQuery)
+        if (schedule?.post?.positionId && !(await isPositionActiveForFacebook(schedule.post.positionId))) {
+          await pauseFacebookPublishingForPositions([schedule.post.positionId]).catch(() => {})
+          await prisma.facebookSchedule.update({
+            where: { id: schedule.id },
+            data: { active: false, status: "PAUSED", blockedReason: "POSITION_INACTIVE" },
+          }).catch(() => {})
+          pausedInactiveSchedules++
+          schedule = null
+        }
       }
     } catch (error) {
       console.error("[cron/facebook-publish] Autopilot failed:", error instanceof Error ? error.message : "unknown")
     }
   }
   if (!schedule) {
-    return NextResponse.json({ skipped: true, reason: "NO_SCHEDULE_DUE", autopilot }, { headers })
+    return NextResponse.json(
+      {
+        skipped: true,
+        reason: pausedInactiveSchedules > 0 ? "POSITION_INACTIVE" : "NO_SCHEDULE_DUE",
+        pausedInactiveSchedules,
+        autopilot,
+      },
+      { headers }
+    )
   }
 
   await prisma.facebookAccount.update({ where: { id: account.id }, data: { isPublishing: true, publishingLockedAt: new Date() } })

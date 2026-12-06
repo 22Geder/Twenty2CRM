@@ -3,6 +3,7 @@ import { z } from "zod"
 import { requireApiUser } from "@/lib/api-authorization"
 import { prisma } from "@/lib/prisma"
 import { isRateLimited } from "@/lib/facebook-rate-limit"
+import { isPositionActiveForFacebook } from "@/lib/facebook-publish-board"
 
 const headers = { "Cache-Control": "private, no-store" }
 
@@ -11,6 +12,7 @@ const createSchema = z.object({
   originalContent: z.string().trim().min(1).max(10_000),
   mediaUrls: z.array(z.string().url()).max(10).optional(),
   sourceTemplateId: z.string().uuid().optional(),
+  positionId: z.string().trim().min(1).max(100).optional(),
 })
 
 function serialize(post: { mediaUrls: string | null; [key: string]: unknown }) {
@@ -45,12 +47,23 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "נתונים לא תקינים" }, { status: 400, headers })
     }
 
+    if (parsed.data.positionId) {
+      const activeForFb = await isPositionActiveForFacebook(parsed.data.positionId)
+      if (!activeForFb) {
+        return NextResponse.json(
+          { error: "לא ניתן ליצור פוסט לפרסום עבור משרה לא פעילה (אופליין)" },
+          { status: 409, headers }
+        )
+      }
+    }
+
     const post = await prisma.facebookPost.create({
       data: {
         label: parsed.data.label,
         originalContent: parsed.data.originalContent,
         mediaUrls: parsed.data.mediaUrls ? JSON.stringify(parsed.data.mediaUrls) : null,
         sourceTemplateId: parsed.data.sourceTemplateId,
+        ...(parsed.data.positionId ? { positionId: parsed.data.positionId } : {}),
         status: "DRAFT",
         createdById: authorization.user.id,
       },

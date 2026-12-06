@@ -83,10 +83,15 @@ export default function NewFacebookPostPage() {
   }, [jobGroups])
 
   const applyPosition = async (positionId: string) => {
-    if (!positionId) return
-    setSelectedPositionId(positionId)
+    if (!positionId) {
+      setSelectedPositionId("")
+      setPostId(null)
+      setAutoSelectInfo(null)
+      return
+    }
     setLoadingPosition(true)
     setAutoSelectInfo(null)
+    setMessage(null)
     try {
       const response = await fetch(`/api/positions/${positionId}`, { cache: "no-store" })
       if (!response.ok) return
@@ -94,6 +99,19 @@ export default function NewFacebookPostPage() {
       const position = data.position || data
       if (!position?.title) return
 
+      if (position.active === false || Boolean(position.closedAt)) {
+        setSelectedPositionId("")
+        setPostId(null)
+        setContent("")
+        setSelectedGroupIds([])
+        setMessage({
+          type: "error",
+          text: `המשרה "${position.title}" נמצאת באופליין ואינה זמינה לפרסום בקבוצות פייסבוק.`,
+        })
+        return
+      }
+
+      setSelectedPositionId(positionId)
       setLabel((prev) => prev || position.title)
       setContent(
         generateJobPostContent({
@@ -129,10 +147,10 @@ export default function NewFacebookPostPage() {
     }
   }
 
-  // תמיכה בקישור ישיר ממסך משרה: /posts/new?positionId=... - ממלא אוטומטית, עדיין ניתן לעריכה מלאה לפני פרסום.
+  // תמיכה בקישור ישיר ממסך משרה: /posts/new?positionId=... - ממלא אוטומטית אם המשרה פעילה, או מציג חסימת אופליין.
   useEffect(() => {
     const positionId = searchParams.get("positionId")
-    if (positionId && groups.length > 0) applyPosition(positionId)
+    if (positionId) applyPosition(positionId)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams, groups.length])
 
@@ -147,7 +165,11 @@ export default function NewFacebookPostPage() {
       const response = await fetch("/api/facebook/posts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ label: label.trim() || undefined, originalContent: content.trim() }),
+        body: JSON.stringify({
+          label: label.trim() || undefined,
+          originalContent: content.trim(),
+          positionId: selectedPositionId || undefined,
+        }),
       })
       const data = await response.json()
       if (!response.ok) {

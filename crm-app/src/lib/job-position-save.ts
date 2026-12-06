@@ -30,6 +30,7 @@ export async function findDuplicatePosition(employerId: string, title: string, l
         ? { location: { equals: location.trim(), mode: "insensitive" } }
         : { OR: [{ location: null }, { location: "" }] }),
     },
+    orderBy: [{ active: "desc" }, { updatedAt: "desc" }],
     select: { id: true, title: true, active: true },
   })
 }
@@ -111,6 +112,7 @@ export async function saveParsedJob(job: ParsedJob, options: SaveParsedJobOption
           location: true,
           openings: true,
           recruiterId: true,
+          active: true,
           tags: { select: { name: true } },
         },
       }).catch(() => null)
@@ -162,6 +164,11 @@ export async function saveParsedJob(job: ParsedJob, options: SaveParsedJobOption
 
       if (options.active !== undefined) {
         updateData.active = options.active
+        if (options.active === true) {
+          updateData.closedAt = null
+        } else if (options.active === false && (existing?.active ?? duplicate.active)) {
+          updateData.closedAt = new Date()
+        }
       }
 
       if (options.recruiterId && !existing?.recruiterId) {
@@ -190,6 +197,8 @@ export async function saveParsedJob(job: ParsedJob, options: SaveParsedJobOption
 
     const keywords = buildPositionKeywords({ title: job.title, tags: tagNames, location: job.location })
 
+    const isActive = options.active ?? false
+
     const position = await prisma.position.create({
       data: {
         title: job.title.trim(),
@@ -206,7 +215,8 @@ export async function saveParsedJob(job: ParsedJob, options: SaveParsedJobOption
         keywords: keywords.length ? JSON.stringify(keywords) : null,
         employerId: options.employerId,
         recruiterId: options.recruiterId || null,
-        active: options.active ?? false,
+        active: isActive,
+        ...(isActive ? { closedAt: null } : {}),
         openings: typeof job.openings === "number" && job.openings > 0 ? job.openings : 1,
         tags: tagIds.size > 0 ? { connect: [...tagIds].map((id) => ({ id })) } : undefined,
       },

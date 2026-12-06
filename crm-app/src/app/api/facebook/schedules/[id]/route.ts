@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { z } from "zod"
 import { requireApiUser } from "@/lib/api-authorization"
 import { prisma } from "@/lib/prisma"
+import { isPositionActiveForFacebook } from "@/lib/facebook-publish-board"
 
 const headers = { "Cache-Control": "private, no-store" }
 const updateSchema = z.object({ active: z.boolean() })
@@ -9,6 +10,7 @@ const updateSchema = z.object({ active: z.boolean() })
 async function loadOwnedSchedule(id: string, userId: string) {
   return prisma.facebookSchedule.findFirst({
     where: { id, post: { createdById: userId } },
+    include: { post: { select: { id: true, positionId: true } } },
   })
 }
 
@@ -27,13 +29,26 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
       return NextResponse.json({ error: "נתונים לא תקינים" }, { status: 400, headers })
     }
 
-    if (parsed.data.active && existing.blockedReason === "SUSPECTED_BLOCK") {
-      return NextResponse.json({ error: "לא ניתן לחדש תזמון שהושבת עקב חשד לחסימת חשבון - חבר מחדש את החשבון קודם" }, { status: 409, headers })
+    if (parsed.data.active) {
+      if (existing.blockedReason === "SUSPECTED_BLOCK") {
+        return NextResponse.json({ error: "לא ניתן לחדש תזמון שהושבת עקב חשד לחסימת חשבון - חבר מחדש את החשבון קודם" }, { status: 409, headers })
+      }
+      if (existing.post?.positionId && !(await isPositionActiveForFacebook(existing.post.positionId))) {
+        return NextResponse.json({ error: "לא ניתן להפעיל מחדש תזמון של משרה שנמצאת באופליין" }, { status: 409, headers })
+      }
     }
 
     const schedule = await prisma.facebookSchedule.update({
       where: { id },
-      data: { active: parsed.data.active, ...(parsed.data.active ? { blockedReason: null } : {}) },
+      data: {
+        active: parsed.data.active,
+        ...(parsed.data.active
+          ? {
+              blockedReason: null,
+              ...(existing.status === "PAUSED" ? { status: "PENDING" } : {}),
+            }
+          : {}),
+      },
     })
     return NextResponse.json({ schedule }, { headers })
   } catch {

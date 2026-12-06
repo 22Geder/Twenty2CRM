@@ -4,7 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 const mocks = vi.hoisted(() => {
   const model = () => ({
     findFirst: vi.fn(),
+    findUnique: vi.fn(),
     findMany: vi.fn(),
+    count: vi.fn(),
     create: vi.fn(),
     createMany: vi.fn(),
     update: vi.fn(),
@@ -18,6 +20,7 @@ const mocks = vi.hoisted(() => {
       facebookPublishLog: model(),
       facebookPost: model(),
       facebookGroup: model(),
+      position: model(),
       user: model(),
       notification: model(),
     },
@@ -25,6 +28,7 @@ const mocks = vi.hoisted(() => {
     launchFacebookBrowser: vi.fn(),
     createFacebookContext: vi.fn(),
     publishPostToGroup: vi.fn(),
+    scrapeGroupMemberCount: vi.fn(),
     randomDelayMs: vi.fn(() => 0),
     sleep: vi.fn().mockResolvedValue(undefined),
   }
@@ -36,6 +40,7 @@ vi.mock("@/lib/facebook-playwright", () => ({
   launchFacebookBrowser: mocks.launchFacebookBrowser,
   createFacebookContext: mocks.createFacebookContext,
   publishPostToGroup: mocks.publishPostToGroup,
+  scrapeGroupMemberCount: mocks.scrapeGroupMemberCount,
   randomDelayMs: mocks.randomDelayMs,
   sleep: mocks.sleep,
 }))
@@ -59,6 +64,8 @@ beforeEach(() => {
   process.env.CRON_SECRET = "test-cron-secret"
   mocks.sleep.mockResolvedValue(undefined)
   mocks.randomDelayMs.mockReturnValue(0)
+  mocks.scrapeGroupMemberCount.mockResolvedValue({ memberCount: 0, blocked: false })
+  mocks.prisma.facebookGroup.findMany.mockResolvedValue([])
 })
 
 afterEach(() => {
@@ -124,7 +131,9 @@ describe("GET /api/cron/facebook-publish", () => {
     mocks.prisma.facebookAccount.update.mockResolvedValue({})
     mocks.prisma.facebookSchedule.update.mockResolvedValue({})
     mocks.prisma.facebookPublishLog.findMany.mockResolvedValueOnce([])
-    mocks.prisma.facebookGroup.findMany.mockResolvedValueOnce([{ id: "group-1", url: "https://www.facebook.com/groups/group-1/" }])
+    mocks.prisma.facebookGroup.findMany
+      .mockResolvedValueOnce([{ id: "group-1", url: "https://www.facebook.com/groups/group-1/" }])
+      .mockResolvedValueOnce([{ id: "group-1", url: "https://www.facebook.com/groups/group-1/" }])
     mocks.prisma.facebookPublishLog.create.mockResolvedValue({})
     mocks.prisma.facebookPublishLog.updateMany.mockResolvedValue({})
     mocks.prisma.facebookPost.update.mockResolvedValue({})
@@ -156,10 +165,13 @@ describe("GET /api/cron/facebook-publish", () => {
     mocks.prisma.facebookSchedule.update.mockResolvedValue({})
     mocks.prisma.facebookSchedule.updateMany.mockResolvedValue({})
     mocks.prisma.facebookPublishLog.findMany.mockResolvedValueOnce([])
-    mocks.prisma.facebookGroup.findMany.mockResolvedValueOnce([
+    const twoGroups = [
       { id: "group-1", url: "https://www.facebook.com/groups/group-1/" },
       { id: "group-2", url: "https://www.facebook.com/groups/group-2/" },
-    ])
+    ]
+    mocks.prisma.facebookGroup.findMany
+      .mockResolvedValueOnce(twoGroups)
+      .mockResolvedValueOnce(twoGroups)
     mocks.prisma.facebookPublishLog.create.mockResolvedValue({})
     mocks.prisma.facebookPublishLog.updateMany.mockResolvedValue({})
     mocks.prisma.user.findMany.mockResolvedValueOnce([{ id: "admin-1" }])
@@ -178,5 +190,113 @@ describe("GET /api/cron/facebook-publish", () => {
       expect.objectContaining({ data: expect.objectContaining({ status: "SUSPECTED_BLOCKED" }) })
     )
     expect(mocks.prisma.notification.create).toHaveBeenCalled()
+  })
+
+  it("כשלתזמון יש positionId של משרה באופליין: לא מפרסם לפייסבוק, משהה עם POSITION_INACTIVE וממשיך הלאה", async () => {
+    mocks.prisma.facebookModuleSettings.findFirst.mockResolvedValueOnce(settings)
+    mocks.prisma.facebookAccount.findFirst.mockResolvedValueOnce(connectedAccount)
+    mocks.prisma.facebookSchedule.findFirst
+      .mockResolvedValueOnce({
+        id: "sched-offline",
+        postId: "post-offline",
+        groupIds: JSON.stringify(["group-1"]),
+        type: "ONCE",
+        recurrenceRule: null,
+        post: {
+          id: "post-offline",
+          positionId: "pos-offline-1",
+          originalContent: "משרה ישנה",
+          enhancedContent: null,
+          useEnhanced: false,
+          mediaUrls: null,
+        },
+      })
+      .mockResolvedValueOnce(null)
+
+    mocks.prisma.position.findUnique.mockResolvedValueOnce({ active: false, closedAt: new Date("2026-12-05") })
+    mocks.prisma.facebookPost.findMany.mockResolvedValueOnce([{ id: "post-offline" }])
+    mocks.prisma.facebookSchedule.updateMany.mockResolvedValueOnce({ count: 1 })
+    mocks.prisma.facebookPost.updateMany.mockResolvedValueOnce({ count: 1 })
+    mocks.prisma.facebookSchedule.update.mockResolvedValueOnce({})
+
+    const response = await GET(makeRequest("test-cron-secret"))
+    const body = await response.json()
+
+    expect(body.skipped).toBe(true)
+    expect(body.reason).toBe("POSITION_INACTIVE")
+    expect(body.pausedInactiveSchedules).toBe(1)
+    expect(mocks.launchFacebookBrowser).not.toHaveBeenCalled()
+    expect(mocks.publishPostToGroup).not.toHaveBeenCalled()
+    expect(mocks.prisma.facebookSchedule.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: { active: false, status: "PAUSED", blockedReason: "POSITION_INACTIVE" },
+      })
+    )
+  })
+
+  it("משהה תזמון של משרה באופליין וממשיך באותה ריצה לתזמון הבא של משרה פעילה", async () => {
+    mocks.prisma.facebookModuleSettings.findFirst.mockResolvedValueOnce(settings)
+    mocks.prisma.facebookAccount.findFirst.mockResolvedValueOnce(connectedAccount)
+    mocks.prisma.facebookSchedule.findFirst
+      .mockResolvedValueOnce({
+        id: "sched-offline",
+        postId: "post-offline",
+        groupIds: JSON.stringify(["group-1"]),
+        type: "ONCE",
+        recurrenceRule: null,
+        post: {
+          id: "post-offline",
+          positionId: "pos-offline-1",
+          originalContent: "משרה באופליין",
+          enhancedContent: null,
+          useEnhanced: false,
+          mediaUrls: null,
+        },
+      })
+      .mockResolvedValueOnce({
+        id: "sched-active",
+        postId: "post-active",
+        groupIds: JSON.stringify(["group-2"]),
+        type: "ONCE",
+        recurrenceRule: null,
+        post: {
+          id: "post-active",
+          positionId: "pos-active-2",
+          originalContent: "משרה פעילה",
+          enhancedContent: null,
+          useEnhanced: false,
+          mediaUrls: null,
+        },
+      })
+
+    mocks.prisma.position.findUnique
+      .mockResolvedValueOnce({ active: false, closedAt: new Date("2026-12-05") })
+      .mockResolvedValueOnce({ active: true, closedAt: null })
+    mocks.prisma.facebookPost.findMany.mockResolvedValueOnce([{ id: "post-offline" }])
+    mocks.prisma.facebookSchedule.updateMany.mockResolvedValueOnce({ count: 1 })
+    mocks.prisma.facebookPost.updateMany.mockResolvedValueOnce({ count: 1 })
+    mocks.prisma.facebookAccount.update.mockResolvedValue({})
+    mocks.prisma.facebookSchedule.update.mockResolvedValue({})
+    mocks.prisma.facebookPublishLog.findMany.mockResolvedValueOnce([])
+    mocks.prisma.facebookGroup.findMany.mockResolvedValue({ id: "group-2", url: "https://www.facebook.com/groups/group-2/" } as never)
+    mocks.prisma.facebookGroup.findMany
+      .mockReset()
+      .mockResolvedValueOnce([{ id: "group-2", url: "https://www.facebook.com/groups/group-2/" }])
+      .mockResolvedValueOnce([{ id: "group-2", url: "https://www.facebook.com/groups/group-2/" }])
+      .mockResolvedValueOnce([])
+    mocks.prisma.facebookPublishLog.create.mockResolvedValue({})
+    mocks.prisma.facebookPublishLog.updateMany.mockResolvedValue({})
+    mocks.prisma.facebookPost.update.mockResolvedValue({})
+
+    mocks.launchFacebookBrowser.mockResolvedValueOnce({ close: vi.fn().mockResolvedValue(undefined) })
+    mocks.createFacebookContext.mockResolvedValueOnce({})
+    mocks.publishPostToGroup.mockResolvedValueOnce({ success: true })
+
+    const response = await GET(makeRequest("test-cron-secret"))
+    const body = await response.json()
+
+    expect(body.scheduleId).toBe("sched-active")
+    expect(body.successCount).toBe(1)
+    expect(mocks.publishPostToGroup).toHaveBeenCalledTimes(1)
   })
 })

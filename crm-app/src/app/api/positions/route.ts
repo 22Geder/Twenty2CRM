@@ -1,36 +1,9 @@
 import { NextRequest, NextResponse } from "next/server"
 import { getServerSession } from "next-auth"
+import type { Prisma } from "@prisma/client"
 import { authOptions } from "@/app/api/auth/[...nextauth]/route"
 import { prisma } from "@/lib/prisma"
 import { syncPositionToWebsite } from "@/lib/twenty2jobs-sync"
-
-function generatePositionKeywords(input: string, maxKeywords = 30): string[] {
-  const stopwords = new Set([
-    // Hebrew
-    'של', 'עם', 'על', 'אל', 'את', 'אני', 'אנחנו', 'הוא', 'היא', 'הם', 'הן',
-    'זה', 'זו', 'אלה', 'כמו', 'גם', 'או', 'אם', 'כי', 'אבל', 'יותר', 'פחות',
-    'ניסיון', 'שנים', 'שנה', 'תפקיד', 'תפקידים', 'עבודה', 'משרה', 'משרות',
-    'דרישות', 'אחריות', 'יתרון', 'חובה', 'כולל', 'כוללת', 'מתאים', 'מתאימה',
-    // English
-    'and', 'or', 'the', 'a', 'an', 'to', 'in', 'for', 'with', 'on', 'of', 'as',
-    'experience', 'years', 'year', 'requirements', 'responsibilities', 'role', 'work',
-  ])
-
-  const tokens = (input || '')
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/u)
-    .map(t => t.trim())
-    .filter(t => t.length >= 3 && !stopwords.has(t))
-
-  const counts = new Map<string, number>()
-  for (const tok of tokens) counts.set(tok, (counts.get(tok) || 0) + 1)
-
-  return [...counts.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .map(([t]) => t)
-    .filter((t, idx, arr) => arr.indexOf(t) === idx)
-    .slice(0, maxKeywords)
-}
 
 // GET /api/positions - קבלת כל המשרות
 export async function GET(request: NextRequest) {
@@ -48,7 +21,7 @@ export async function GET(request: NextRequest) {
     const skip = (page - 1) * limit
     const fast = searchParams.get("fast") === "true" // 🚀 מצב מהיר למיוחד
 
-    const where: any = {}
+    const where: Prisma.PositionWhereInput = {}
 
     if (search) {
       where.OR = [
@@ -59,7 +32,11 @@ export async function GET(request: NextRequest) {
     }
 
     if (active !== null && active !== undefined) {
-      where.active = active === "true"
+      const isActive = active === "true"
+      where.active = isActive
+      if (isActive) {
+        where.closedAt = null
+      }
     }
 
     // 🚀 מצב מהיר - רק שדות הכרחיים!
@@ -169,6 +146,8 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    const isActive = Boolean(active)
+
     const position = await prisma.position.create({
       data: {
         title,
@@ -181,7 +160,8 @@ export async function POST(request: NextRequest) {
         employerId,
         recruiterId: recruiterId || null,
         imageUrl: imageUrl || null,
-        active: active || false,
+        active: isActive,
+        closedAt: isActive ? null : undefined,
         ruTitle: ruTitle || null,
         ruDescription: ruDescription || null,
         openings: openings ? parseInt(openings) : 1,

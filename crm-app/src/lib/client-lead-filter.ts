@@ -294,14 +294,17 @@ const HR_HEBREW_KEYWORDS = [
   "רכזת גיוס", "רכז גיוס",
   "מנהל גיוס", "מנהלת גיוס",
   "מנהל משאבי אנוש", "מנהלת משאבי אנוש",
+  'סמנכ"ל משאבי אנוש', "סמנכ״ל משאבי אנוש",
+  "גיוס עובדים", "מחלקת גיוס", "איוש",
   "דרושים", "קריירה",
 ] as const
 
 const HR_ENGLISH_PATTERNS = [
   /(?:^|[^a-z])hr(?:$|[^a-z])/i,
+  /\bhrbp\b/i,
   /\bhuman resources\b/i,
   /\brecruit(?:ing|er|ment)?\b/i,
-  /\btalent\b/i,
+  /\btalent(?:\s+acquisition)?\b/i,
 ] as const
 
 /** מזהה האם איש הקשר / המייל שייך למשאבי אנוש או גיוס עובדים */
@@ -486,6 +489,11 @@ const BASE_PRIORITY_BY_DOMAIN: Record<TargetDomainKey, number> = {
   field_drivers: 10,
   logistics: 20,
   sales_cs: 30,
+}
+
+export function emailOutreachPriority(relevance: Pick<LeadRelevanceResult, "isHr" | "priority">): number {
+  // במיילים: כל אנשי ה-HR והגיוס קודמים לכולם (0..99), ואחריהם שאר הלידים הרלוונטיים (100+)
+  return (relevance.isHr ? 0 : 100) + relevance.priority
 }
 
 /**

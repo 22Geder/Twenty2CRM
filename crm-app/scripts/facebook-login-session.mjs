@@ -29,9 +29,28 @@ async function main() {
   })
 
   const storageState = await context.storageState()
-  writeFileSync(OUTPUT_FILE, JSON.stringify(storageState, null, 2), "utf8")
 
-  console.log(`נשמר: ${OUTPUT_FILE}`)
+  // בדיקה שה-session באמת תקף: פותחים חלון נפרד עם ה-session שנשמר ובודקים שפייסבוק לא מנתק אותו.
+  // (קרה בפועל: פייסבוק ניתק חשבון מיד אחרי השמירה, והמערכת קיבלה session מת וסנכרנה 0 קבוצות.)
+  console.log("בודק שההתחברות נשמרה כמו שצריך...")
+  const checkContext = await browser.newContext({ storageState })
+  const checkPage = await checkContext.newPage()
+  await checkPage.goto("https://www.facebook.com/", { waitUntil: "domcontentloaded" })
+  await checkPage.waitForTimeout(6000)
+  const stillLoggedIn = (await checkContext.cookies("https://www.facebook.com")).some((c) => c.name === "c_user")
+  await checkContext.close()
+
+  if (!stillLoggedIn) {
+    console.log("")
+    console.log("❌ פייסבוק ניתק את ההתחברות - הקובץ לא נשמר.")
+    console.log("   מה לעשות: לאשר את ההתחברות החדשה בהתראה/במייל של פייסבוק ('זה היית אתה?'),")
+    console.log("   לבחור 'שמור דפדפן / סמוך על המכשיר הזה' אם פייסבוק שואל, לחכות דקה בעמוד הבית, ולהריץ שוב.")
+    await browser.close()
+    process.exit(2)
+  }
+
+  writeFileSync(OUTPUT_FILE, JSON.stringify(storageState, null, 2), "utf8")
+  console.log(`✅ ההתחברות תקפה. נשמר: ${OUTPUT_FILE}`)
   console.log('פתח/י את הקובץ, העתק/י את כל התוכן, והדבק/י אותו במסך "חיבור חשבון" ב-CRM.')
   console.log("לאחר ההעתקה - מומלץ למחוק את הקובץ המקומי הזה.")
 

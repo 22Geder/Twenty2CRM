@@ -61,12 +61,23 @@ describe('meta-crm-bridge — Meta CAPI + CRM API Integration', () => {
     expect(customData.job_city).toBe('אשדוד')
   })
 
-  it('מייצר event_id דטרמיניסטי למניעת כפילויות (Deduplication)', () => {
+  it('מייצר event_id דטרמיניסטי ומאחד IN_PROCESS ו-INTERVIEW כ-Schedule (למניעת כפילויות ב-Meta)', () => {
     const t = Math.floor(new Date('2026-12-06T12:00:00Z').getTime() / 1000)
-    const id1 = buildDeterministicCapiEventId('INTERVIEW', 'cand-1', 'pos-2', t)
-    const id2 = buildDeterministicCapiEventId('INTERVIEW', 'cand-1', 'pos-2', t)
-    expect(id1).toBe(id2)
-    expect(id1).toBe('crm_interview_cand-1_pos-2_20261206')
+    const idInterview = buildDeterministicCapiEventId('INTERVIEW', 'cand-1', 'pos-2', t)
+    const idInProcess = buildDeterministicCapiEventId('IN_PROCESS', 'cand-1', 'pos-2', t)
+    expect(idInterview).toBe(idInProcess)
+    expect(idInterview).toBe('crm_schedule_cand-1_pos-2_20261206')
+
+    const inProcessPayload = buildMetaCapiEventPayload({
+      stage: 'IN_PROCESS',
+      candidateId: 'cand-1',
+      phone: '050-1234567',
+      positionTitle: 'מלגזן היגש',
+      positionLocation: 'אשדוד',
+      eventTimeSec: t,
+    })
+    expect(inProcessPayload?.event_name).toBe('Schedule')
+    expect((inProcessPayload?.custom_data as Record<string, unknown>).value).toBe(150)
   })
 
   it('משדר בהצלחה אירוע CAPI לפיקסל 1945417373524378 ומדלג בבטחה כשאין טוקן', async () => {

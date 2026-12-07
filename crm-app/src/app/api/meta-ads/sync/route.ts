@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { authOptions } from '@/app/api/auth/[...nextauth]/route'
 import {
   buildMetaCrmIntelligenceSnapshot,
+  getCrmRecruitmentMemoryAndCalendar,
   sendCrmConversionSignalToMeta,
   syncQualifiedCandidatesToMetaAudience,
   syncRecentCrmSignalsToMetaCapi,
@@ -22,7 +23,7 @@ const postSyncSchema = z.discriminatedUnion('action', [
   }),
   z.object({
     action: z.literal('send_single_capi_signal'),
-    stage: z.enum(['IN_PROCESS', 'INTERVIEW', 'HIRED']),
+    stage: z.enum(['NEW_LEAD', 'IN_PROCESS', 'INTERVIEW', 'HIRED']),
     candidateId: z.string().trim().min(1).max(120),
     candidateName: z.string().trim().max(120).optional(),
     phone: z.string().trim().max(32).optional(),
@@ -46,8 +47,14 @@ export async function GET() {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }
 
-    const snapshot = await buildMetaCrmIntelligenceSnapshot()
-    return NextResponse.json(snapshot)
+    const [snapshot, recruitmentMemoryAndCalendar] = await Promise.all([
+      buildMetaCrmIntelligenceSnapshot(),
+      getCrmRecruitmentMemoryAndCalendar({ daysBack: 30, upcomingDays: 14, limit: 35 }),
+    ])
+    return NextResponse.json({
+      ...snapshot,
+      recruitmentMemoryAndCalendar,
+    })
   } catch (error) {
     console.error('[api/meta-ads/sync GET] Error:', error instanceof Error ? error.message : String(error))
     return NextResponse.json({ error: 'שגיאה בקריאת סנכרון Meta מול ה-CRM' }, { status: 500 })

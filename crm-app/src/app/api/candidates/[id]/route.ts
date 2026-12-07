@@ -293,13 +293,22 @@ export async function PUT(
       return NextResponse.json({ error: "המשרה אינה קיימת או אינה פעילה" }, { status: 400 })
     }
 
-    // הסטטוס כבר נשמר. סנכרון הפניות והמייל רצים אחרי התשובה
-    // כדי שסימון בסטטוס חודשי/שנתי יתעדכן מיד ולא יחכה ל-SMTP.
-    if ('employmentStatus' in body && (statusPositionId || employmentStatus !== existingCandidate.employmentStatus)) {
+    // הסטטוס כבר נשמר. סנכרון הפניות, יומן, מייל ו-Meta CAPI רצים אחרי התשובה
+    // כדי שסימון בסטטוס חודשי/שנתי יתעדכן מיד ולא יחכה ל-SMTP/Meta.
+    const statusChanged =
+      'employmentStatus' in body && (statusPositionId || employmentStatus !== existingCandidate.employmentStatus)
+    const interviewDateChanged =
+      'interviewDate' in body &&
+      Boolean(candidate.interviewDate) &&
+      candidate.interviewDate?.getTime() !== existingCandidate.interviewDate?.getTime()
+
+    if (statusChanged) {
       const statusContext = {
         candidateId: id,
         candidateName: candidate.name,
         phone: candidate.phone,
+        email: candidate.email,
+        city: candidate.city,
         employmentStatus: employmentStatus as string | null,
         previousStatus: existingCandidate.employmentStatus,
         previousPositionId: existingCandidate.inProcessPositionId,
@@ -314,6 +323,40 @@ export async function PUT(
       runAfterResponse(() => syncEmploymentStatusSideEffects(statusContext).catch((sideEffectError) => {
         console.error("Employment status side effects failed:", sideEffectError)
       }))
+    } else if (interviewDateChanged && candidate.interviewDate) {
+      const interviewPositionId =
+        statusPositionId || (inProcessPositionId as string | undefined) || candidate.inProcessPositionId
+      const scheduledInterviewDate = candidate.interviewDate
+      runAfterResponse(async () => {
+        try {
+          const pos = interviewPositionId
+            ? await prisma.position.findUnique({
+                where: { id: interviewPositionId },
+                select: { title: true, location: true, employer: { select: { name: true } } },
+              })
+            : null
+          await syncCandidateInterviewToTeamCalendars({
+            candidateId: id,
+            candidateName: candidate.name,
+            interviewDate: scheduledInterviewDate,
+            positionTitle: pos?.title || null,
+            employerName: pos?.employer?.name || null,
+          })
+          await sendCrmConversionSignalToMeta({
+            stage: 'INTERVIEW',
+            candidateId: id,
+            candidateName: candidate.name,
+            phone: candidate.phone,
+            email: candidate.email,
+            city: candidate.city,
+            positionId: interviewPositionId,
+            positionTitle: pos?.title || null,
+            positionLocation: pos?.location || null,
+          })
+        } catch (interviewSideEffectErr) {
+          console.error("Candidate interviewDate side effects failed:", interviewSideEffectErr)
+        }
+      })
     }
 
     return NextResponse.json(candidate)
@@ -330,6 +373,8 @@ async function syncEmploymentStatusSideEffects(input: {
   candidateId: string
   candidateName: string
   phone: string | null
+  email: string | null
+  city: string | null
   employmentStatus: string | null
   previousStatus: string | null
   previousPositionId: string | null
@@ -345,6 +390,8 @@ async function syncEmploymentStatusSideEffects(input: {
     candidateId,
     candidateName,
     phone,
+    email,
+    city,
     employmentStatus,
     previousStatus,
     previousPositionId,
@@ -482,6 +529,8 @@ async function syncEmploymentStatusSideEffects(input: {
         candidateId,
         candidateName,
         phone,
+        email,
+        city,
         positionId,
         positionTitle,
       })
@@ -501,6 +550,8 @@ async function syncEmploymentStatusSideEffects(input: {
           candidateId,
           candidateName,
           phone,
+          email,
+          city,
           positionId,
           positionTitle,
         })

@@ -34,7 +34,7 @@ export const META_AD_ACCOUNT_ID = 'act_304236620263233'
 export const META_PIXEL_ID = '1945417373524378'
 const META_GRAPH_BASE = 'https://graph.facebook.com/v22.0'
 
-export type CrmFunnelSignalStage = 'IN_PROCESS' | 'INTERVIEW' | 'HIRED'
+export type CrmFunnelSignalStage = 'NEW_LEAD' | 'IN_PROCESS' | 'INTERVIEW' | 'HIRED'
 
 export interface CrmConversionSignalInput {
   stage: CrmFunnelSignalStage
@@ -60,12 +60,15 @@ export interface CrmConversionSignalResult {
   fbtraceId?: string
 }
 
+// החלטת הבעלים (2026-12-07): כל מי שנכנס לתהליך (IN_PROCESS) או נקבע לו ראיון (INTERVIEW / interviewDate)
+// נספר ומדווח ל-Meta כאירוע 'Schedule' (ראיון), והתקבלות לעבודה כ-'Purchase' (השמה).
 const STAGE_TO_META_EVENT: Record<
   CrmFunnelSignalStage,
   { eventName: 'Lead' | 'Schedule' | 'Purchase'; valueIls: number; labelHe: string }
 > = {
-  IN_PROCESS: { eventName: 'Lead', valueIls: 25, labelHe: 'מועמד נכנס לתהליך גיוס' },
-  INTERVIEW: { eventName: 'Schedule', valueIls: 150, labelHe: 'מועמד זומן לראיון' },
+  NEW_LEAD: { eventName: 'Lead', valueIls: 25, labelHe: 'מועמד חדש ב-CRM' },
+  IN_PROCESS: { eventName: 'Schedule', valueIls: 150, labelHe: 'מועמד בתהליך (נספר כראיון)' },
+  INTERVIEW: { eventName: 'Schedule', valueIls: 150, labelHe: 'מועמד זומן לראיון עבודה' },
   HIRED: { eventName: 'Purchase', valueIls: 1500, labelHe: 'מועמד התקבל לעבודה (השמה)' },
 }
 
@@ -135,7 +138,10 @@ export function buildDeterministicCapiEventId(
   const dayKey = dt.toISOString().slice(0, 10).replace(/-/g, '')
   const posPart = (positionId || 'general').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24)
   const candPart = candidateId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32)
-  return `crm_${stage.toLowerCase()}_${candPart}_${posPart}_${dayKey}`
+  // מאחד IN_PROCESS ו-INTERVIEW תחת אותו מפתח 'schedule' באותו יום למניעת כפילות ב-Meta
+  const eventKey =
+    stage === 'IN_PROCESS' || stage === 'INTERVIEW' ? 'schedule' : stage.toLowerCase()
+  return `crm_${eventKey}_${candPart}_${posPart}_${dayKey}`
 }
 
 let cachedBridgeToken: { token: string; checkedAtMs: number } | null = null
@@ -387,7 +393,7 @@ export async function syncRecentCrmSignalsToMetaCapi(options?: {
   const daysBack = Math.min(Math.max(Number(options?.daysBack || 7), 1), 7)
   const sinceDate = new Date(Date.now() - daysBack * 24 * 60 * 60 * 1000)
 
-  const [recentHired, recentInterviews, recentInProcess] = await Promise.all([
+  const [recentHired, recentInterviews, recentCandidateInterviewDates, recentInProcess] = await Promise.all([
     prisma.candidate.findMany({
       where: {
         OR: [
@@ -408,10 +414,13 @@ export async function syncRecentCrmSignalsToMetaCapi(options?: {
       take: 150,
     }),
     prisma.interview.findMany({
-      where: { createdAt: { gte: sinceDate } },
+      where: {
+        OR: [{ createdAt: { gte: sinceDate } }, { scheduledAt: { gte: sinceDate } }],
+      },
       select: {
         id: true,
         createdAt: true,
+        scheduledAt: true,
         candidate: { select: { id: true, name: true, phone: true, email: true, city: true } },
         position: { select: { id: true, title: true, location: true } },
       },
@@ -419,8 +428,7 @@ export async function syncRecentCrmSignalsToMetaCapi(options?: {
     }),
     prisma.candidate.findMany({
       where: {
-        employmentStatus: 'IN_PROCESS',
-        updatedAt: { gte: sinceDate },
+        interviewDate: { gte: sinceDate },
       },
       select: {
         id: true,
@@ -428,6 +436,26 @@ export async function syncRecentCrmSignalsToMetaCapi(options?: {
         phone: true,
         email: true,
         city: true,
+        interviewDate: true,
+        updatedAt: true,
+        inProcessPosition: { select: { id: true, title: true, location: true } },
+      },
+      take: 150,
+    }),
+    prisma.candidate.findMany({
+      where: {
+        OR: [
+          { employmentStatus: 'IN_PROCESS', updatedAt: { gte: sinceDate } },
+          { inProcessAt: { gte: sinceDate } },
+        ],
+      },
+      select: {
+        id: true,
+        name: true,
+        phone: true,
+        email: true,
+        city: true,
+        inProcessAt: true,
         updatedAt: true,
         inProcessPosition: { select: { id: true, title: true, location: true } },
       },
@@ -436,6 +464,16 @@ export async function syncRecentCrmSignalsToMetaCapi(options?: {
   ])
 
   const events: Array<Record<string, unknown>> = []
+  const seenEventIds = new Set<string>()
+  const pushUniqueEvent = (ev: Record<string, unknown> | null): boolean => {
+    if (!ev) return false
+    const eid = String(ev.event_id || '')
+    if (eid && seenEventIds.has(eid)) return false
+    if (eid) seenEventIds.add(eid)
+    events.push(ev)
+    return true
+  }
+
   let hiredCount = 0
   let interviewCount = 0
   let inProcessCount = 0
@@ -453,8 +491,7 @@ export async function syncRecentCrmSignalsToMetaCapi(options?: {
       positionLocation: c.inProcessPosition?.location,
       eventTimeSec: Math.floor((c.hiredAt || c.updatedAt).getTime() / 1000),
     })
-    if (ev) {
-      events.push(ev)
+    if (pushUniqueEvent(ev)) {
       hiredCount += 1
     }
   }
@@ -473,8 +510,25 @@ export async function syncRecentCrmSignalsToMetaCapi(options?: {
       positionLocation: iv.position?.location,
       eventTimeSec: Math.floor(iv.createdAt.getTime() / 1000),
     })
-    if (ev) {
-      events.push(ev)
+    if (pushUniqueEvent(ev)) {
+      interviewCount += 1
+    }
+  }
+
+  for (const c of recentCandidateInterviewDates) {
+    const ev = buildMetaCapiEventPayload({
+      stage: 'INTERVIEW',
+      candidateId: c.id,
+      candidateName: c.name,
+      phone: c.phone,
+      email: c.email,
+      city: c.city,
+      positionId: c.inProcessPosition?.id,
+      positionTitle: c.inProcessPosition?.title,
+      positionLocation: c.inProcessPosition?.location,
+      eventTimeSec: Math.floor((c.updatedAt || c.interviewDate || new Date()).getTime() / 1000),
+    })
+    if (pushUniqueEvent(ev)) {
       interviewCount += 1
     }
   }
@@ -490,10 +544,9 @@ export async function syncRecentCrmSignalsToMetaCapi(options?: {
       positionId: c.inProcessPosition?.id,
       positionTitle: c.inProcessPosition?.title,
       positionLocation: c.inProcessPosition?.location,
-      eventTimeSec: Math.floor(c.updatedAt.getTime() / 1000),
+      eventTimeSec: Math.floor((c.inProcessAt || c.updatedAt).getTime() / 1000),
     })
-    if (ev) {
-      events.push(ev)
+    if (pushUniqueEvent(ev)) {
       inProcessCount += 1
     }
   }
@@ -695,7 +748,7 @@ export interface MetaCrmIntelligenceSnapshot {
 export async function buildMetaCrmIntelligenceSnapshot(): Promise<MetaCrmIntelligenceSnapshot> {
   const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
 
-  const [crmSnapshot, hired7d, interviews7d, inProcess7d] = await Promise.all([
+  const [crmSnapshot, hired7d, interviewsTable7d, candidateInterviewDates7d, inProcess7d] = await Promise.all([
     loadActiveEnrichedCrmPositions(false),
     prisma.candidate.count({
       where: {
@@ -705,11 +758,22 @@ export async function buildMetaCrmIntelligenceSnapshot(): Promise<MetaCrmIntelli
         ],
       },
     }),
-    prisma.interview.count({ where: { createdAt: { gte: sevenDaysAgo } } }).catch(() => 0),
+    prisma.interview.count({
+      where: { OR: [{ createdAt: { gte: sevenDaysAgo } }, { scheduledAt: { gte: sevenDaysAgo } }] },
+    }).catch(() => 0),
     prisma.candidate.count({
-      where: { employmentStatus: 'IN_PROCESS', updatedAt: { gte: sevenDaysAgo } },
+      where: { interviewDate: { gte: sevenDaysAgo } },
+    }).catch(() => 0),
+    prisma.candidate.count({
+      where: {
+        OR: [
+          { employmentStatus: 'IN_PROCESS', updatedAt: { gte: sevenDaysAgo } },
+          { inProcessAt: { gte: sevenDaysAgo } },
+        ],
+      },
     }),
   ])
+  const interviews7d = interviewsTable7d + candidateInterviewDates7d
 
   // בניית אשכולות חכמים לכל תחום עיקרי ב-CRM
   const allDomainClusters: SmartCampaignCluster[] = []
@@ -838,5 +902,200 @@ export async function buildMetaCrmIntelligenceSnapshot(): Promise<MetaCrmIntelli
       coveredCrmClustersCount: coveredCount,
       uncoveredCrmClustersCount: uncoveredClusters.length,
     },
+  }
+}
+
+export interface CrmRecruitmentMemoryAndCalendar {
+  generatedAt: string
+  daysBack: number
+  upcomingDays: number
+  summary: {
+    hiredCount: number
+    inProcessCount: number
+    interviewsCalendarCount: number
+    metaScheduleSignalsCount: number
+  }
+  hired: Array<{
+    candidateId: string
+    name: string
+    city: string | null
+    positionTitle: string | null
+    positionLocation: string | null
+    hiredAt: string
+  }>
+  inProcess: Array<{
+    candidateId: string
+    name: string
+    city: string | null
+    positionTitle: string | null
+    positionLocation: string | null
+    inProcessAt: string
+    interviewDate: string | null
+  }>
+  interviewsCalendar: Array<{
+    source: 'interview_table' | 'candidate_calendar_field'
+    candidateId: string
+    candidateName: string
+    city: string | null
+    positionTitle: string | null
+    scheduledAt: string
+    status: string
+  }>
+}
+
+/**
+ * מחבר את זיכרון הגיוס ויומן הראיונות של ה-CRM:
+ * מחזיר בזמן אמת מי התקבל לעבודה, מי בתהליך / נכנס לתהליך, ומי ביומן הראיונות (כולל שדה interviewDate בכרטיס המועמד).
+ */
+export async function getCrmRecruitmentMemoryAndCalendar(options?: {
+  daysBack?: number
+  upcomingDays?: number
+  limit?: number
+}): Promise<CrmRecruitmentMemoryAndCalendar> {
+  const daysBack = Math.min(Math.max(Number(options?.daysBack || 30), 1), 90)
+  const upcomingDays = Math.min(Math.max(Number(options?.upcomingDays || 14), 1), 60)
+  const limit = Math.min(Math.max(Number(options?.limit || 40), 5), 100)
+
+  const sinceDate = new Date(Date.now() - daysBack * 24 * 60 * 60 * 1000)
+  const untilDate = new Date(Date.now() + upcomingDays * 24 * 60 * 60 * 1000)
+
+  const [hiredRows, inProcessRows, interviewTableRows, candidateCalendarRows] = await Promise.all([
+    prisma.candidate.findMany({
+      where: {
+        OR: [
+          { hiredAt: { gte: sinceDate } },
+          { employmentStatus: 'EMPLOYED', updatedAt: { gte: sinceDate } },
+        ],
+      },
+      select: {
+        id: true,
+        name: true,
+        city: true,
+        hiredAt: true,
+        updatedAt: true,
+        inProcessPosition: { select: { title: true, location: true } },
+      },
+      orderBy: [{ hiredAt: 'desc' }, { updatedAt: 'desc' }],
+      take: limit,
+    }),
+    prisma.candidate.findMany({
+      where: {
+        OR: [
+          { employmentStatus: 'IN_PROCESS', updatedAt: { gte: sinceDate } },
+          { inProcessAt: { gte: sinceDate } },
+        ],
+      },
+      select: {
+        id: true,
+        name: true,
+        city: true,
+        inProcessAt: true,
+        interviewDate: true,
+        updatedAt: true,
+        inProcessPosition: { select: { title: true, location: true } },
+      },
+      orderBy: [{ inProcessAt: 'desc' }, { updatedAt: 'desc' }],
+      take: limit,
+    }),
+    prisma.interview.findMany({
+      where: {
+        scheduledAt: { gte: sinceDate, lte: untilDate },
+      },
+      select: {
+        id: true,
+        scheduledAt: true,
+        status: true,
+        candidate: { select: { id: true, name: true, city: true } },
+        position: { select: { title: true } },
+      },
+      orderBy: { scheduledAt: 'asc' },
+      take: limit,
+    }),
+    prisma.candidate.findMany({
+      where: {
+        interviewDate: { gte: sinceDate, lte: untilDate },
+      },
+      select: {
+        id: true,
+        name: true,
+        city: true,
+        interviewDate: true,
+        employmentStatus: true,
+        inProcessPosition: { select: { title: true } },
+      },
+      orderBy: { interviewDate: 'asc' },
+      take: limit,
+    }),
+  ])
+
+  const calendarItems: CrmRecruitmentMemoryAndCalendar['interviewsCalendar'] = []
+  const seenCalendarKeys = new Set<string>()
+
+  for (const iv of interviewTableRows) {
+    if (!iv.candidate) continue
+    const dayKey = `${iv.candidate.id}:${iv.scheduledAt.toISOString().slice(0, 10)}`
+    seenCalendarKeys.add(dayKey)
+    calendarItems.push({
+      source: 'interview_table',
+      candidateId: iv.candidate.id,
+      candidateName: iv.candidate.name,
+      city: iv.candidate.city,
+      positionTitle: iv.position?.title || null,
+      scheduledAt: iv.scheduledAt.toISOString(),
+      status: iv.status,
+    })
+  }
+
+  for (const c of candidateCalendarRows) {
+    if (!c.interviewDate) continue
+    const dayKey = `${c.id}:${c.interviewDate.toISOString().slice(0, 10)}`
+    if (seenCalendarKeys.has(dayKey)) continue
+    seenCalendarKeys.add(dayKey)
+    calendarItems.push({
+      source: 'candidate_calendar_field',
+      candidateId: c.id,
+      candidateName: c.name,
+      city: c.city,
+      positionTitle: c.inProcessPosition?.title || null,
+      scheduledAt: c.interviewDate.toISOString(),
+      status: c.employmentStatus || 'SCHEDULED',
+    })
+  }
+
+  calendarItems.sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt))
+
+  const scheduleCandidateIds = new Set<string>([
+    ...inProcessRows.map((c) => c.id),
+    ...calendarItems.map((i) => i.candidateId),
+  ])
+
+  return {
+    generatedAt: new Date().toISOString(),
+    daysBack,
+    upcomingDays,
+    summary: {
+      hiredCount: hiredRows.length,
+      inProcessCount: inProcessRows.length,
+      interviewsCalendarCount: calendarItems.length,
+      metaScheduleSignalsCount: scheduleCandidateIds.size,
+    },
+    hired: hiredRows.map((c) => ({
+      candidateId: c.id,
+      name: c.name,
+      city: c.city,
+      positionTitle: c.inProcessPosition?.title || null,
+      positionLocation: c.inProcessPosition?.location || null,
+      hiredAt: (c.hiredAt || c.updatedAt).toISOString(),
+    })),
+    inProcess: inProcessRows.map((c) => ({
+      candidateId: c.id,
+      name: c.name,
+      city: c.city,
+      positionTitle: c.inProcessPosition?.title || null,
+      positionLocation: c.inProcessPosition?.location || null,
+      inProcessAt: (c.inProcessAt || c.updatedAt).toISOString(),
+      interviewDate: c.interviewDate ? c.interviewDate.toISOString() : null,
+    })),
+    interviewsCalendar: calendarItems,
   }
 }

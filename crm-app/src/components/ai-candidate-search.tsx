@@ -110,7 +110,7 @@ export function AICandidateSearch() {
   useEffect(() => {
     if (searchMode === 'position' && positions.length === 0) {
       setLoadingPositions(true)
-      fetch('/api/positions?fast=true&limit=500')
+      fetch('/api/positions?active=true&fast=true&limit=500')
         .then(r => r.ok ? r.json() : { positions: [] })
         .then(d => setPositions(d.positions || []))
         .catch(() => {})

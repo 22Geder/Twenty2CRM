@@ -5,12 +5,13 @@ import Link from "next/link"
 import { PositionsClient } from "@/components/positions-client"
 
 async function getPositions() {
-  return await prisma.position.findMany({
+  const rows = await prisma.position.findMany({
     orderBy: { createdAt: 'desc' },
     select: {
       id: true,
       title: true,
       active: true,
+      closedAt: true,
       priority: true,
       location: true,
       employmentType: true,
@@ -24,6 +25,10 @@ async function getPositions() {
       tags: { select: { id: true, name: true } },
     },
   })
+  return rows.map(({ closedAt, ...pos }) => ({
+    ...pos,
+    active: Boolean(pos.active && !closedAt),
+  }))
 }
 
 export default async function PositionsPage() {

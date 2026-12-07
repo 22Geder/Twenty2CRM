@@ -21,7 +21,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
       where: { id },
       include: {
         positions: {
-          orderBy: { createdAt: 'desc' },
+          orderBy: [{ active: 'desc' }, { updatedAt: 'desc' }],
           include: {
             applications: {
               orderBy: { appliedAt: 'desc' },

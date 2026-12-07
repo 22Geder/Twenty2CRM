@@ -20,7 +20,7 @@ export async function GET() {
           }
         },
         positions: {
-          select: { updatedAt: true, active: true }
+          select: { updatedAt: true, active: true, closedAt: true }
         }
       }
     })
@@ -29,7 +29,7 @@ export async function GET() {
       const lastPositionUpdate = positions.length > 0
         ? positions.reduce((latest, p) => p.updatedAt > latest ? p.updatedAt : latest, positions[0].updatedAt)
         : null
-      const activePositions = positions.filter((p) => p.active).length
+      const activePositions = positions.filter((p) => p.active && !p.closedAt).length
       return { ...emp, lastPositionUpdate, activePositions }
     })
 

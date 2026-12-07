@@ -40,7 +40,7 @@ const QUICK_SEARCHES = [
 
 export function PositionsClient({ positions }: { positions: PositionWithRelations[] }) {
   const [searchQuery, setSearchQuery] = useState("")
-  const [filterStatus, setFilterStatus] = useState<"all" | "active" | "draft">("all")
+  const [filterStatus, setFilterStatus] = useState<"all" | "active" | "draft">("active")
   const [filterCity, setFilterCity] = useState("")
   const [filterEmployer, setFilterEmployer] = useState("")
   const [filterType, setFilterType] = useState("")
@@ -80,27 +80,33 @@ export function PositionsClient({ positions }: { positions: PositionWithRelation
     setShowCount(PAGE_SIZE)
   }, [searchQuery, filterStatus, filterCity, filterEmployer, filterType, sortBy])
 
+  const statusScopedPositions = useMemo(() => {
+    if (filterStatus === "active") return positions.filter(p => p.active)
+    if (filterStatus === "draft") return positions.filter(p => !p.active)
+    return positions
+  }, [positions, filterStatus])
+
   const cityCounts = useMemo(() => {
     const counts = new Map<string, number>()
-    for (const p of positions) {
+    for (const p of statusScopedPositions) {
       for (const city of new Set(extractCities(p.location))) {
         counts.set(city, (counts.get(city) ?? 0) + 1)
       }
     }
     return counts
-  }, [positions])
+  }, [statusScopedPositions])
 
   const cities = useMemo(() => sortCitiesHe([...cityCounts.keys()]), [cityCounts])
 
   const employers = useMemo(() => {
-    const emps = positions.map(p => p.employer?.name).filter((e): e is string => !!e)
+    const emps = statusScopedPositions.map(p => p.employer?.name).filter((e): e is string => !!e)
     return [...new Set(emps)].sort()
-  }, [positions])
+  }, [statusScopedPositions])
 
   const employmentTypes = useMemo(() => {
-    const types = positions.map(p => p.employmentType).filter((t): t is string => !!t)
+    const types = statusScopedPositions.map(p => p.employmentType).filter((t): t is string => !!t)
     return [...new Set(types)].sort()
-  }, [positions])
+  }, [statusScopedPositions])
 
   const [debouncedQuery, setDebouncedQuery] = useState("")
   useEffect(() => {
@@ -160,7 +166,7 @@ export function PositionsClient({ positions }: { positions: PositionWithRelation
 
   const activeFiltered = filtered.filter(p => p.active)
   const draftFiltered = filtered.filter(p => !p.active)
-  const hasFilters = !!searchQuery || filterStatus !== "all" || !!filterCity || !!filterEmployer || !!filterType
+  const hasFilters = !!searchQuery || filterStatus !== "active" || !!filterCity || !!filterEmployer || !!filterType
 
   // pagination - split active/draft across pages
   const visibleActive = activeFiltered.slice(0, showCount)
@@ -172,7 +178,7 @@ export function PositionsClient({ positions }: { positions: PositionWithRelation
 
   function clearFilters() {
     setSearchQuery("")
-    setFilterStatus("all")
+    setFilterStatus("active")
     setFilterCity("")
     setFilterEmployer("")
     setFilterType("")
@@ -181,7 +187,7 @@ export function PositionsClient({ positions }: { positions: PositionWithRelation
 
   function removeFilter(key: string) {
     if (key === "search") setSearchQuery("")
-    if (key === "status") setFilterStatus("all")
+    if (key === "status") setFilterStatus("active")
     if (key === "city") setFilterCity("")
     if (key === "employer") setFilterEmployer("")
     if (key === "type") setFilterType("")
@@ -190,7 +196,7 @@ export function PositionsClient({ positions }: { positions: PositionWithRelation
   // Active filter chips
   const activeFilterChips = [
     searchQuery && { key: "search", label: `"${searchQuery}"` },
-    filterStatus !== "all" && { key: "status", label: filterStatus === "active" ? "פעילות" : "טיוטות" },
+    filterStatus !== "active" && { key: "status", label: filterStatus === "all" ? "כולל לא פעילות" : "לא פעילות / ארכיון" },
     filterCity && { key: "city", label: `📍 ${filterCity}` },
     filterEmployer && { key: "employer", label: `🏢 ${filterEmployer}` },
     filterType && { key: "type", label: `⏱ ${filterType}` },
@@ -263,9 +269,9 @@ export function PositionsClient({ positions }: { positions: PositionWithRelation
               {/* Status Tabs */}
               <div className="flex gap-1 bg-slate-100 rounded-lg p-1">
                 {([
-                  { val: "all", label: `הכל (${positions.length})` },
                   { val: "active", label: `פעילות (${positions.filter(p => p.active).length})` },
-                  { val: "draft", label: `טיוטות (${positions.filter(p => !p.active).length})` },
+                  { val: "draft", label: `לא פעילות / ארכיון (${positions.filter(p => !p.active).length})` },
+                  { val: "all", label: `הכל (${positions.length})` },
                 ] as const).map(opt => (
                   <button
                     key={opt.val}

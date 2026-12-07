@@ -174,7 +174,7 @@ const functionDeclarations: FunctionDeclaration[] = [
 //  מימוש הכלים - Prisma, קריאה בלבד
 // ────────────────────────────────────────────────────────────────
 async function searchPositions(search?: string | null, location?: string | null) {
-  const where: Prisma.PositionWhereInput = { active: true }
+  const where: Prisma.PositionWhereInput = { active: true, closedAt: null }
   const or: Prisma.PositionWhereInput[] = []
   if (search) {
     or.push(
@@ -326,7 +326,7 @@ async function searchEmployers(search?: string | null) {
       id: true,
       name: true,
       website: true,
-      positions: { where: { active: true }, select: { id: true } },
+      positions: { where: { active: true, closedAt: null }, select: { id: true } },
     },
   })
   return {
@@ -377,7 +377,7 @@ async function getStats() {
 
   const [activePositions, totalCandidates, upcomingInterviews, hiredThisMonth, byStage] =
     await Promise.all([
-      prisma.position.count({ where: { active: true } }),
+      prisma.position.count({ where: { active: true, closedAt: null } }),
       prisma.candidate.count(),
       prisma.interview.count({
         where: { scheduledAt: { gte: new Date() }, status: "SCHEDULED" },
@@ -413,7 +413,7 @@ async function matchCandidateToPositions(candidateId: string, budget: AvigdorCha
   // Prisma אינו מבטל שאילתה שכבר נשלחה; אחרי timeout לא מתחילים את הקריאה הבאה.
   budget.remainingMs()
   const positions = await prisma.position.findMany({
-    where: { active: true },
+    where: { active: true, closedAt: null },
     take: AVIGDOR_CHAT_LIMITS.positions,
     orderBy: [{ priority: "desc" }, { createdAt: "desc" }],
     select: {

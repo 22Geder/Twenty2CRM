@@ -41,10 +41,14 @@ interface Position {
   title: string
   location?: string
   active: boolean
+  closedAt?: string | null
   createdAt: string
   updatedAt?: string
   applications: Application[]
 }
+
+const isPositionLive = (p: Pick<Position, "active" | "closedAt">): boolean =>
+  Boolean(p.active && !p.closedAt)
 
 interface Application {
   id: string
@@ -146,6 +150,7 @@ export default function EmployerDetailPage({ params }: PageProps) {
   })
   
   // Matching candidates state
+  const [positionTab, setPositionTab] = useState<'active' | 'inactive'>('active')
   const [selectedPositionId, setSelectedPositionId] = useState<string | null>(null)
   const [matchingCandidates, setMatchingCandidates] = useState<MatchingCandidate[]>([])
   const [loadingMatches, setLoadingMatches] = useState(false)
@@ -233,11 +238,14 @@ export default function EmployerDetailPage({ params }: PageProps) {
       })
       
       if (response.ok) {
+        const nextActive = !currentActive
         // Update local state
         setEmployer({
           ...employer,
           positions: employer.positions.map(p => 
-            p.id === positionId ? { ...p, active: !currentActive } : p
+            p.id === positionId
+              ? { ...p, active: nextActive, closedAt: nextActive ? null : new Date().toISOString() }
+              : p
           )
         })
       } else {
@@ -403,7 +411,10 @@ export default function EmployerDetailPage({ params }: PageProps) {
 
   // Calculate stats
   const totalPositions = employer.positions.length
-  const activePositions = employer.positions.filter(p => p.active).length
+  const activePositionsList = employer.positions.filter(isPositionLive)
+  const inactivePositionsList = employer.positions.filter(p => !isPositionLive(p))
+  const activePositions = activePositionsList.length
+  const displayedPositions = positionTab === 'active' ? activePositionsList : inactivePositionsList
   const totalCandidates = employer.positions.reduce((sum, p) => sum + p.applications.length, 0)
   const hiredCandidates = employer.positions.reduce(
     (sum, p) => sum + p.applications.filter(a => a.status === "HIRED").length, 0
@@ -612,11 +623,11 @@ export default function EmployerDetailPage({ params }: PageProps) {
         {/* Positions List */}
         <div className="col-span-1">
           <Card className="border border-slate-200 shadow-sm overflow-hidden">
-            <CardHeader className="bg-slate-50 border-b border-slate-200 text-slate-900">
+            <CardHeader className="bg-slate-50 border-b border-slate-200 text-slate-900 space-y-3">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <CardTitle className="flex items-center gap-2">
                   <Briefcase className="h-5 w-5" />
-                  משרות ({totalPositions})
+                  משרות ({activePositions})
                 </CardTitle>
                 <div className="flex items-center gap-1.5">
                   <Link href={`/dashboard/positions/bulk-upload?employerId=${employer.id}`}>
@@ -633,16 +644,44 @@ export default function EmployerDetailPage({ params }: PageProps) {
                   </Link>
                 </div>
               </div>
+              {inactivePositionsList.length > 0 && (
+                <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-200/70 p-1">
+                  <button
+                    type="button"
+                    onClick={() => setPositionTab('active')}
+                    className={`rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                      positionTab === 'active'
+                        ? 'bg-white text-teal-800 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    פעילות ({activePositions})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPositionTab('inactive')}
+                    className={`rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                      positionTab === 'inactive'
+                        ? 'bg-white text-slate-800 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    לא פעילות / ארכיון ({inactivePositionsList.length})
+                  </button>
+                </div>
+              )}
             </CardHeader>
             <CardContent className="p-0">
-              {employer.positions.length === 0 ? (
+              {displayedPositions.length === 0 ? (
                 <div className="p-8 text-center text-muted-foreground">
                   <Briefcase className="h-12 w-12 mx-auto mb-2 opacity-30" />
-                  <p>אין משרות ללקוח זה</p>
+                  <p>{positionTab === 'active' ? 'אין משרות פעילות ללקוח זה' : 'אין משרות בארכיון'}</p>
                 </div>
               ) : (
                 <div className="divide-y divide-slate-100">
-                  {employer.positions.map((position) => (
+                  {displayedPositions.map((position) => {
+                    const live = isPositionLive(position)
+                    return (
                     <div 
                       key={position.id} 
                       className={`p-4 transition-colors cursor-pointer ${
@@ -661,14 +700,14 @@ export default function EmployerDetailPage({ params }: PageProps) {
                           )}
                         </div>
                         <button
-                          onClick={(e) => handleTogglePosition(e, position.id, position.active)}
+                          onClick={(e) => handleTogglePosition(e, position.id, live)}
                           className={`px-2 py-1 rounded text-xs font-medium transition-colors cursor-pointer ${
-                            position.active 
+                            live 
                               ? "bg-green-100 text-green-700 hover:bg-green-200" 
                               : "bg-gray-100 text-gray-700 hover:bg-gray-200"
                           }`}
                         >
-                          {position.active ? "פעילה" : "סגורה"}
+                          {live ? "פעילה" : "סגורה"}
                         </button>
                       </div>
                       <div className="flex items-center gap-3 mt-2">
@@ -688,7 +727,8 @@ export default function EmployerDetailPage({ params }: PageProps) {
                         </span>
                       </div>
                     </div>
-                  ))}
+                    )
+                  })}
                 </div>
               )}
             </CardContent>
@@ -714,8 +754,8 @@ export default function EmployerDetailPage({ params }: PageProps) {
               onClick={() => {
                 if (selectedPositionId) {
                   setRightPanelView('matches')
-                } else if (employer.positions.length > 0) {
-                  fetchMatchingCandidates(employer.positions[0].id)
+                } else if (activePositionsList.length > 0) {
+                  fetchMatchingCandidates(activePositionsList[0].id)
                 }
               }}
               className={rightPanelView === 'matches' ? 'bg-teal-700 hover:bg-teal-800' : ''}

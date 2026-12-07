@@ -37,7 +37,7 @@ export async function GET() {
       prisma.position.count(),
       
       // Active positions
-      prisma.position.count({ where: { active: true } }),
+      prisma.position.count({ where: { active: true, closedAt: null } }),
       
       // Total applications
       prisma.application.count(),

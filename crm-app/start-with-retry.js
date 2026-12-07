@@ -75,16 +75,7 @@ async function main() {
   // Step 2: Apply reviewed migrations only. Never infer or force schema changes at startup.
   deployMigrations();
 
-  // Step 3: Run seed/update script (non-critical - don't crash if it fails)
-  try {
-    console.log('📦 Running update-sela-positions...');
-    execSync('node prisma/update-sela-positions.js', { stdio: 'inherit' });
-    console.log('✅ Update complete');
-  } catch (err) {
-    console.warn('⚠️ update-sela-positions failed (non-critical):', err.message);
-  }
-
-  // Step 4: Start the app
+  // Step 3: Start the app (no legacy seed scripts on startup — positions are managed via CRM UI)
   console.log('🚀 Starting Next.js app...');
   const port = process.env.PORT || '3000';
   

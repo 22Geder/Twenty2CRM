@@ -347,6 +347,39 @@ describe("GET /api/cron/facebook-publish", () => {
       )
     })
 
+    it("ניסיון בדיקה לא מכריע (NOT_MEMBER) - לא משחרר את ההגבלה, מסומן, וממשיך לקבוצה הבאה עד פוסט אחד שהצליח", async () => {
+      vi.setSystemTime(new Date("2026-12-08T12:00:30Z")) // 14:00 שעון ישראל
+      mocks.prisma.facebookModuleSettings.findFirst.mockResolvedValueOnce(settings)
+      mocks.prisma.facebookPublishLog.findMany.mockResolvedValueOnce([dialogFail("2026-12-08T09:20:00Z"), dialogFail("2026-12-08T09:19:00Z"), dialogFail("2026-12-08T09:18:00Z")])
+      mocks.prisma.facebookSchedule.findFirst.mockResolvedValueOnce(schedule(["g1", "g2", "g3", "g4"]))
+      mocks.prisma.facebookGroup.findMany.mockResolvedValue(groupRows(["g1", "g2", "g3", "g4"]))
+      mocks.prisma.user.findMany.mockResolvedValue([{ id: "admin-1" }])
+      mocks.prisma.notification.create.mockResolvedValue({})
+      mocks.launchFacebookBrowser.mockResolvedValueOnce({ close: vi.fn().mockResolvedValue(undefined) })
+      mocks.publishPostToGroup
+        .mockResolvedValueOnce({ success: false, error: "NOT_MEMBER: x" })
+        .mockResolvedValueOnce({ success: true })
+        .mockResolvedValue({ success: true })
+
+      const body = await (await GET(makeRequest("test-cron-secret"))).json()
+
+      expect(mocks.publishPostToGroup).toHaveBeenCalledTimes(2) // g1 לא מכריע, g2 הצליח - ועוצרים (פוסט אחד בלבד)
+      expect(body.successCount).toBe(1)
+      expect(mocks.prisma.facebookPublishLog.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ errorMessage: expect.stringMatching(/^PROBE_INCONCLUSIVE: NOT_MEMBER/) }) })
+      )
+    })
+
+    it("ניסיון לא-מכריע ביומן לא נחשב 'ההגבלה הוסרה' - החשבון נשאר במצב הגבלה", async () => {
+      mocks.prisma.facebookModuleSettings.findFirst.mockResolvedValueOnce(settings)
+      mocks.prisma.facebookPublishLog.findMany.mockResolvedValueOnce([
+        { status: "FAILED", errorMessage: "PROBE_INCONCLUSIVE: NOT_MEMBER: x", createdAt: new Date("2026-12-08T09:30:00Z") },
+        dialogFail("2026-12-08T09:20:00Z"), dialogFail("2026-12-08T09:19:00Z"), dialogFail("2026-12-08T09:18:00Z"),
+      ])
+      const body = await (await GET(makeRequest("test-cron-secret"))).json()
+      expect(body.reason).toBe("ACCOUNT_RESTRICTED")
+      expect(mocks.publishPostToGroup).not.toHaveBeenCalled()
+    })
     it("3 כישלונות ברצף בריצה רגילה - עוצר מיד, לא ממשיך לשאר הקבוצות ומתריע", async () => {
       mocks.prisma.facebookModuleSettings.findFirst.mockResolvedValueOnce(settings)
       mocks.prisma.facebookAccount.findFirst.mockResolvedValueOnce(connectedAccount)

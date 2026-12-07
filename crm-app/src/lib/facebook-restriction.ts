@@ -12,6 +12,16 @@ export const RESTRICTION_FAILURE_STREAK = 3
 // קידומת לשגיאה ביומן: כישלון ברמת החשבון - לא נספר כניסיון כושל של הקבוצה (שלא "תישרף" בתזמון)
 export const ACCOUNT_RESTRICTED_PREFIX = "ACCOUNT_RESTRICTED"
 
+// ניסיון בדיקה "לא מכריע" (07.12.2026): הקבוצה שנבחרה לבדיקה נכשלה מסיבה שלה (החשבון לא חבר בה / אין תיבת פוסט) -
+// זה לא אומר שההגבלה הוסרה ולא שהיא בתוקף. כישלון כזה מסומן בקידומת, לא משחרר את ההגבלה, והבדיקה ממשיכה לקבוצה הבאה.
+export const PROBE_INCONCLUSIVE_PREFIX = "PROBE_INCONCLUSIVE"
+export const PROBE_MAX_GROUPS = 3 // כמה קבוצות לנסות בניסיון בדיקה אחד עד שמתקבלת תשובה ברורה
+export const PROBE_MAX_INCONCLUSIVE_PER_SLOT = 6 // אחרי כך וכך ניסיונות לא-מכריעים מחכים לשעת הבדיקה הבאה
+
+export function isInconclusiveProbe(errorMessage: string | null | undefined): boolean {
+  return Boolean(errorMessage && errorMessage.startsWith(PROBE_INCONCLUSIVE_PREFIX))
+}
+
 export type RestrictionLog = { status: string; errorMessage: string | null }
 
 export function isRestrictionError(errorMessage: string | null | undefined): boolean {

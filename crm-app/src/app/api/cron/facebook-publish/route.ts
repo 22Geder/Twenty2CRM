@@ -8,7 +8,7 @@ import { ensureRecruiterPhoneInPost } from "@/lib/facebook-job-post"
 import { CLIENT_POST_SOURCE, ensureClientPhoneInPost } from "@/lib/facebook-client-post"
 import { clampGroupsPerRun, DEFAULT_DELAY_MIN_SECONDS, DEFAULT_DELAY_MAX_SECONDS, CONTINUOUS_PUBLISH_MINUTES, REST_BREAK_MINUTES, isWithinPublishWindow, nextPublishWindowStart, PUBLISH_WINDOW_START_HOUR, PUBLISH_WINDOW_END_HOUR, START_JITTER_MIN_SECONDS, START_JITTER_MAX_SECONDS } from "@/lib/facebook-limits"
 import { runAutopilot, isPositionActiveForFacebook, pauseFacebookPublishingForPositions } from "@/lib/facebook-publish-board"
-import { ACCOUNT_RESTRICTED_PREFIX, RESTRICTION_FAILURE_STREAK, canProbeNow, isAccountLevelFailure, isRestrictedFromLogs, isRestrictionError, nextProbeSlotAt } from "@/lib/facebook-restriction"
+import { ACCOUNT_RESTRICTED_PREFIX, RESTRICTION_FAILURE_STREAK, PROBE_INCONCLUSIVE_PREFIX, PROBE_MAX_GROUPS, PROBE_MAX_INCONCLUSIVE_PER_SLOT, canProbeNow, isAccountLevelFailure, isInconclusiveProbe, isRestrictedFromLogs, isRestrictionError, lastProbeSlotAt, nextProbeSlotAt } from "@/lib/facebook-restriction"
 import { getIsraelParts } from "@/lib/israel-time"
 import { buildAccountContext, accountDailyLimit, type AccountContext } from "@/lib/facebook-accounts"
 
@@ -97,12 +97,18 @@ async function runForAccount(account: FacebookAccountRow, accountContext: Accoun
   const recentAttempts = await prisma.facebookPublishLog.findMany({
     where: { status: { in: ["SUCCESS", "FAILED"] }, group: { accountId: account.id } },
     orderBy: { createdAt: "desc" },
-    take: RESTRICTION_FAILURE_STREAK,
+    take: RESTRICTION_FAILURE_STREAK + PROBE_MAX_INCONCLUSIVE_PER_SLOT + PROBE_MAX_GROUPS,
     select: { status: true, errorMessage: true, createdAt: true },
   })
-  const probeMode = isRestrictedFromLogs(recentAttempts)
-  if (probeMode && !canProbeNow(new Date(), recentAttempts[0]?.createdAt ?? null)) {
-    return NextResponse.json({ skipped: true, reason: "ACCOUNT_RESTRICTED", nextProbeAt: nextProbeSlotAt().toISOString() }, { headers })
+  // ניסיונות בדיקה לא-מכריעים (קבוצה שהחשבון לא חבר בה וכד׳) לא משחררים את ההגבלה ולא נספרים כניסיון הבדיקה של השעה
+  const conclusiveAttempts = recentAttempts.filter((l) => !isInconclusiveProbe(l.errorMessage))
+  const probeMode = isRestrictedFromLogs(conclusiveAttempts)
+  if (probeMode) {
+    const slotStart = lastProbeSlotAt()
+    const inconclusiveThisSlot = recentAttempts.filter((l) => isInconclusiveProbe(l.errorMessage) && l.createdAt >= slotStart).length
+    if (!canProbeNow(new Date(), conclusiveAttempts[0]?.createdAt ?? null) || inconclusiveThisSlot >= PROBE_MAX_INCONCLUSIVE_PER_SLOT) {
+      return NextResponse.json({ skipped: true, reason: "ACCOUNT_RESTRICTED", nextProbeAt: nextProbeSlotAt().toISOString() }, { headers })
+    }
   }
   // חלון פרסום יומי 06:00-22:00 שעון ישראל - בלילה לא נוגעים בפייסבוק (דרישת הלקוח 03.12.2026).
   // יוצא מן הכלל יחיד: ניסיון הבדיקה של 02:00 בזמן הגבלה (פוסט אחד בלבד).
@@ -195,7 +201,8 @@ async function runForAccount(account: FacebookAccountRow, accountContext: Accoun
     )
   }
 
-  await prisma.facebookAccount.update({ where: { id: account.id }, data: { isPublishing: true, publishingLockedAt: new Date() } })
+  // lastUsedAt מתעדכן כבר בתחילת הריצה: סדר החשבונות נקבע לפי מי שרץ הכי מזמן, כך שחשבון שנכשל לא "תוקע" את התור של חשבון אחר
+  await prisma.facebookAccount.update({ where: { id: account.id }, data: { isPublishing: true, publishingLockedAt: new Date(), lastUsedAt: new Date() } })
   await prisma.facebookSchedule.update({ where: { id: schedule.id }, data: { status: "RUNNING" } })
 
   const runId = `${schedule.id}-${Date.now()}`
@@ -219,7 +226,8 @@ async function runForAccount(account: FacebookAccountRow, accountContext: Accoun
   const pendingGroupIds = allGroupIds.filter((id) => !alreadyPublishedGroupIds.has(id) && !givenUpGroupIds.has(id))
 
   // ניסיון בדיקה בזמן הגבלה = קבוצה אחת בלבד
-  const groupsThisRun = pendingGroupIds.slice(0, probeMode ? 1 : Math.min(maxGroupsPerRun, remainingToday))
+  // בניסיון בדיקה מפרסמים פוסט אחד בלבד; עד PROBE_MAX_GROUPS קבוצות מנוסות רק אם הראשונות נכשלו מסיבה של הקבוצה עצמה
+  const groupsThisRun = pendingGroupIds.slice(0, probeMode ? Math.min(PROBE_MAX_GROUPS, remainingToday) : Math.min(maxGroupsPerRun, remainingToday))
   const foundGroups = await prisma.facebookGroup.findMany({ where: { id: { in: groupsThisRun }, active: true, accountId: account.id } })
   // שומרים על סדר התזמון (הקבוצות הגדולות ביותר קודם) - findMany לא מבטיח סדר
   const groups = groupsThisRun.map((id) => foundGroups.find((g) => g.id === id)).filter((g): g is (typeof foundGroups)[number] => Boolean(g))
@@ -304,7 +312,14 @@ async function runForAccount(account: FacebookAccountRow, accountContext: Accoun
           })
           break
         }
+      } else if (probeMode) {
+        // כישלון של הקבוצה עצמה (לא חבר / אין תיבת פוסט) - לא מכריע לגבי ההגבלה; מסמנים וממשיכים לקבוצה הבאה
+        await prisma.facebookPublishLog.updateMany({
+          where: { scheduleId: schedule.id, groupId: group.id, runId, status: "FAILED" },
+          data: { errorMessage: `${PROBE_INCONCLUSIVE_PREFIX}: ${(result.error || "UNKNOWN_ERROR").slice(0, 400)}` },
+        })
       }
+      if (probeMode && result.success) break // ניסיון בדיקה = פוסט אחד שהצליח; השאר ימשיך בריצה הרגילה הבאה
 
       if (group.id !== groups[groups.length - 1]?.id) {
         await sleep(randomDelayMs(delayMinSeconds, delayMaxSeconds))

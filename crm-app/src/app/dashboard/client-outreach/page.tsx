@@ -23,6 +23,7 @@ import {
   Upload,
   Users,
   XCircle,
+  Zap,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -192,6 +193,8 @@ export default function ClientOutreachHubPage() {
   const [reportMessage, setReportMessage] = useState<{ ok: boolean; text: string } | null>(null)
   const [syncingFacebook, setSyncingFacebook] = useState(false)
   const [facebookSyncMessage, setFacebookSyncMessage] = useState<{ ok: boolean; text: string } | null>(null)
+  const [emailAutopilotRunning, setEmailAutopilotRunning] = useState(false)
+  const [emailAutopilotMessage, setEmailAutopilotMessage] = useState<{ ok: boolean; text: string } | null>(null)
 
   const loadStats = useCallback(() => {
     fetch("/api/client-leads/stats")
@@ -328,6 +331,53 @@ export default function ClientOutreachHubPage() {
     }
   }
 
+  const startEmailAutopilot = async () => {
+    setEmailAutopilotRunning(true)
+    setEmailAutopilotMessage(null)
+    try {
+      const res = await fetch("/api/client-leads/email-autopilot", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: true }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || "הפעלת הטייס האוטומטי למיילים נכשלה")
+
+      const sentNow = data.immediate?.sent ?? 0
+      const failedNow = data.immediate?.failed ?? 0
+      const skippedReason = data.immediate?.skippedReason as string | undefined
+      const added = data.emailQueued ?? 0
+      const inQueue = data.rescheduled ?? 0
+
+      let text: string
+      if (sentNow > 0) {
+        text = `טייס אוטומטי הופעל — נשלח מייל ראשון עכשיו!${added > 0 ? ` ${added} מיילים נוספו לתור.` : ""} המערכת ממשיכה לשלוח אוטומטית.`
+      } else if (failedNow > 0) {
+        text = `טייס אוטומטי הופעל (${inQueue} בתור), אך ניסיון השליחה המיידי נכשל — בדוק את חיבור תיבת המייל.`
+      } else if (skippedReason === "waiting for interval") {
+        text = `טייס אוטומטי פעיל (${inQueue} בתור) — המייל הקודם יצא ממש עכשיו, הבא יישלח בעוד כמה דקות.`
+      } else if (skippedReason === "daily limit reached") {
+        text = `טייס אוטומטי פעיל (${inQueue} בתור) — הגעת לתקרה היומית להיום, המערכת תמשיך אוטומטית מחר ב-08:00.`
+      } else if (skippedReason === "outside working hours" || skippedReason === "not a work day") {
+        text = `טייס אוטומטי הופעל (${inQueue} בתור) — השליחה תחל אוטומטית בחלון הפעילות הקרוב (א׳-ה׳ 08:00-19:00).`
+      } else if (added === 0 && inQueue === 0) {
+        text = "טייס אוטומטי פעיל — אין כרגע לידים חדשים שממתינים למייל (כל הלידים הרלוונטיים כבר טופלו)."
+      } else {
+        text = `טייס אוטומטי הופעל — ${inQueue} מיילים בתור, המערכת שולחת אוטומטית.`
+      }
+
+      setEmailAutopilotMessage({ ok: failedNow === 0, text })
+      loadStats()
+    } catch (e) {
+      setEmailAutopilotMessage({
+        ok: false,
+        text: e instanceof Error ? e.message : "הפעלת הטייס האוטומטי למיילים נכשלה",
+      })
+    } finally {
+      setEmailAutopilotRunning(false)
+    }
+  }
+
   if (sessionStatus === "loading") {
     return (
       <div className="p-6 flex items-center justify-center" dir="rtl">
@@ -372,12 +422,21 @@ export default function ClientOutreachHubPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              disabled={emailAutopilotRunning || (stats !== null && !stats.email.senderConnected)}
+              onClick={startEmailAutopilot}
+            >
+              {emailAutopilotRunning ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
+              טייס אוטומטי למיילים
+            </Button>
             <Button type="button" variant="outline" size="sm" onClick={loadStats}>
               <RefreshCw className="h-3.5 w-3.5" />
               רענן נתונים
             </Button>
             <Link href="/dashboard/client-outreach/leads">
-              <Button type="button" size="sm">
+              <Button type="button" variant="outline" size="sm">
                 <Table2 className="h-3.5 w-3.5" />
                 טבלת הלידים
               </Button>
@@ -442,6 +501,23 @@ export default function ClientOutreachHubPage() {
         <div className="text-sm text-red-600 flex items-center gap-2">
           <XCircle className="h-4 w-4" />
           {statsError}
+        </div>
+      )}
+
+      {emailAutopilotMessage && (
+        <div
+          className={`flex items-center gap-2 rounded-xl border p-3 text-sm ${
+            emailAutopilotMessage.ok
+              ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+              : "border-red-200 bg-red-50 text-red-900"
+          }`}
+        >
+          {emailAutopilotMessage.ok ? (
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+          ) : (
+            <XCircle className="h-4 w-4 shrink-0" />
+          )}
+          <span>{emailAutopilotMessage.text}</span>
         </div>
       )}
 
@@ -689,6 +765,14 @@ export default function ClientOutreachHubPage() {
                   <div className="flex gap-2 flex-wrap">
                     <Button
                       size="sm"
+                      disabled={emailAutopilotRunning || !stats.email.senderConnected}
+                      onClick={startEmailAutopilot}
+                    >
+                      {emailAutopilotRunning ? <Loader2 className="h-4 w-4 animate-spin" /> : <Zap className="h-4 w-4" />}
+                      טייס אוטומטי — התחל לשלוח עכשיו
+                    </Button>
+                    <Button
+                      size="sm"
                       variant="outline"
                       disabled={toggling === "email"}
                       onClick={() => toggleAutomation("email", !stats.email.paused)}
@@ -702,6 +786,11 @@ export default function ClientOutreachHubPage() {
                       </Button>
                     </Link>
                   </div>
+                  {emailAutopilotMessage && (
+                    <p className={emailAutopilotMessage.ok ? "text-emerald-700" : "text-red-600"}>
+                      {emailAutopilotMessage.text}
+                    </p>
+                  )}
                 </>
               )}
             </CardContent>

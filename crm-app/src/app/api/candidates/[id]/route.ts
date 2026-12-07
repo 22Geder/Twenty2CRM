@@ -4,6 +4,7 @@ import { getServerSession } from "next-auth"
 import { authOptions } from "@/app/api/auth/[...nextauth]/route"
 import { prisma } from "@/lib/prisma"
 import { sendProcessEntryEmail, sendCandidateStatusChangeEmail } from "@/lib/process-notifications"
+import { sendCrmConversionSignalToMeta } from "@/lib/meta-crm-bridge"
 import { syncInProcessCandidateToTeamCalendars } from "@/lib/in-process-candidate-calendar"
 import { syncCandidateInterviewToTeamCalendars } from "@/lib/candidate-interview-calendar"
 import { syncCandidateStatusToTeamCalendars } from "@/lib/candidate-status-calendar"
@@ -476,6 +477,14 @@ async function syncEmploymentStatusSideEffects(input: {
         phone,
         recruiterName,
       })
+      await sendCrmConversionSignalToMeta({
+        stage: 'IN_PROCESS',
+        candidateId,
+        candidateName,
+        phone,
+        positionId,
+        positionTitle,
+      })
     } else if (employmentStatus === 'EMPLOYED' || employmentStatus === 'REJECTED') {
       await sendCandidateStatusChangeEmail({
         candidateName,
@@ -486,6 +495,16 @@ async function syncEmploymentStatusSideEffects(input: {
         oldStatus: previousStatus,
         candidateId,
       })
+      if (employmentStatus === 'EMPLOYED') {
+        await sendCrmConversionSignalToMeta({
+          stage: 'HIRED',
+          candidateId,
+          candidateName,
+          phone,
+          positionId,
+          positionTitle,
+        })
+      }
     } else if (previousStatus === 'IN_PROCESS') {
       await sendCandidateStatusChangeEmail({
         candidateName,

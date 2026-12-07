@@ -5,6 +5,7 @@ import { authOptions } from "@/app/api/auth/[...nextauth]/route"
 import { prisma } from "@/lib/prisma"
 import { createCalendarEvent } from "@/lib/google-calendar"
 import { generateICalString } from "@/lib/ical-helper"
+import { sendCrmConversionSignalToMeta } from "@/lib/meta-crm-bridge"
 import nodemailer from "nodemailer"
 
 // GET /api/interviews - קבלת כל הראיונות
@@ -213,10 +214,28 @@ export async function POST(request: NextRequest) {
       console.error("Candidate interview date sync failed:", candidateSyncError)
     }
 
-    // היומן והזימון רצים אחרי שהראיון כבר נשמר, כדי שהמסך לא יחכה ל-Google/SMTP.
-    runAfterResponse(() => syncInterviewExternally(interview, resolvedSchedulerId, scheduledAt, sendInviteToCandidate === true).catch((calendarError) => {
-      console.error("Interview calendar sync failed:", calendarError)
-    }))
+    // היומן, הזימון ושידור אות ראיון לפיקסל Meta CAPI רצים אחרי שהראיון כבר נשמר.
+    runAfterResponse(() => {
+      void sendCrmConversionSignalToMeta({
+        stage: "INTERVIEW",
+        candidateId,
+        candidateName: interview.candidate?.name,
+        phone: interview.candidate?.phone,
+        email: interview.candidate?.email,
+        city: interview.candidate?.city,
+        positionId,
+        positionTitle: interview.position?.title,
+        positionLocation: interview.position?.location,
+      })
+      return syncInterviewExternally(
+        interview,
+        resolvedSchedulerId,
+        scheduledAt,
+        sendInviteToCandidate === true
+      ).catch((calendarError) => {
+        console.error("Interview calendar sync failed:", calendarError)
+      })
+    })
 
     return NextResponse.json(interview, { status: 201 })
   } catch (error) {

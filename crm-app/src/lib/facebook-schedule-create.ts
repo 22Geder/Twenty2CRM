@@ -4,7 +4,7 @@
 
 import { prisma } from "@/lib/prisma"
 import { computeNextRunAt, type RecurrenceRule } from "@/lib/facebook-schedule"
-import { planBatchSchedules, clampDailyLimit, BATCH_STAGGER_MINUTES, type PlannedBatch } from "@/lib/facebook-limits"
+import { planBatchSchedules, dailyLimitForDate, BATCH_STAGGER_MINUTES, type PlannedBatch } from "@/lib/facebook-limits"
 
 export type TargetSelection = { groupIds?: string[]; groupTemplateId?: string }
 
@@ -36,7 +36,7 @@ export async function remainingQuotaToday(): Promise<number> {
     prisma.facebookAccount.findFirst({ select: { publishesToday: true, publishCounterDate: true } }),
     prisma.facebookModuleSettings.findFirst({ select: { dailyPublishLimit: true } }),
   ])
-  const dailyLimit = clampDailyLimit(settings?.dailyPublishLimit)
+  const dailyLimit = dailyLimitForDate(new Date(), settings?.dailyPublishLimit)
   const today = new Date().toDateString()
   const countsToday = account?.publishCounterDate && new Date(account.publishCounterDate).toDateString() === today
   const publishesToday = countsToday ? account!.publishesToday : 0

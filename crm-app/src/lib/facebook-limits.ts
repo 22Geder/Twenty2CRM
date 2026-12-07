@@ -1,12 +1,13 @@
 // מגבלות קשיחות של מודול הפרסום בקבוצות פייסבוק - תקרות מוחלטות שאי אפשר לחרוג מהן גם דרך מסך ההגדרות.
-// הוגדרו ע"י הלקוח (עודכן 06.12.2026): כל פוסט יוצא ל-10 הקבוצות הגדולות ביותר (לפי מספר חברים) של העיר + התחום, ועד 250 פרסומים ביום בלבד.
+// הוגדרו ע"י הלקוח (עודכן 06.12.2026): כל פוסט יוצא ל-10 הקבוצות הגדולות ביותר (לפי מספר חברים) של העיר + התחום.
+// תקרה יומית (עודכן 07.12.2026 אחרי שפייסבוק הגביל את החשבון ביום של 250): עד 120 ביום, ובפועל כל יום נסגר על מספר אחר ולא עגול (dailyLimitForDate).
 // קצב "אנושי" (הוגדר ע"י הלקוח 02.12.2026): 25-35 ש' אקראי בין קבוצה לקבוצה, ואחרי 15 דק' פרסום רצוף - הפסקה של 5 דק'.
 // 10 קבוצות × (~30 ש' השהיה + ~30 ש' פרסום) ≈ 10 דק' → באצ' + הפסקה ≈ 20 דק' = BATCH_STAGGER_MINUTES.
 // שעות לא עגולות (06.12.2026): כל באצ' מקבל היסט אקראי של דקות+שניות, והקרון ממתין השהיה אקראית לפני הפוסט הראשון.
 import { getIsraelParts, israelWallTimeToDate } from "./israel-time"
 
 export const MAX_GROUPS_PER_POST = 10
-export const MAX_POSTS_PER_DAY = 250
+export const MAX_POSTS_PER_DAY = 120
 export const BATCH_STAGGER_MINUTES = 20
 export const DEFAULT_DELAY_MIN_SECONDS = 25
 export const DEFAULT_DELAY_MAX_SECONDS = 35
@@ -16,7 +17,7 @@ export const REST_BREAK_MINUTES = 5 // אורך ההפסקה (גם בתוך רי
 export const PUBLISH_WINDOW_START_HOUR = 6
 export const PUBLISH_WINDOW_END_HOUR = 22
 export const DEFAULT_PUBLISH_WINDOW_START_HOUR = PUBLISH_WINDOW_START_HOUR // שעת תחילת חלון פרסום יומי לבאצ'ים שנדחים ליום הבא
-export const BATCHES_PER_DAY = Math.floor(MAX_POSTS_PER_DAY / MAX_GROUPS_PER_POST) // 25
+export const BATCHES_PER_DAY = Math.floor(MAX_POSTS_PER_DAY / MAX_GROUPS_PER_POST) // 12
 // היסט אקראי לזמני הבאצ'ים - שלא ייצאו ב-:00/:20/:40 בדיוק (נראה כמו מכונה)
 export const BATCH_JITTER_MAX_MINUTES = 9
 // השהיה אקראית בתחילת כל ריצת קרון לפני הפוסט הראשון (הקרון מתקתק בדקות עגולות)
@@ -50,6 +51,27 @@ export function clampDailyLimit(value: number | null | undefined): number {
   return Math.min(Math.floor(n), MAX_POSTS_PER_DAY)
 }
 
+// כמה מתחת לתקרה היעד היומי יכול לרדת (120 -> 103..119)
+export const DAILY_LIMIT_SPREAD = 17
+
+/**
+ * היעד היומי בפועל: מספר שונה בכל יום (שעון ישראל), לפעמים זוגי ולפעמים אי-זוגי, ואף פעם לא עגול (לא מתחלק ב-10) -
+ * כדי שהחשבון לא "ייסגר" כל יום על אותו מספר בדיוק (דפוס של מכונה). דטרמיניסטי לפי התאריך, כך שהקרון והתכנון מסכימים.
+ * לעולם לא מעל `cap` (התקרה הקשיחה / הערך שהוזן בהגדרות).
+ */
+export function dailyLimitForDate(date: Date = new Date(), cap: number = MAX_POSTS_PER_DAY): number {
+  const limit = clampDailyLimit(cap)
+  if (limit <= 3) return limit
+  const { year, month, day } = getIsraelParts(date)
+  let h = (year * 372 + month * 31 + day) >>> 0
+  h = Math.imul(h ^ (h >>> 15), 2246822519) >>> 0
+  h = Math.imul(h ^ (h >>> 13), 3266489917) >>> 0
+  h = (h ^ (h >>> 16)) >>> 0
+  let target = limit - (h % (Math.min(DAILY_LIMIT_SPREAD, limit - 1) + 1))
+  if (target % 10 === 0) target -= 1
+  return Math.max(1, target)
+}
+
 /** מהדק ערך "קבוצות בריצה" שהוזן בהגדרות לתקרה הקשיחה. */
 export function clampGroupsPerRun(value: number | null | undefined): number {
   const n = Number(value ?? MAX_GROUPS_PER_POST)
@@ -61,7 +83,7 @@ export type PlannedBatch = { groupIds: string[]; nextRunAt: Date; batchIndex: nu
 
 /**
  * מפצל רשימת קבוצות לבאצ'ים של עד MAX_GROUPS_PER_POST ומפזר אותם אוטומטית על ציר הזמן:
- * באצ' כל BATCH_STAGGER_MINUTES דקות, ולא יותר מ-BATCHES_PER_DAY באצ'ים ביום (= תקרת 250 פרסומים/יום).
+ * באצ' כל BATCH_STAGGER_MINUTES דקות, ולא יותר מ-BATCHES_PER_DAY באצ'ים ביום (= תקרת 120 פרסומים/יום).
  * באצ'ים שחורגים מהיום הנוכחי נדחים ליום/ים הבא/ים, באותה שעת התחלה.
  * טהור ודטרמיניסטי - קל לבדיקה.
  */

@@ -1,5 +1,5 @@
 // לוח פרסום לפי מעסיק/משרה - שכבת השרת (Prisma): טעינת הלוח, הכנת פוסט מוכן לכל משרה, ופרסום/תזמון של כמה
-// משרות יחד בתכנון גלובלי אחד (עד 10 קבוצות לפוסט, עד 250 פרסומים ביום על פני *כל* המשרות - facebook-limits.ts).
+// משרות יחד בתכנון גלובלי אחד (עד 10 קבוצות לפוסט, עד 120 פרסומים ביום על פני *כל* המשרות - facebook-limits.ts).
 // הליבה הטהורה (מיון, בחירת קבוצות, מצב פרסום) נמצאת ב-facebook-publish-board-core.ts.
 
 import { prisma } from "@/lib/prisma"
@@ -36,7 +36,7 @@ type PositionRow = BoardPositionInput & {
 async function loadBoardInputs(userId: string, positionIds?: string[]) {
   const [positions, groups, posts] = await Promise.all([
     prisma.position.findMany({
-      where: { active: true, closedAt: null, ...(positionIds ? { id: { in: positionIds } } : {}) },
+      where: { active: true, ...(positionIds ? { id: { in: positionIds } } : {}) },
       select: positionSelect,
       orderBy: { createdAt: "asc" },
     }),
@@ -48,104 +48,6 @@ async function loadBoardInputs(userId: string, positionIds?: string[]) {
     }),
   ])
   return { positions: positions as PositionRow[], groups: groups as BoardGroupInput[], posts: posts as BoardPostInput[] }
-}
-
-/**
- * בודק האם משרה פעילה ופתוחה לפרסום בקבוצות פייסבוק.
- * פוסט ידני חופשי (ללא positionId) מותר תמיד; פוסט המקושר למשרה חייב שהמשרה תהיה active=true ו-closedAt=null.
- */
-export async function isPositionActiveForFacebook(positionId: string | null | undefined): Promise<boolean> {
-  const cleanId = positionId?.trim()
-  if (!cleanId) return true
-  const pos = await prisma.position.findUnique({
-    where: { id: cleanId },
-    select: { active: true, closedAt: true },
-  })
-  return Boolean(pos && pos.active && pos.closedAt === null)
-}
-
-/**
- * עוצר מיד כל תזמון פרסום חי בפייסבוק המקושר למשרות שעברו לאופליין/נמחקו,
- * ומחזיר פוסטים שהיו בסטטוס SCHEDULED ל-DRAFT. לא נוגע בהיסטוריית פרסומים שהושלמו.
- */
-export async function pauseFacebookPublishingForPositions(
-  positionIds: string[]
-): Promise<{ pausedSchedules: number; revertedPosts: number }> {
-  const ids = [...new Set(positionIds.map((id) => id?.trim()).filter((id): id is string => Boolean(id)))]
-  if (ids.length === 0) {
-    return { pausedSchedules: 0, revertedPosts: 0 }
-  }
-
-  const posts = await prisma.facebookPost.findMany({
-    where: { positionId: { in: ids } },
-    select: { id: true },
-  })
-  if (posts.length === 0) {
-    return { pausedSchedules: 0, revertedPosts: 0 }
-  }
-
-  const postIds = posts.map((p) => p.id)
-
-  const paused = await prisma.facebookSchedule.updateMany({
-    where: {
-      postId: { in: postIds },
-      status: { notIn: ["COMPLETED", "FAILED"] },
-      OR: [
-        { active: true },
-        { status: { in: ["PENDING", "RUNNING", "PARTIALLY_COMPLETED"] } },
-      ],
-    },
-    data: {
-      active: false,
-      status: "PAUSED",
-      blockedReason: "POSITION_INACTIVE",
-    },
-  })
-
-  const reverted = await prisma.facebookPost.updateMany({
-    where: { id: { in: postIds }, status: "SCHEDULED" },
-    data: { status: "DRAFT" },
-  })
-
-  return { pausedSchedules: paused.count, revertedPosts: reverted.count }
-}
-
-/**
- * מאתר פוסטים עם תזמון חי שמשויכים למשרות שכבר אינן פעילות (או נמחקו), ומשהה אותם אוטומטית.
- */
-export async function pauseStalePositionFacebookSchedules(): Promise<{ pausedSchedules: number }> {
-  const livePosts = await prisma.facebookPost.findMany({
-    where: {
-      positionId: { not: null },
-      schedules: {
-        some: {
-          active: true,
-          status: { notIn: ["COMPLETED", "FAILED"] },
-        },
-      },
-    },
-    select: { positionId: true },
-  })
-
-  const candidatePositionIds = [
-    ...new Set(livePosts.map((p) => p.positionId).filter((id): id is string => Boolean(id))),
-  ]
-  if (candidatePositionIds.length === 0) {
-    return { pausedSchedules: 0 }
-  }
-
-  const activePositions = await prisma.position.findMany({
-    where: { id: { in: candidatePositionIds }, active: true, closedAt: null },
-    select: { id: true },
-  })
-  const activeSet = new Set(activePositions.map((p) => p.id))
-  const staleIds = candidatePositionIds.filter((id) => !activeSet.has(id))
-  if (staleIds.length === 0) {
-    return { pausedSchedules: 0 }
-  }
-
-  const { pausedSchedules } = await pauseFacebookPublishingForPositions(staleIds)
-  return { pausedSchedules }
 }
 
 export async function buildBoard(userId: string): Promise<Board> {
@@ -187,7 +89,7 @@ export async function ensureReadyPost(userId: string, position: PositionRow): Pr
  */
 export async function regenerateAllReadyPosts(): Promise<{ updated: number; skippedNoPosition: number }> {
   const posts = await prisma.facebookPost.findMany({ where: { source: "AUTO_POSITION", positionId: { not: null } }, select: { id: true, positionId: true } })
-  const positions = await prisma.position.findMany({ where: { id: { in: posts.map((p) => p.positionId!) }, active: true, closedAt: null }, select: positionSelect })
+  const positions = await prisma.position.findMany({ where: { id: { in: posts.map((p) => p.positionId!) } }, select: positionSelect })
   const byId = new Map(positions.map((p) => [p.id, p as PositionRow]))
   let updated = 0
   let skippedNoPosition = 0
@@ -221,8 +123,6 @@ export async function syncPositionPostsWithActivePositions(userId?: string): Pro
   if (!resolvedUserId) {
     return { activePositions: 0, createdPosts: 0, refreshedPosts: 0, readyWithGroups: 0 }
   }
-
-  await pauseStalePositionFacebookSchedules().catch(() => ({ pausedSchedules: 0 }))
 
   const { positions, groups, posts } = await loadBoardInputs(resolvedUserId)
   const postByPositionId = new Map<string, BoardPostInput>()
@@ -282,8 +182,8 @@ export async function updateReadyPost(
   positionId: string,
   patch: { content?: string; groupIds?: string[] | null; resetContent?: boolean }
 ): Promise<{ ok: true } | { error: string; status: number }> {
-  const position = await prisma.position.findFirst({ where: { id: positionId, active: true, closedAt: null }, select: positionSelect })
-  if (!position) return { error: "משרה לא נמצאה או אינה פעילה", status: 404 }
+  const position = await prisma.position.findFirst({ where: { id: positionId, active: true }, select: positionSelect })
+  if (!position) return { error: "משרה לא נמצאה", status: 404 }
   const post = await ensureReadyPost(userId, position as PositionRow)
 
   const data: { originalContent?: string; suggestedGroupIds?: string | null; enhancedContent?: string | null; useEnhanced?: boolean } = {}
@@ -324,19 +224,12 @@ export type PublishPositionsResult = {
 
 /**
  * מפרסם/מתזמן כמה משרות בבת אחת. כל המשרות נכנסות לתכנון גלובלי אחד (planMultiPostBatches) כך שתקרת
- * 250 פרסומים/יום נשמרת גם כשמאשרים 30 משרות יחד - העודף נדחה אוטומטית לימים הבאים.
+ * 120 פרסומים/יום נשמרת גם כשמאשרים 30 משרות יחד - העודף נדחה אוטומטית לימים הבאים.
  */
 export async function publishPositions(userId: string, input: PublishPositionsInput): Promise<PublishPositionsResult | { error: string; status: number }> {
   const uniqueIds = [...new Set(input.positionIds)]
   const { positions, groups, posts } = await loadBoardInputs(userId, uniqueIds)
-  if (positions.length === 0) {
-    const existingCount = await prisma.position.count({ where: { id: { in: uniqueIds } } }).catch(() => 0)
-    if (existingCount > 0) {
-      await pauseFacebookPublishingForPositions(uniqueIds).catch(() => {})
-      return { error: "המשרה עברה לאופליין ולא ניתן לפרסם אותה בקבוצות פייסבוק", status: 409 }
-    }
-    return { error: "לא נמצאו משרות פעילות", status: 404 }
-  }
+  if (positions.length === 0) return { error: "לא נמצאו משרות פעילות", status: 404 }
 
   const board = computeBoard(positions, groups, posts)
   const positionById = new Map(positions.map((p) => [p.id, p]))
@@ -437,11 +330,12 @@ export type AutopilotRunResult =
 /**
  * טייס אוטומטי - נקרא מהקרון כשאין תזמון שממתין לריצה.
  * לוקח משרה אחת מהלוח (חדשה שטרם פורסמה קודם, אחרת זו שפורסמה הכי מזמן ועברו לפחות X ימים) ויוצר לה תזמון "עכשיו"
- * לקבוצות הרלוונטיות בלבד. כל התקרות (10 קבוצות/פוסט, 250/יום, מרווחים) נאכפות ע"י planMultiPostBatches והקרון עצמו.
+ * לקבוצות הרלוונטיות בלבד. כל התקרות (10 קבוצות/פוסט, 120/יום, מרווחים) נאכפות ע"י planMultiPostBatches והקרון עצמו.
  * עבודה ידנית תמיד קודמת: אם יש תזמון חי שממתין - הטייס לא נוגע. מחוץ לחלון 06:00-22:00 (שעון ישראל) הטייס לא מתזמן כלום.
  */
-export async function runAutopilot(now: Date = new Date()): Promise<AutopilotRunResult> {
-  if (!isWithinPublishWindow(now)) return { enqueued: false, reason: "OUTSIDE_PUBLISH_WINDOW" }
+export async function runAutopilot(now: Date = new Date(), options: { ignorePublishWindow?: boolean } = {}): Promise<AutopilotRunResult> {
+  // ignorePublishWindow: רק ל"ניסיון בדיקה" בזמן הגבלת פייסבוק (facebook-restriction.ts) - פוסט בודד גם ב-02:00
+  if (!options.ignorePublishWindow && !isWithinPublishWindow(now)) return { enqueued: false, reason: "OUTSIDE_PUBLISH_WINDOW" }
   const settings = await prisma.facebookModuleSettings.findFirst()
   if (!settings || !settings.active || !settings.autopilotEnabled) return { enqueued: false, reason: "DISABLED" }
 
@@ -452,8 +346,6 @@ export async function runAutopilot(now: Date = new Date()): Promise<AutopilotRun
     account.connectedById ??
     (await prisma.user.findFirst({ where: { role: "ADMIN", active: true }, select: { id: true }, orderBy: { createdAt: "asc" } }))?.id ?? null
   if (!ownerId) return { enqueued: false, reason: "NO_OWNER" }
-
-  await pauseStalePositionFacebookSchedules().catch(() => ({ pausedSchedules: 0 }))
 
   // תור ידני/קיים שעדיין לא הסתיים - לא מוסיפים עליו
   const busy = await prisma.facebookSchedule.count({

@@ -78,7 +78,7 @@ export default function FacebookSettingsPage() {
           <CardTitle className="flex items-center gap-2 text-base"><Bot className="h-5 w-5 text-amber-700" /> טייס אוטומטי</CardTitle>
           <CardDescription>
             כשאין פרסום ידני שממתין - המערכת לוקחת לבד את המשרה הבאה מלוח הפרסום (משרות חדשות קודם, אחר כך מי שפורסמה הכי מזמן)
-            ומפרסמת אותה ל-{MAX_GROUPS_PER_POST} הקבוצות עם הכי הרבה חברים מתוך קבוצות העיר וקבוצות התחום של המשרה. התקרות {MAX_GROUPS_PER_POST} קבוצות לפוסט / {MAX_POSTS_PER_DAY} פרסומים ביום נשמרות תמיד, והפרסום יוצא בשעות לא עגולות.
+            ומפרסמת אותה ל-{MAX_GROUPS_PER_POST} הקבוצות עם הכי הרבה חברים מתוך קבוצות העיר וקבוצות התחום של המשרה. התקרות {MAX_GROUPS_PER_POST} קבוצות לפוסט / {MAX_POSTS_PER_DAY} פרסומים ביום נשמרות תמיד, והפרסום יוצא בשעות לא עגולות. היעד היומי בפועל משתנה מיום ליום ואינו מספר עגול. אם פייסבוק מגביל את החשבון, הפרסום נעצר לבד ומנסה פוסט בודד בשעות 14:00, 20:00 ו-02:00 עד שההגבלה מוסרת.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-5">

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { planBatchSchedules, planMultiPostBatches, MAX_GROUPS_PER_POST, MAX_POSTS_PER_DAY, BATCHES_PER_DAY, BATCH_STAGGER_MINUTES, DEFAULT_DELAY_MIN_SECONDS, DEFAULT_DELAY_MAX_SECONDS, CONTINUOUS_PUBLISH_MINUTES, REST_BREAK_MINUTES, PUBLISH_WINDOW_START_HOUR, PUBLISH_WINDOW_END_HOUR, BATCH_JITTER_MAX_MINUTES, START_JITTER_MIN_SECONDS, START_JITTER_MAX_SECONDS, noBatchJitter, isWithinPublishWindow, nextPublishWindowStart, clampDailyLimit, clampGroupsPerRun, describeBatchPlan } from "../facebook-limits"
+import { planBatchSchedules, planMultiPostBatches, MAX_GROUPS_PER_POST, MAX_POSTS_PER_DAY, BATCHES_PER_DAY, BATCH_STAGGER_MINUTES, DEFAULT_DELAY_MIN_SECONDS, DEFAULT_DELAY_MAX_SECONDS, CONTINUOUS_PUBLISH_MINUTES, REST_BREAK_MINUTES, PUBLISH_WINDOW_START_HOUR, PUBLISH_WINDOW_END_HOUR, BATCH_JITTER_MAX_MINUTES, START_JITTER_MIN_SECONDS, START_JITTER_MAX_SECONDS, noBatchJitter, dailyLimitForDate, DAILY_LIMIT_SPREAD, isWithinPublishWindow, nextPublishWindowStart, clampDailyLimit, clampGroupsPerRun, describeBatchPlan } from "../facebook-limits"
 import { getIsraelParts } from "../israel-time"
 import { detectGroupCategory } from "../facebook-group-category"
 
@@ -79,12 +79,12 @@ describe("planBatchSchedules", () => {
     expect(START_JITTER_MAX_SECONDS).toBeGreaterThan(START_JITTER_MIN_SECONDS)
   })
 
-  it("לא חורג מ-250 פרסומים ביום - באצ'ים עודפים נדחים ליום הבא", () => {
+  it("לא חורג מ-120 פרסומים ביום - באצ'ים עודפים נדחים ליום הבא", () => {
     const start = new Date("2026-01-05T08:00:00Z")
-    const batches = planBatchSchedules(ids(330), start, undefined, noBatchJitter)
+    const batches = planBatchSchedules(ids(MAX_POSTS_PER_DAY + 80), start, undefined, noBatchJitter)
     const perDay = new Map<number, number>()
     for (const b of batches) perDay.set(b.dayIndex, (perDay.get(b.dayIndex) ?? 0) + b.groupIds.length)
-    expect(MAX_POSTS_PER_DAY).toBe(250)
+    expect(MAX_POSTS_PER_DAY).toBe(120)
     expect(perDay.get(0)).toBe(MAX_POSTS_PER_DAY)
     expect(perDay.get(1)).toBe(80)
     expect([...perDay.values()].every((n) => n <= MAX_POSTS_PER_DAY)).toBe(true)
@@ -141,17 +141,17 @@ describe("detectGroupCategory", () => {
 })
 
 describe("planMultiPostBatches", () => {
-  it("27 משרות × 8 קבוצות - 25 היום, 2 מחר (תקרה גלובלית של 250/יום)", () => {
+  it("14 משרות × 8 קבוצות - 12 היום, 2 מחר (תקרה גלובלית של 120/יום)", () => {
     const start = new Date("2026-01-05T08:00:00Z")
-    const posts = Array.from({ length: 27 }, (_, i) => ({ postId: `p${i}`, groupIds: ids(8) }))
+    const posts = Array.from({ length: BATCHES_PER_DAY + 2 }, (_, i) => ({ postId: `p${i}`, groupIds: ids(8) }))
     const batches = planMultiPostBatches(posts, start, undefined, noBatchJitter)
-    expect(batches).toHaveLength(27)
+    expect(batches).toHaveLength(BATCHES_PER_DAY + 2)
     expect(batches.filter((b) => b.dayIndex === 0)).toHaveLength(BATCHES_PER_DAY)
     expect(batches.filter((b) => b.dayIndex === 1)).toHaveLength(2)
     expect(batches[0].postId).toBe("p0")
-    expect(batches[26].postId).toBe("p26")
+    expect(batches[BATCHES_PER_DAY + 1].postId).toBe(`p${BATCHES_PER_DAY + 1}`)
     expect(batches[1].nextRunAt.getTime() - batches[0].nextRunAt.getTime()).toBe(BATCH_STAGGER_MINUTES * 60 * 1000)
-    expect(batches[25].nextRunAt.getTime()).toBe(start.getTime() + 24 * 60 * 60 * 1000)
+    expect(batches[BATCHES_PER_DAY].nextRunAt.getTime()).toBe(start.getTime() + 24 * 60 * 60 * 1000)
   })
 
   it("פוסט עם 25 קבוצות מתפצל ל-3 באצ'ים באותו postId", () => {
@@ -169,5 +169,27 @@ describe("planMultiPostBatches", () => {
   it("רשימה ריקה / פוסטים בלי קבוצות", () => {
     expect(planMultiPostBatches([], new Date())).toEqual([])
     expect(planMultiPostBatches([{ postId: "x", groupIds: [] }], new Date())).toEqual([])
+  })
+})
+
+describe("dailyLimitForDate - יעד יומי משתנה ולא עגול (הגדרת הלקוח 07.12.2026)", () => {
+  const days = Array.from({ length: 60 }, (_, i) => new Date(Date.UTC(2026, 11, 1 + i, 10)))
+  const targets = days.map((d) => dailyLimitForDate(d))
+
+  it("לעולם לא מעל 120 ולא רחוק ממנו", () => {
+    expect(targets.every((n) => n <= MAX_POSTS_PER_DAY && n >= MAX_POSTS_PER_DAY - DAILY_LIMIT_SPREAD - 1)).toBe(true)
+  })
+
+  it("אף פעם לא מספר עגול, ויש גם ימים זוגיים וגם אי-זוגיים", () => {
+    expect(targets.every((n) => n % 10 !== 0)).toBe(true)
+    expect(targets.some((n) => n % 2 === 0)).toBe(true)
+    expect(targets.some((n) => n % 2 === 1)).toBe(true)
+    expect(new Set(targets).size).toBeGreaterThan(8) // לא אותו מספר כל יום
+  })
+
+  it("יציב לאורך אותו יום (שעון ישראל) ומכבד תקרה נמוכה יותר מההגדרות", () => {
+    expect(dailyLimitForDate(new Date("2026-12-08T05:00:00Z"))).toBe(dailyLimitForDate(new Date("2026-12-08T19:30:00Z")))
+    expect(days.every((d) => dailyLimitForDate(d, 60) <= 60)).toBe(true)
+    expect(days.every((d) => dailyLimitForDate(d, 999) <= MAX_POSTS_PER_DAY)).toBe(true)
   })
 })

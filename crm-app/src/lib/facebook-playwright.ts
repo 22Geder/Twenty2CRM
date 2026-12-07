@@ -12,6 +12,13 @@ export function isBlockedIndicatorUrl(url: string): boolean {
   return BLOCKED_URL_PATTERNS.some((pattern) => pattern.test(url))
 }
 
+// איזה מסך פייסבוק הציג (בלי query): login = ההתחברות כבר לא תקפה; checkpoint/two_factor = פייסבוק דורש אימות.
+// נרשם ביומן כדי להבדיל בין session שפג לבין אתגר אבטחה - בלי זה אי אפשר לאבחן למה חשבון נותק.
+export function describeBlockedIndicator(url: string): string {
+  const path = url.split("?")[0].replace(/^https?:\/\/[^/]+/, "").slice(0, 80)
+  return `BLOCKED_INDICATOR: ${path || "unknown"}`
+}
+
 // שהיה אקראית בין פעולות - מחקה קצב אנושי ולא קבוע (ברירות מחדל מ-FacebookModuleSettings).
 export function randomDelayMs(minSeconds: number, maxSeconds: number): number {
   const min = Math.max(0, Math.min(minSeconds, maxSeconds))
@@ -264,7 +271,7 @@ export async function publishPostToGroup(
   const page = await context.newPage()
   try {
     await page.goto(groupUrl, { waitUntil: "domcontentloaded" })
-    if (isBlockedIndicatorUrl(page.url())) return { success: false, blocked: true, error: "BLOCKED_INDICATOR" }
+    if (isBlockedIndicatorUrl(page.url())) return { success: false, blocked: true, error: describeBlockedIndicator(page.url()) }
     // הפיד והקומפוזר נטענים באיחור (hydration) - ממתינים לרגיעה קצרה ומבצעים גלילה קטנה שמעוררת טעינה.
     await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => {})
     await page.mouse.wheel(0, 300)
@@ -325,7 +332,7 @@ export async function publishPostToGroup(
     const closed = await composerDialog.waitFor({ state: "hidden", timeout: 15_000 }).then(() => true).catch(() => false)
     await page.waitForTimeout(2_000)
 
-    if (isBlockedIndicatorUrl(page.url())) return { success: false, blocked: true, error: "BLOCKED_INDICATOR" }
+    if (isBlockedIndicatorUrl(page.url())) return { success: false, blocked: true, error: describeBlockedIndicator(page.url()) }
     if (!closed) return { success: false, memberCount, error: `DIALOG_STILL_OPEN: הדיאלוג לא נסגר אחרי לחיצה על פרסם. ${await describePageState(page)}` }
 
     return { success: true, memberCount }

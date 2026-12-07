@@ -273,7 +273,7 @@ async function runForAccount(account: FacebookAccountRow, accountContext: Accoun
         blockedDetected = true
         await prisma.facebookPublishLog.updateMany({
           where: { scheduleId: schedule.id, groupId: group.id, runId },
-          data: { status: "FAILED", completedAt: new Date(), errorMessage: "BLOCKED_INDICATOR" },
+          data: { status: "FAILED", completedAt: new Date(), errorMessage: (result.error || "BLOCKED_INDICATOR").slice(0, 200) },
         })
         break // עצירה מיידית - לא ממשיכים לקבוצה הבאה
       }

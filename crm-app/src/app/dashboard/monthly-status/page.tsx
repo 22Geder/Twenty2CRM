@@ -165,6 +165,12 @@ export default function MonthlyStatusPage() {
   const isAdmin = session?.user?.role === 'ADMIN';
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [employers, setEmployers] = useState<Employer[]>([]);
+  const [metaSyncMap, setMetaSyncMap] = useState<
+    Record<string, { eventName: string; domainLabelHe: string; positionTitle: string | null; wasDroppedFromProcess: boolean }>
+  >({});
+  const [droppedProcessMap, setDroppedProcessMap] = useState<
+    Record<string, { dropReasonHe: string; positionTitle: string | null; domainLabelHe: string }>
+  >({});
   const [loading, setLoading] = useState(true);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editData, setEditData] = useState<Record<string, any>>({});
@@ -222,6 +228,34 @@ export default function MonthlyStatusPage() {
         const empData = await empResponse.json();
         setEmployers(empData.employers || empData || []);
       }
+
+      // טעינה לא-חוסמת של סימוני סנכרון Meta CAPI והיסטוריית ירידה מתהליך לפי משרה ותחום
+      fetch('/api/meta-ads/sync')
+        .then((res) => (res.ok ? res.json() : null))
+        .then((metaData) => {
+          const mem = metaData?.recruitmentMemoryAndCalendar;
+          if (!mem) return;
+          if (mem.metaSyncByCandidate && typeof mem.metaSyncByCandidate === 'object') {
+            setMetaSyncMap(mem.metaSyncByCandidate);
+          }
+          if (Array.isArray(mem.droppedFromProcess)) {
+            const nextDropped: Record<
+              string,
+              { dropReasonHe: string; positionTitle: string | null; domainLabelHe: string }
+            > = {};
+            for (const item of mem.droppedFromProcess) {
+              if (item?.candidateId && !nextDropped[item.candidateId]) {
+                nextDropped[item.candidateId] = {
+                  dropReasonHe: String(item.dropReasonHe || 'היה בתהליך וירד'),
+                  positionTitle: item.positionTitle || null,
+                  domainLabelHe: String(item.domainLabelHe || ''),
+                };
+              }
+            }
+            setDroppedProcessMap(nextDropped);
+          }
+        })
+        .catch(() => {});
     } catch (error) {
       console.error('Error fetching data:', error);
     } finally {
@@ -777,6 +811,44 @@ export default function MonthlyStatusPage() {
                             )}
                             {candidate.inProcessAt && <DatePill tone="sky" icon={<Clock className="h-3 w-3" />} label={`נכנס לתהליך ${formatDateHe(candidate.inProcessAt)}`} />}
                             {candidate.interviewDate && <DatePill tone="violet" icon={<Calendar className="h-3 w-3" />} label={`ראיון ${formatInterviewDate(candidate.interviewDate)}`} />}
+                            {(() => {
+                              const droppedInfo = droppedProcessMap[candidate.id];
+                              const wasInProcessAndDropped =
+                                status !== 'in-process' &&
+                                status !== 'hired' &&
+                                (Boolean(candidate.inProcessAt) || Boolean(droppedInfo));
+                              if (!wasInProcessAndDropped) return null;
+                              const roleSuffix = droppedInfo?.positionTitle
+                                ? ` · ${droppedInfo.positionTitle}`
+                                : droppedInfo?.domainLabelHe
+                                  ? ` · ${droppedInfo.domainLabelHe}`
+                                  : '';
+                              return (
+                                <DatePill
+                                  tone="amber"
+                                  icon={<XCircle className="h-3 w-3" />}
+                                  label={`היה בתהליך וירד${roleSuffix}`}
+                                />
+                              );
+                            })()}
+                            {(() => {
+                              const metaInfo = metaSyncMap[candidate.id];
+                              if (!metaInfo) return null;
+                              const eventHe =
+                                metaInfo.eventName === 'Purchase'
+                                  ? 'השמה (Purchase)'
+                                  : metaInfo.eventName === 'Schedule'
+                                    ? 'ראיון (Schedule)'
+                                    : metaInfo.eventName;
+                              const domainPart = metaInfo.domainLabelHe ? ` · ${metaInfo.domainLabelHe}` : '';
+                              return (
+                                <DatePill
+                                  tone={metaInfo.eventName === 'Purchase' ? 'emerald' : 'sky'}
+                                  icon={<Sparkles className="h-3 w-3" />}
+                                  label={`Meta: ${eventHe}${domainPart}`}
+                                />
+                              );
+                            })()}
                             {status === 'in-process' && !candidate.interviewDate && (
                               <button type="button" disabled={mutationsBusy || bulkConfirming} onClick={() => startEdit(candidate)} className="rounded-full px-2.5 py-1 font-medium text-violet-700 hover:bg-violet-50">
                                 קביעת ראיון

@@ -432,6 +432,7 @@ async function syncEmploymentStatusSideEffects(input: {
       ? positionId
       : previousPositionId || positionId
     let positionTitle: string | null = null
+    let positionLocation: string | null = null
     let employerName: string | null = null
     if (emailPositionId) {
       const position = await prisma.position.findUnique({
@@ -439,6 +440,7 @@ async function syncEmploymentStatusSideEffects(input: {
         include: { employer: true },
       })
       positionTitle = position?.title || null
+      positionLocation = position?.location || null
       employerName = position?.employer?.name || null
     }
 
@@ -466,6 +468,37 @@ async function syncEmploymentStatusSideEffects(input: {
       }
     }
 
+    // תיעוד מעבר מ"בתהליך" לירידה/הסרה כדי שנזכור במדויק מי היה בתהליך וירד ולאיזו משרה
+    if (
+      previousStatus === 'IN_PROCESS' &&
+      employmentStatus !== 'IN_PROCESS' &&
+      employmentStatus !== 'EMPLOYED' &&
+      prisma.activityLog?.create
+    ) {
+      try {
+        await prisma.activityLog.create({
+          data: {
+            type: 'CANDIDATE_DROPPED_FROM_IN_PROCESS',
+            description: `${candidateName} היה/תה בתהליך וירד/ה (${employmentStatus || 'הוסר'})${positionTitle ? ` — ${positionTitle}` : ''}`,
+            metadata: JSON.stringify({
+              candidateId,
+              candidateName,
+              phone,
+              city,
+              previousStatus,
+              newStatus: employmentStatus || null,
+              positionId: emailPositionId || null,
+              positionTitle,
+              positionLocation,
+              employerName,
+            }),
+          },
+        })
+      } catch (logError) {
+        console.error('Failed to log dropped-from-in-process activity:', logError)
+      }
+    }
+
     // תיעוד מעבר ל"לא התקבל" כדי לספור דחיות יומיות/חודשיות במדויק ללא תלות בצפייה בכרטיס
     if (employmentStatus === 'REJECTED' && previousStatus !== 'REJECTED' && prisma.activityLog?.create) {
       try {
@@ -477,8 +510,11 @@ async function syncEmploymentStatusSideEffects(input: {
               candidateId,
               candidateName,
               phone,
+              city,
               previousStatus,
+              positionId: emailPositionId || null,
               positionTitle,
+              positionLocation,
               employerName,
             }),
           },
@@ -531,8 +567,9 @@ async function syncEmploymentStatusSideEffects(input: {
         phone,
         email,
         city,
-        positionId,
+        positionId: emailPositionId || positionId,
         positionTitle,
+        positionLocation,
       })
     } else if (employmentStatus === 'EMPLOYED' || employmentStatus === 'REJECTED') {
       await sendCandidateStatusChangeEmail({
@@ -552,8 +589,9 @@ async function syncEmploymentStatusSideEffects(input: {
           phone,
           email,
           city,
-          positionId,
+          positionId: emailPositionId || positionId,
           positionTitle,
+          positionLocation,
         })
       }
     } else if (previousStatus === 'IN_PROCESS') {

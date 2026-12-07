@@ -57,7 +57,11 @@ describe('meta-crm-bridge — Meta CAPI + CRM API Integration', () => {
     const customData = payload?.custom_data as Record<string, unknown>
     expect(customData.currency).toBe('ILS')
     expect(customData.value).toBe(1500)
+    expect(customData.content_type).toBe('job')
+    expect(customData.content_ids).toEqual(['pos-99'])
     expect(customData.content_category).toBe('warehouse_logistics')
+    expect(customData.crm_domain).toBe('warehouse_logistics')
+    expect(customData.crm_was_dropped).toBe(false)
     expect(customData.job_city).toBe('אשדוד')
   })
 

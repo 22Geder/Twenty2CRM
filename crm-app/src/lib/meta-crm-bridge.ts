@@ -24,11 +24,21 @@ import { prisma } from './prisma'
 import {
   classifyPositionCampaignDomains,
   clusterSmartCrmPositions,
+  CRM_CAMPAIGN_DOMAINS,
   loadActiveEnrichedCrmPositions,
   resolvePositionSmartGeography,
+  type CampaignMetaRolePackKey,
   type CrmCampaignDomainKey,
   type SmartCampaignCluster,
 } from './crm-campaign-intelligence'
+
+const DOMAIN_LABEL_MAP = new Map<CrmCampaignDomainKey, string>(
+  CRM_CAMPAIGN_DOMAINS.map((d) => [d.key, d.labelHe])
+)
+
+function getDomainLabelHe(domainKey: CrmCampaignDomainKey): string {
+  return DOMAIN_LABEL_MAP.get(domainKey) ?? 'משרות כלליות'
+}
 
 export const META_AD_ACCOUNT_ID = 'act_304236620263233'
 export const META_PIXEL_ID = '1945417373524378'
@@ -46,6 +56,7 @@ export interface CrmConversionSignalInput {
   positionId?: string | null
   positionTitle?: string | null
   positionLocation?: string | null
+  wasDroppedFromProcess?: boolean
   eventTimeSec?: number
   testEventCode?: string
 }
@@ -301,6 +312,11 @@ export function buildMetaCapiEventPayload(input: CrmConversionSignalInput): Reco
   if (ln) userData.ln = [ln]
   if (ct) userData.ct = [ct]
 
+  const domainKey: CrmCampaignDomainKey = domainClassification?.primaryDomain || 'general'
+  const domainLabelHe = getDomainLabelHe(domainKey)
+  const roleLabel = domainClassification?.detectedRolesHe?.[0] || stageMeta.labelHe
+  const jobCity = geoInfo?.metaAnchorCity || geoInfo?.primaryCity || undefined
+
   return {
     event_name: stageMeta.eventName,
     event_time: eventTime,
@@ -310,12 +326,53 @@ export function buildMetaCapiEventPayload(input: CrmConversionSignalInput): Reco
     custom_data: {
       currency: 'ILS',
       value: stageMeta.valueIls,
-      content_category: domainClassification?.primaryDomain || 'general',
-      content_name: domainClassification?.detectedRolesHe?.[0] || stageMeta.labelHe,
+      content_type: 'job',
+      ...(input.positionId ? { content_ids: [input.positionId] } : {}),
+      content_category: domainKey,
+      content_name: `${domainLabelHe} | ${roleLabel}`,
       crm_stage: input.stage,
-      job_city: geoInfo?.metaAnchorCity || geoInfo?.primaryCity || undefined,
+      crm_domain: domainKey,
+      crm_domain_label: domainLabelHe,
+      crm_was_dropped: Boolean(input.wasDroppedFromProcess),
+      job_city: jobCity,
       job_region: geoInfo?.macroRegion || undefined,
     },
+  }
+}
+
+async function recordMetaCapiActivityLog(entry: {
+  candidateId: string
+  candidateName?: string | null
+  eventName: string
+  eventId: string
+  stage: CrmFunnelSignalStage
+  positionId?: string | null
+  positionTitle?: string | null
+  domainKey: CrmCampaignDomainKey
+  domainLabelHe: string
+  jobCity?: string
+  wasDroppedFromProcess?: boolean
+}): Promise<void> {
+  if (process.env.VITEST || !prisma.activityLog?.create) return
+  try {
+    const existing = await prisma.activityLog.findFirst({
+      where: {
+        type: 'META_CAPI_SIGNAL_SENT',
+        metadata: { contains: entry.eventId },
+      },
+      select: { id: true },
+    })
+    if (existing) return
+
+    await prisma.activityLog.create({
+      data: {
+        type: 'META_CAPI_SIGNAL_SENT',
+        description: `סונכרן ל-Meta (${entry.eventName}): ${entry.candidateName || entry.candidateId} — ${entry.domainLabelHe}`,
+        metadata: JSON.stringify(entry),
+      },
+    })
+  } catch (err) {
+    console.error('[meta-crm-bridge] Failed to persist META_CAPI_SIGNAL_SENT log:', err instanceof Error ? err.message : String(err))
   }
 }
 
@@ -349,6 +406,21 @@ export async function sendCrmConversionSignalToMeta(
       requestBody
     )
 
+    const customData = (eventPayload.custom_data || {}) as Record<string, unknown>
+    await recordMetaCapiActivityLog({
+      candidateId: input.candidateId,
+      candidateName: input.candidateName,
+      eventName: String(eventPayload.event_name),
+      eventId: String(eventPayload.event_id),
+      stage: input.stage,
+      positionId: input.positionId,
+      positionTitle: input.positionTitle,
+      domainKey: (customData.crm_domain as CrmCampaignDomainKey) || 'general',
+      domainLabelHe: String(customData.crm_domain_label || 'משרות כלליות'),
+      jobCity: typeof customData.job_city === 'string' ? customData.job_city : undefined,
+      wasDroppedFromProcess: Boolean(input.wasDroppedFromProcess),
+    })
+
     return {
       ok: true,
       eventName: String(eventPayload.event_name),
@@ -376,7 +448,7 @@ export async function syncRecentCrmSignalsToMetaCapi(options?: {
   ok: boolean
   sentEventsCount: number
   eventsReceivedByMeta: number
-  breakdown: { hired: number; interviews: number; inProcess: number }
+  breakdown: { hired: number; interviews: number; inProcess: number; droppedAfterProcess: number }
   error?: string
 }> {
   const token = await resolveMetaBridgeToken()
@@ -385,7 +457,7 @@ export async function syncRecentCrmSignalsToMetaCapi(options?: {
       ok: false,
       sentEventsCount: 0,
       eventsReceivedByMeta: 0,
-      breakdown: { hired: 0, interviews: 0, inProcess: 0 },
+      breakdown: { hired: 0, interviews: 0, inProcess: 0, droppedAfterProcess: 0 },
       error: 'META_ADS_ACCESS_TOKEN אינו מוגדר בסביבה.',
     }
   }
@@ -455,6 +527,7 @@ export async function syncRecentCrmSignalsToMetaCapi(options?: {
         phone: true,
         email: true,
         city: true,
+        employmentStatus: true,
         inProcessAt: true,
         updatedAt: true,
         inProcessPosition: { select: { id: true, title: true, location: true } },
@@ -464,19 +537,57 @@ export async function syncRecentCrmSignalsToMetaCapi(options?: {
   ])
 
   const events: Array<Record<string, unknown>> = []
+  const logQueue: Array<{
+    candidateId: string
+    candidateName?: string | null
+    eventName: string
+    eventId: string
+    stage: CrmFunnelSignalStage
+    positionId?: string | null
+    positionTitle?: string | null
+    domainKey: CrmCampaignDomainKey
+    domainLabelHe: string
+    jobCity?: string
+    wasDroppedFromProcess?: boolean
+  }> = []
   const seenEventIds = new Set<string>()
-  const pushUniqueEvent = (ev: Record<string, unknown> | null): boolean => {
+  const pushUniqueEvent = (
+    ev: Record<string, unknown> | null,
+    meta: {
+      candidateId: string
+      candidateName?: string | null
+      stage: CrmFunnelSignalStage
+      positionId?: string | null
+      positionTitle?: string | null
+      wasDroppedFromProcess?: boolean
+    }
+  ): boolean => {
     if (!ev) return false
     const eid = String(ev.event_id || '')
     if (eid && seenEventIds.has(eid)) return false
     if (eid) seenEventIds.add(eid)
     events.push(ev)
+    const cd = (ev.custom_data || {}) as Record<string, unknown>
+    logQueue.push({
+      candidateId: meta.candidateId,
+      candidateName: meta.candidateName,
+      eventName: String(ev.event_name || ''),
+      eventId: eid,
+      stage: meta.stage,
+      positionId: meta.positionId,
+      positionTitle: meta.positionTitle,
+      domainKey: (cd.crm_domain as CrmCampaignDomainKey) || 'general',
+      domainLabelHe: String(cd.crm_domain_label || 'משרות כלליות'),
+      jobCity: typeof cd.job_city === 'string' ? cd.job_city : undefined,
+      wasDroppedFromProcess: meta.wasDroppedFromProcess,
+    })
     return true
   }
 
   let hiredCount = 0
   let interviewCount = 0
   let inProcessCount = 0
+  let droppedAfterProcessCount = 0
 
   for (const c of recentHired) {
     const ev = buildMetaCapiEventPayload({
@@ -491,7 +602,15 @@ export async function syncRecentCrmSignalsToMetaCapi(options?: {
       positionLocation: c.inProcessPosition?.location,
       eventTimeSec: Math.floor((c.hiredAt || c.updatedAt).getTime() / 1000),
     })
-    if (pushUniqueEvent(ev)) {
+    if (
+      pushUniqueEvent(ev, {
+        candidateId: c.id,
+        candidateName: c.name,
+        stage: 'HIRED',
+        positionId: c.inProcessPosition?.id,
+        positionTitle: c.inProcessPosition?.title,
+      })
+    ) {
       hiredCount += 1
     }
   }
@@ -510,7 +629,15 @@ export async function syncRecentCrmSignalsToMetaCapi(options?: {
       positionLocation: iv.position?.location,
       eventTimeSec: Math.floor(iv.createdAt.getTime() / 1000),
     })
-    if (pushUniqueEvent(ev)) {
+    if (
+      pushUniqueEvent(ev, {
+        candidateId: iv.candidate.id,
+        candidateName: iv.candidate.name,
+        stage: 'INTERVIEW',
+        positionId: iv.position?.id,
+        positionTitle: iv.position?.title,
+      })
+    ) {
       interviewCount += 1
     }
   }
@@ -528,12 +655,21 @@ export async function syncRecentCrmSignalsToMetaCapi(options?: {
       positionLocation: c.inProcessPosition?.location,
       eventTimeSec: Math.floor((c.updatedAt || c.interviewDate || new Date()).getTime() / 1000),
     })
-    if (pushUniqueEvent(ev)) {
+    if (
+      pushUniqueEvent(ev, {
+        candidateId: c.id,
+        candidateName: c.name,
+        stage: 'INTERVIEW',
+        positionId: c.inProcessPosition?.id,
+        positionTitle: c.inProcessPosition?.title,
+      })
+    ) {
       interviewCount += 1
     }
   }
 
   for (const c of recentInProcess) {
+    const wasDropped = Boolean(c.employmentStatus && c.employmentStatus !== 'IN_PROCESS' && c.employmentStatus !== 'EMPLOYED')
     const ev = buildMetaCapiEventPayload({
       stage: 'IN_PROCESS',
       candidateId: c.id,
@@ -544,10 +680,21 @@ export async function syncRecentCrmSignalsToMetaCapi(options?: {
       positionId: c.inProcessPosition?.id,
       positionTitle: c.inProcessPosition?.title,
       positionLocation: c.inProcessPosition?.location,
+      wasDroppedFromProcess: wasDropped,
       eventTimeSec: Math.floor((c.inProcessAt || c.updatedAt).getTime() / 1000),
     })
-    if (pushUniqueEvent(ev)) {
-      inProcessCount += 1
+    if (
+      pushUniqueEvent(ev, {
+        candidateId: c.id,
+        candidateName: c.name,
+        stage: 'IN_PROCESS',
+        positionId: c.inProcessPosition?.id,
+        positionTitle: c.inProcessPosition?.title,
+        wasDroppedFromProcess: wasDropped,
+      })
+    ) {
+      if (wasDropped) droppedAfterProcessCount += 1
+      else inProcessCount += 1
     }
   }
 
@@ -556,7 +703,7 @@ export async function syncRecentCrmSignalsToMetaCapi(options?: {
       ok: true,
       sentEventsCount: 0,
       eventsReceivedByMeta: 0,
-      breakdown: { hired: 0, interviews: 0, inProcess: 0 },
+      breakdown: { hired: 0, interviews: 0, inProcess: 0, droppedAfterProcess: 0 },
     }
   }
 
@@ -572,6 +719,10 @@ export async function syncRecentCrmSignalsToMetaCapi(options?: {
     totalReceived += Number(res.events_received ?? batch.length)
   }
 
+  for (const logItem of logQueue) {
+    await recordMetaCapiActivityLog(logItem)
+  }
+
   return {
     ok: true,
     sentEventsCount: events.length,
@@ -580,6 +731,7 @@ export async function syncRecentCrmSignalsToMetaCapi(options?: {
       hired: hiredCount,
       interviews: interviewCount,
       inProcess: inProcessCount,
+      droppedAfterProcess: droppedAfterProcessCount,
     },
   }
 }
@@ -905,6 +1057,57 @@ export async function buildMetaCrmIntelligenceSnapshot(): Promise<MetaCrmIntelli
   }
 }
 
+export interface PositionRoleClassification {
+  positionId: string | null
+  positionTitle: string | null
+  positionLocation: string | null
+  domainKey: CrmCampaignDomainKey
+  domainLabelHe: string
+  recommendedRolePack: CampaignMetaRolePackKey
+}
+
+function classifyPositionForMemory(input: {
+  positionId?: string | null
+  positionTitle?: string | null
+  positionLocation?: string | null
+}): PositionRoleClassification {
+  if (!input.positionTitle) {
+    return {
+      positionId: input.positionId || null,
+      positionTitle: null,
+      positionLocation: input.positionLocation || null,
+      domainKey: 'general',
+      domainLabelHe: 'ללא משרה משויכת',
+      recommendedRolePack: 'warehouse_forklift_logistics',
+    }
+  }
+  const classified = classifyPositionCampaignDomains({
+    id: input.positionId || 'pos',
+    title: input.positionTitle,
+    location: input.positionLocation || '',
+    active: true,
+  })
+  return {
+    positionId: input.positionId || null,
+    positionTitle: input.positionTitle,
+    positionLocation: input.positionLocation || null,
+    domainKey: classified.primaryDomain,
+    domainLabelHe: getDomainLabelHe(classified.primaryDomain),
+    recommendedRolePack: classified.recommendedRolePack,
+  }
+}
+
+export interface MetaSyncCandidateMark {
+  candidateId: string
+  eventName: string
+  stage: string
+  domainKey: CrmCampaignDomainKey
+  domainLabelHe: string
+  positionTitle: string | null
+  wasDroppedFromProcess: boolean
+  syncedAt: string
+}
+
 export interface CrmRecruitmentMemoryAndCalendar {
   generatedAt: string
   daysBack: number
@@ -913,53 +1116,90 @@ export interface CrmRecruitmentMemoryAndCalendar {
     hiredCount: number
     inProcessCount: number
     interviewsCalendarCount: number
+    droppedFromProcessCount: number
     metaScheduleSignalsCount: number
+    metaSyncedCandidatesCount: number
   }
-  hired: Array<{
-    candidateId: string
-    name: string
-    city: string | null
-    positionTitle: string | null
-    positionLocation: string | null
-    hiredAt: string
+  byDomain: Array<{
+    domainKey: CrmCampaignDomainKey
+    domainLabelHe: string
+    recommendedRolePack: CampaignMetaRolePackKey
+    hiredCount: number
+    inProcessCount: number
+    interviewsCount: number
+    droppedFromProcessCount: number
+    samplePositions: string[]
   }>
-  inProcess: Array<{
-    candidateId: string
-    name: string
-    city: string | null
-    positionTitle: string | null
-    positionLocation: string | null
-    inProcessAt: string
-    interviewDate: string | null
-  }>
-  interviewsCalendar: Array<{
-    source: 'interview_table' | 'candidate_calendar_field'
-    candidateId: string
-    candidateName: string
-    city: string | null
-    positionTitle: string | null
-    scheduledAt: string
-    status: string
-  }>
+  hired: Array<
+    PositionRoleClassification & {
+      candidateId: string
+      name: string
+      city: string | null
+      hiredAt: string
+    }
+  >
+  inProcess: Array<
+    PositionRoleClassification & {
+      candidateId: string
+      name: string
+      city: string | null
+      inProcessAt: string
+      interviewDate: string | null
+    }
+  >
+  droppedFromProcess: Array<
+    PositionRoleClassification & {
+      candidateId: string
+      name: string
+      city: string | null
+      droppedAt: string
+      dropSource: 'activity_log' | 'application' | 'candidate_history'
+      dropReasonHe: string
+    }
+  >
+  interviewsCalendar: Array<
+    PositionRoleClassification & {
+      source: 'interview_table' | 'candidate_calendar_field'
+      candidateId: string
+      candidateName: string
+      city: string | null
+      scheduledAt: string
+      status: string
+    }
+  >
+  metaSyncByCandidate: Record<string, MetaSyncCandidateMark>
 }
 
 /**
- * מחבר את זיכרון הגיוס ויומן הראיונות של ה-CRM:
- * מחזיר בזמן אמת מי התקבל לעבודה, מי בתהליך / נכנס לתהליך, ומי ביומן הראיונות (כולל שדה interviewDate בכרטיס המועמד).
+ * מחבר את זיכרון הגיוס ויומן הראיונות של ה-CRM בחלוקה מדויקת לפי משרה ותחום (ללא ערבוב בין משרות):
+ * - מי התקבל לעבודה (Purchase)
+ * - מי בתהליך / נכנס לתהליך (Schedule)
+ * - מי ביומן הראיונות (Schedule)
+ * - מי שהיה בתהליך וירד בעבר (היסטוריה מתועדת לפי משרה ותחום!)
+ * - מי כבר סונכרן ל-Meta CAPI (לסימון גלוי במערכת!)
  */
 export async function getCrmRecruitmentMemoryAndCalendar(options?: {
   daysBack?: number
   upcomingDays?: number
   limit?: number
 }): Promise<CrmRecruitmentMemoryAndCalendar> {
-  const daysBack = Math.min(Math.max(Number(options?.daysBack || 30), 1), 90)
+  const daysBack = Math.min(Math.max(Number(options?.daysBack || 30), 1), 180)
   const upcomingDays = Math.min(Math.max(Number(options?.upcomingDays || 14), 1), 60)
-  const limit = Math.min(Math.max(Number(options?.limit || 40), 5), 100)
+  const limit = Math.min(Math.max(Number(options?.limit || 60), 5), 150)
 
   const sinceDate = new Date(Date.now() - daysBack * 24 * 60 * 60 * 1000)
   const untilDate = new Date(Date.now() + upcomingDays * 24 * 60 * 60 * 1000)
 
-  const [hiredRows, inProcessRows, interviewTableRows, candidateCalendarRows] = await Promise.all([
+  const [
+    hiredRows,
+    inProcessRows,
+    interviewTableRows,
+    candidateCalendarRows,
+    droppedCandidateRows,
+    droppedAppRows,
+    droppedActivityLogs,
+    metaSyncLogs,
+  ] = await Promise.all([
     prisma.candidate.findMany({
       where: {
         OR: [
@@ -973,17 +1213,21 @@ export async function getCrmRecruitmentMemoryAndCalendar(options?: {
         city: true,
         hiredAt: true,
         updatedAt: true,
-        inProcessPosition: { select: { title: true, location: true } },
+        inProcessPosition: { select: { id: true, title: true, location: true } },
+        applications: {
+          where: { status: 'HIRED' },
+          select: { position: { select: { id: true, title: true, location: true } } },
+          orderBy: { updatedAt: 'desc' },
+          take: 1,
+        },
       },
       orderBy: [{ hiredAt: 'desc' }, { updatedAt: 'desc' }],
       take: limit,
     }),
     prisma.candidate.findMany({
       where: {
-        OR: [
-          { employmentStatus: 'IN_PROCESS', updatedAt: { gte: sinceDate } },
-          { inProcessAt: { gte: sinceDate } },
-        ],
+        employmentStatus: 'IN_PROCESS',
+        OR: [{ updatedAt: { gte: sinceDate } }, { inProcessAt: { gte: sinceDate } }],
       },
       select: {
         id: true,
@@ -992,7 +1236,7 @@ export async function getCrmRecruitmentMemoryAndCalendar(options?: {
         inProcessAt: true,
         interviewDate: true,
         updatedAt: true,
-        inProcessPosition: { select: { title: true, location: true } },
+        inProcessPosition: { select: { id: true, title: true, location: true } },
       },
       orderBy: [{ inProcessAt: 'desc' }, { updatedAt: 'desc' }],
       take: limit,
@@ -1006,7 +1250,7 @@ export async function getCrmRecruitmentMemoryAndCalendar(options?: {
         scheduledAt: true,
         status: true,
         candidate: { select: { id: true, name: true, city: true } },
-        position: { select: { title: true } },
+        position: { select: { id: true, title: true, location: true } },
       },
       orderBy: { scheduledAt: 'asc' },
       take: limit,
@@ -1021,12 +1265,110 @@ export async function getCrmRecruitmentMemoryAndCalendar(options?: {
         city: true,
         interviewDate: true,
         employmentStatus: true,
-        inProcessPosition: { select: { title: true } },
+        inProcessPosition: { select: { id: true, title: true, location: true } },
       },
       orderBy: { interviewDate: 'asc' },
       take: limit,
     }),
+    // מועמדים שהיו בתהליך (inProcessAt / interviewDate / סטטוס REJECTED / ENDED) וירדו בעבר
+    prisma.candidate.findMany({
+      where: {
+        updatedAt: { gte: sinceDate },
+        OR: [
+          { employmentStatus: { in: ['REJECTED', 'ENDED'] } },
+          {
+            inProcessAt: { not: null },
+            NOT: { employmentStatus: { in: ['IN_PROCESS', 'EMPLOYED'] } },
+          },
+        ],
+      },
+      select: {
+        id: true,
+        name: true,
+        city: true,
+        employmentStatus: true,
+        inProcessAt: true,
+        employmentEndAt: true,
+        updatedAt: true,
+        inProcessPosition: { select: { id: true, title: true, location: true } },
+        applications: {
+          select: {
+            status: true,
+            position: { select: { id: true, title: true, location: true } },
+          },
+          orderBy: { updatedAt: 'desc' },
+          take: 1,
+        },
+      },
+      orderBy: { updatedAt: 'desc' },
+      take: limit,
+    }),
+    prisma.application.findMany({
+      where: {
+        status: { in: ['REJECTED', 'WITHDRAWN'] },
+        updatedAt: { gte: sinceDate },
+      },
+      select: {
+        id: true,
+        status: true,
+        updatedAt: true,
+        candidate: { select: { id: true, name: true, city: true } },
+        position: { select: { id: true, title: true, location: true } },
+      },
+      orderBy: { updatedAt: 'desc' },
+      take: limit,
+    }),
+    prisma.activityLog
+      .findMany({
+        where: {
+          type: { in: ['CANDIDATE_DROPPED_FROM_IN_PROCESS', 'CANDIDATE_REJECTED', 'CANDIDATE_DROPPED_FROM_HIRED'] },
+          createdAt: { gte: sinceDate },
+        },
+        select: { type: true, description: true, metadata: true, createdAt: true },
+        orderBy: { createdAt: 'desc' },
+        take: limit,
+      })
+      .catch(() => []),
+    prisma.activityLog
+      .findMany({
+        where: {
+          type: 'META_CAPI_SIGNAL_SENT',
+          createdAt: { gte: new Date(Date.now() - 90 * 24 * 60 * 60 * 1000) },
+        },
+        select: { metadata: true, createdAt: true },
+        orderBy: { createdAt: 'desc' },
+        take: 400,
+      })
+      .catch(() => []),
   ])
+
+  const hired = hiredRows.map((c) => {
+    const pos = c.inProcessPosition || c.applications[0]?.position || null
+    return {
+      candidateId: c.id,
+      name: c.name,
+      city: c.city,
+      hiredAt: (c.hiredAt || c.updatedAt).toISOString(),
+      ...classifyPositionForMemory({
+        positionId: pos?.id,
+        positionTitle: pos?.title,
+        positionLocation: pos?.location,
+      }),
+    }
+  })
+
+  const inProcess = inProcessRows.map((c) => ({
+    candidateId: c.id,
+    name: c.name,
+    city: c.city,
+    inProcessAt: (c.inProcessAt || c.updatedAt).toISOString(),
+    interviewDate: c.interviewDate ? c.interviewDate.toISOString() : null,
+    ...classifyPositionForMemory({
+      positionId: c.inProcessPosition?.id,
+      positionTitle: c.inProcessPosition?.title,
+      positionLocation: c.inProcessPosition?.location,
+    }),
+  }))
 
   const calendarItems: CrmRecruitmentMemoryAndCalendar['interviewsCalendar'] = []
   const seenCalendarKeys = new Set<string>()
@@ -1040,9 +1382,13 @@ export async function getCrmRecruitmentMemoryAndCalendar(options?: {
       candidateId: iv.candidate.id,
       candidateName: iv.candidate.name,
       city: iv.candidate.city,
-      positionTitle: iv.position?.title || null,
       scheduledAt: iv.scheduledAt.toISOString(),
       status: iv.status,
+      ...classifyPositionForMemory({
+        positionId: iv.position?.id,
+        positionTitle: iv.position?.title,
+        positionLocation: iv.position?.location,
+      }),
     })
   }
 
@@ -1056,16 +1402,181 @@ export async function getCrmRecruitmentMemoryAndCalendar(options?: {
       candidateId: c.id,
       candidateName: c.name,
       city: c.city,
-      positionTitle: c.inProcessPosition?.title || null,
       scheduledAt: c.interviewDate.toISOString(),
       status: c.employmentStatus || 'SCHEDULED',
+      ...classifyPositionForMemory({
+        positionId: c.inProcessPosition?.id,
+        positionTitle: c.inProcessPosition?.title,
+        positionLocation: c.inProcessPosition?.location,
+      }),
+    })
+  }
+  calendarItems.sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt))
+
+  // איחוד כל מי שהיה בתהליך וירד בעבר (לפי משרה ותחום, ללא כפילויות)
+  const droppedFromProcess: CrmRecruitmentMemoryAndCalendar['droppedFromProcess'] = []
+  const seenDroppedKeys = new Set<string>()
+
+  for (const log of droppedActivityLogs) {
+    if (!log.metadata) continue
+    try {
+      const m = JSON.parse(log.metadata) as Record<string, unknown>
+      const cid = String(m.candidateId || '')
+      if (!cid) continue
+      const posTitle = typeof m.positionTitle === 'string' ? m.positionTitle : null
+      const posId = typeof m.positionId === 'string' ? m.positionId : null
+      const dedupeKey = `${cid}:${posId || posTitle || 'general'}`
+      if (seenDroppedKeys.has(dedupeKey)) continue
+      seenDroppedKeys.add(dedupeKey)
+      droppedFromProcess.push({
+        candidateId: cid,
+        name: String(m.candidateName || 'מועמד'),
+        city: typeof m.city === 'string' ? m.city : null,
+        droppedAt: log.createdAt.toISOString(),
+        dropSource: 'activity_log',
+        dropReasonHe:
+          log.type === 'CANDIDATE_DROPPED_FROM_HIRED'
+            ? 'ירד מהתקבלו'
+            : log.type === 'CANDIDATE_REJECTED'
+              ? 'לא התקבל אחרי תהליך'
+              : 'ירד מהתהליך',
+        ...classifyPositionForMemory({
+          positionId: posId,
+          positionTitle: posTitle,
+          positionLocation: typeof m.positionLocation === 'string' ? m.positionLocation : null,
+        }),
+      })
+    } catch {
+      // מתעלמים ממטא-דאטה פגום
+    }
+  }
+
+  for (const app of droppedAppRows) {
+    if (!app.candidate) continue
+    const dedupeKey = `${app.candidate.id}:${app.position?.id || app.position?.title || 'general'}`
+    if (seenDroppedKeys.has(dedupeKey)) continue
+    seenDroppedKeys.add(dedupeKey)
+    droppedFromProcess.push({
+      candidateId: app.candidate.id,
+      name: app.candidate.name,
+      city: app.candidate.city,
+      droppedAt: app.updatedAt.toISOString(),
+      dropSource: 'application',
+      dropReasonHe: app.status === 'WITHDRAWN' ? 'פרש מהתהליך' : 'לא התקבל למשרה',
+      ...classifyPositionForMemory({
+        positionId: app.position?.id,
+        positionTitle: app.position?.title,
+        positionLocation: app.position?.location,
+      }),
     })
   }
 
-  calendarItems.sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt))
+  for (const c of droppedCandidateRows) {
+    const pos = c.inProcessPosition || c.applications[0]?.position || null
+    const dedupeKey = `${c.id}:${pos?.id || pos?.title || 'general'}`
+    if (seenDroppedKeys.has(dedupeKey)) continue
+    seenDroppedKeys.add(dedupeKey)
+    droppedFromProcess.push({
+      candidateId: c.id,
+      name: c.name,
+      city: c.city,
+      droppedAt: (c.employmentEndAt || c.updatedAt).toISOString(),
+      dropSource: 'candidate_history',
+      dropReasonHe:
+        c.employmentStatus === 'ENDED'
+          ? 'ירד מהתקבלו / הסתיים'
+          : c.employmentStatus === 'REJECTED'
+            ? 'לא התקבל'
+            : 'היה בתהליך וירד',
+      ...classifyPositionForMemory({
+        positionId: pos?.id,
+        positionTitle: pos?.title,
+        positionLocation: pos?.location,
+      }),
+    })
+  }
+
+  // מיפוי סימון Meta CAPI לכל מועמד (האירוע האחרון שלו)
+  const metaSyncByCandidate: Record<string, MetaSyncCandidateMark> = {}
+  for (const log of metaSyncLogs) {
+    if (!log.metadata) continue
+    try {
+      const m = JSON.parse(log.metadata) as Record<string, unknown>
+      const cid = String(m.candidateId || '')
+      if (!cid || metaSyncByCandidate[cid]) continue
+      metaSyncByCandidate[cid] = {
+        candidateId: cid,
+        eventName: String(m.eventName || 'Schedule'),
+        stage: String(m.stage || ''),
+        domainKey: (m.domainKey as CrmCampaignDomainKey) || 'general',
+        domainLabelHe: String(m.domainLabelHe || 'משרות כלליות'),
+        positionTitle: typeof m.positionTitle === 'string' ? m.positionTitle : null,
+        wasDroppedFromProcess: Boolean(m.wasDroppedFromProcess),
+        syncedAt: log.createdAt.toISOString(),
+      }
+    } catch {
+      // מתעלמים ממטא-דאטה פגום
+    }
+  }
+
+  // חלוקה מסודרת לפי תחום (byDomain) — כך Meta והבוט לעולם לא מתבלבלים בין מחסנאים, מכירות, שירות וכו'!
+  const domainAgg = new Map<
+    CrmCampaignDomainKey,
+    {
+      domainKey: CrmCampaignDomainKey
+      domainLabelHe: string
+      recommendedRolePack: CampaignMetaRolePackKey
+      hiredCount: number
+      inProcessCount: number
+      interviewsCount: number
+      droppedFromProcessCount: number
+      positionsSet: Set<string>
+    }
+  >()
+
+  const touchDomain = (item: PositionRoleClassification) => {
+    let bucket = domainAgg.get(item.domainKey)
+    if (!bucket) {
+      bucket = {
+        domainKey: item.domainKey,
+        domainLabelHe: item.domainLabelHe,
+        recommendedRolePack: item.recommendedRolePack,
+        hiredCount: 0,
+        inProcessCount: 0,
+        interviewsCount: 0,
+        droppedFromProcessCount: 0,
+        positionsSet: new Set<string>(),
+      }
+      domainAgg.set(item.domainKey, bucket)
+    }
+    if (item.positionTitle) bucket.positionsSet.add(item.positionTitle)
+    return bucket
+  }
+
+  for (const item of hired) touchDomain(item).hiredCount += 1
+  for (const item of inProcess) touchDomain(item).inProcessCount += 1
+  for (const item of calendarItems) touchDomain(item).interviewsCount += 1
+  for (const item of droppedFromProcess) touchDomain(item).droppedFromProcessCount += 1
+
+  const byDomain = [...domainAgg.values()]
+    .map((b) => ({
+      domainKey: b.domainKey,
+      domainLabelHe: b.domainLabelHe,
+      recommendedRolePack: b.recommendedRolePack,
+      hiredCount: b.hiredCount,
+      inProcessCount: b.inProcessCount,
+      interviewsCount: b.interviewsCount,
+      droppedFromProcessCount: b.droppedFromProcessCount,
+      samplePositions: [...b.positionsSet].slice(0, 6),
+    }))
+    .sort(
+      (a, b) =>
+        b.hiredCount + b.inProcessCount + b.interviewsCount + b.droppedFromProcessCount -
+        (a.hiredCount + a.inProcessCount + a.interviewsCount + a.droppedFromProcessCount)
+    )
 
   const scheduleCandidateIds = new Set<string>([
-    ...inProcessRows.map((c) => c.id),
+    ...inProcess.map((c) => c.candidateId),
     ...calendarItems.map((i) => i.candidateId),
   ])
 
@@ -1074,28 +1585,18 @@ export async function getCrmRecruitmentMemoryAndCalendar(options?: {
     daysBack,
     upcomingDays,
     summary: {
-      hiredCount: hiredRows.length,
-      inProcessCount: inProcessRows.length,
+      hiredCount: hired.length,
+      inProcessCount: inProcess.length,
       interviewsCalendarCount: calendarItems.length,
+      droppedFromProcessCount: droppedFromProcess.length,
       metaScheduleSignalsCount: scheduleCandidateIds.size,
+      metaSyncedCandidatesCount: Object.keys(metaSyncByCandidate).length,
     },
-    hired: hiredRows.map((c) => ({
-      candidateId: c.id,
-      name: c.name,
-      city: c.city,
-      positionTitle: c.inProcessPosition?.title || null,
-      positionLocation: c.inProcessPosition?.location || null,
-      hiredAt: (c.hiredAt || c.updatedAt).toISOString(),
-    })),
-    inProcess: inProcessRows.map((c) => ({
-      candidateId: c.id,
-      name: c.name,
-      city: c.city,
-      positionTitle: c.inProcessPosition?.title || null,
-      positionLocation: c.inProcessPosition?.location || null,
-      inProcessAt: (c.inProcessAt || c.updatedAt).toISOString(),
-      interviewDate: c.interviewDate ? c.interviewDate.toISOString() : null,
-    })),
+    byDomain,
+    hired,
+    inProcess,
+    droppedFromProcess: droppedFromProcess.slice(0, limit),
     interviewsCalendar: calendarItems,
+    metaSyncByCandidate,
   }
 }

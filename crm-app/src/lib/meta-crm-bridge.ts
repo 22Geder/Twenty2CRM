@@ -324,6 +324,8 @@ export function buildMetaCapiEventPayload(input: CrmConversionSignalInput): Reco
     action_source: 'system_generated',
     user_data: userData,
     custom_data: {
+      event_source: 'crm',
+      lead_event_source: 'TWENTY2CRM',
       currency: 'ILS',
       value: stageMeta.valueIls,
       content_type: 'job',

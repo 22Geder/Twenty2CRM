@@ -13,6 +13,7 @@ import {
 import Link from 'next/link';
 import { formatDateHe, isStatusPeriodCandidate } from '@/lib/candidate-hired-dates';
 import { buildCandidateStatusPayload, updateCandidateStatusBatch, type CandidateQuickStatus } from '@/lib/candidate-bulk-status';
+import { StatusPositionPickerModal, type StatusPositionSelection } from '@/components/status-position-picker-modal';
 
 interface Application {
   id: string;
@@ -176,6 +177,11 @@ export default function MonthlyStatusPage() {
   const [editData, setEditData] = useState<Record<string, any>>({});
   const [saving, setSaving] = useState(false);
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [statusPickerState, setStatusPickerState] = useState<{
+    candidate: Candidate;
+    targetStatus: 'IN_PROCESS' | 'EMPLOYED';
+    pendingEditPayload?: Record<string, unknown>;
+  } | null>(null);
   const [paymentSavingId, setPaymentSavingId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkStatus, setBulkStatus] = useState<CandidateQuickStatus>('EMPLOYED');
@@ -297,36 +303,51 @@ export default function MonthlyStatusPage() {
   };
 
   const saveEdit = async (candidateId: string) => {
+    const current = candidates.find(c => c.id === candidateId);
+    const data = editData[candidateId];
+    if (!current || !data) return;
+
+    const updatePayload: any = {
+      name: data.name,
+      phone: data.phone,
+      email: data.email,
+      city: data.city,
+      employmentStatus: data.employmentStatus,
+    };
+
+    if (data.employmentStatus === 'EMPLOYED') {
+      if (data.hiredAt) updatePayload.hiredAt = data.hiredAt;
+      if (data.hiredToEmployerId) updatePayload.hiredToEmployerId = data.hiredToEmployerId;
+    } else if (data.employmentStatus === 'REJECTED') {
+      updatePayload.hiredAt = null;
+      updatePayload.hiredToEmployerId = null;
+      updatePayload.inProcessPositionId = null;
+      updatePayload.inProcessAt = null;
+    } else if (data.employmentStatus === 'IN_PROCESS' || !data.employmentStatus) {
+      updatePayload.hiredAt = null;
+      updatePayload.hiredToEmployerId = null;
+    }
+
+    updatePayload.interviewDate = data.interviewDate
+      ? new Date(data.interviewDate).toISOString()
+      : null;
+
+    // חובה לסמן לאיזו משרה כשעוברים ל"בתהליך" או "התקבל" (או כשאין משרה משויכת)
+    const needsPositionPick =
+      (data.employmentStatus === 'IN_PROCESS' || data.employmentStatus === 'EMPLOYED') &&
+      (data.employmentStatus !== current.employmentStatus || !current.inProcessPositionId);
+
+    if (needsPositionPick) {
+      setStatusPickerState({
+        candidate: current,
+        targetStatus: data.employmentStatus as 'IN_PROCESS' | 'EMPLOYED',
+        pendingEditPayload: updatePayload,
+      });
+      return;
+    }
+
     setSaving(true);
     try {
-      const data = editData[candidateId];
-      const updatePayload: any = {
-        name: data.name,
-        phone: data.phone,
-        email: data.email,
-        city: data.city,
-        employmentStatus: data.employmentStatus,
-      };
-
-      if (data.employmentStatus === 'EMPLOYED') {
-        if (data.hiredAt) updatePayload.hiredAt = data.hiredAt;
-        if (data.hiredToEmployerId) updatePayload.hiredToEmployerId = data.hiredToEmployerId;
-        updatePayload.inProcessPositionId = null;
-        updatePayload.inProcessAt = null;
-      } else if (data.employmentStatus === 'REJECTED') {
-        updatePayload.hiredAt = null;
-        updatePayload.hiredToEmployerId = null;
-        updatePayload.inProcessPositionId = null;
-        updatePayload.inProcessAt = null;
-      } else if (data.employmentStatus === 'IN_PROCESS' || !data.employmentStatus) {
-        updatePayload.hiredAt = null;
-        updatePayload.hiredToEmployerId = null;
-      }
-
-      updatePayload.interviewDate = data.interviewDate
-        ? new Date(data.interviewDate).toISOString()
-        : null;
-
       const response = await fetch(`/api/candidates/${candidateId}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -347,10 +368,70 @@ export default function MonthlyStatusPage() {
     }
   };
 
+  const handleStatusPositionConfirm = async (selection: StatusPositionSelection) => {
+    if (!statusPickerState) return;
+    const { candidate, targetStatus, pendingEditPayload } = statusPickerState;
+    const basePayload = pendingEditPayload
+      ? { ...pendingEditPayload }
+      : buildCandidateStatusPayload(candidate, targetStatus);
+
+    const requestBody: Record<string, unknown> = {
+      ...basePayload,
+      employmentStatus: targetStatus,
+    };
+
+    if (selection.mode === 'existing') {
+      requestBody.statusPositionId = selection.positionId;
+      if (selection.allowInactivePosition) {
+        requestBody.allowInactivePosition = true;
+      }
+    } else {
+      requestBody.newStatusPosition = {
+        title: selection.title,
+        location: selection.location || undefined,
+        employerId: selection.employerId || undefined,
+        active: selection.active,
+      };
+    }
+
+    setSavingId(candidate.id);
+    setSaving(true);
+    try {
+      const res = await fetch(`/api/candidates/${candidate.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(requestBody),
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        alert(errData.error || 'שמירת הסטטוס והמשרה נכשלה');
+        return;
+      }
+      setStatusPickerState(null);
+      setEditingId(null);
+      await fetchData({ silent: true });
+    } catch (error) {
+      console.error('Error updating status with position:', error);
+    } finally {
+      setSavingId(null);
+      setSaving(false);
+    }
+  };
+
   const quickStatusUpdate = async (candidateId: string, newStatus: CandidateQuickStatus) => {
     if (bulkLock.current) return;
     const current = candidates.find(c => c.id === candidateId);
     if (!current) return;
+
+    // חובה לבחור לאיזו משרה כשמסמנים "בתהליך" או "התקבל" (כולל אפשרות להוסיף משרה חדשה/לא רלוונטית)
+    if (newStatus === 'IN_PROCESS' || newStatus === 'EMPLOYED') {
+      setStatusPickerState({
+        candidate: current,
+        targetStatus: newStatus,
+      });
+      return;
+    }
+
     const previous = candidates;
     const updatePayload = buildCandidateStatusPayload(current, newStatus);
 
@@ -865,6 +946,16 @@ export default function MonthlyStatusPage() {
           </CardContent>
         </Card>
       </div>
+      <StatusPositionPickerModal
+        open={Boolean(statusPickerState)}
+        targetStatus={statusPickerState?.targetStatus || 'IN_PROCESS'}
+        candidateName={statusPickerState?.candidate.name || ''}
+        defaultPositionId={statusPickerState?.candidate.inProcessPositionId || statusPickerState?.candidate.applications?.[0]?.position?.id || null}
+        employers={employers}
+        saving={saving || savingId !== null}
+        onClose={() => setStatusPickerState(null)}
+        onConfirm={handleStatusPositionConfirm}
+      />
     </div>
   );
 }

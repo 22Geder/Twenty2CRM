@@ -14,6 +14,17 @@ import type { Prisma } from "@prisma/client"
 const explicitStatusSchema = z.object({
   statusPositionId: z.string().trim().min(1).max(200),
   employmentStatus: z.enum(['EMPLOYED', 'IN_PROCESS']),
+  allowInactivePosition: z.boolean().optional(),
+})
+
+const newStatusPositionSchema = z.object({
+  newStatusPosition: z.object({
+    title: z.string().trim().min(2).max(160),
+    location: z.string().trim().max(120).optional().nullable(),
+    employerId: z.string().trim().max(120).optional().nullable(),
+    active: z.boolean().optional(),
+  }),
+  employmentStatus: z.enum(['EMPLOYED', 'IN_PROCESS']),
 })
 
 // GET /api/candidates/[id] - קבלת מועמד ספציפי
@@ -123,7 +134,13 @@ export async function PUT(
     if (explicitStatus && !explicitStatus.success) {
       return NextResponse.json({ error: "יש לבחור משרה וסטטוס קבלה או בתהליך" }, { status: 400 })
     }
+    const newStatusPosParsed = 'newStatusPosition' in body ? newStatusPositionSchema.safeParse(body) : null
+    if (newStatusPosParsed && !newStatusPosParsed.success) {
+      return NextResponse.json({ error: "יש להזין שם משרה תקין (לפחות 2 תווים) וסטטוס קבלה או בתהליך" }, { status: 400 })
+    }
     const statusPositionId = explicitStatus?.success ? explicitStatus.data.statusPositionId : null
+    const allowInactivePosition = Boolean(explicitStatus?.success && explicitStatus.data.allowInactivePosition)
+    const newStatusPosition = newStatusPosParsed?.success ? newStatusPosParsed.data.newStatusPosition : null
     const {
       name,
       email,
@@ -276,9 +293,12 @@ export async function PUT(
     })
 
     // הפנייה המדויקת והמועמד נשמרים יחד, לפני התשובה; כשל מבטל את שניהם.
+    let resolvedExplicitPositionId: string | null = statusPositionId
     const candidate = statusPositionId
       ? await prisma.$transaction(async tx => {
-        const position = await tx.position.findFirst({ where: { id: statusPositionId, active: true } })
+        const position = await tx.position.findFirst({
+          where: allowInactivePosition ? { id: statusPositionId } : { id: statusPositionId, active: true },
+        })
         if (!position) return null
         const applicationStatus = employmentStatus === 'EMPLOYED' ? 'HIRED' : 'IN_PROCESS'
         await tx.application.upsert({
@@ -288,7 +308,50 @@ export async function PUT(
         })
         return updateCandidate(tx, position)
       })
-      : await updateCandidate(prisma)
+      : newStatusPosition
+        ? await prisma.$transaction(async tx => {
+          let targetEmployerId = newStatusPosition.employerId?.trim() || null
+          if (targetEmployerId) {
+            const emp = await tx.employer.findUnique({ where: { id: targetEmployerId }, select: { id: true } })
+            if (!emp) targetEmployerId = null
+          }
+          if (!targetEmployerId) {
+            const fallbackEmp = await tx.employer.findFirst({
+              orderBy: { createdAt: 'asc' },
+              select: { id: true },
+            })
+            if (!fallbackEmp) return null
+            targetEmployerId = fallbackEmp.id
+          }
+          const isActivePos = newStatusPosition.active === true
+          const createdPosition = await tx.position.create({
+            data: {
+              title: newStatusPosition.title,
+              location: newStatusPosition.location?.trim() || null,
+              employerId: targetEmployerId,
+              active: isActivePos,
+              closedAt: isActivePos ? null : new Date(),
+              description: isActivePos
+                ? 'נוצרה מתוך שיוך סטטוס מועמד ב-CRM'
+                : 'משרה היסטורית / לא רלוונטית שנוספה לתיעוד שיוך מועמד ו-Meta CAPI',
+            },
+          })
+          resolvedExplicitPositionId = createdPosition.id
+          const applicationStatus = employmentStatus === 'EMPLOYED' ? 'HIRED' : 'IN_PROCESS'
+          await tx.application.upsert({
+            where: { candidateId_positionId: { candidateId: id, positionId: createdPosition.id } },
+            create: {
+              candidateId: id,
+              positionId: createdPosition.id,
+              status: applicationStatus,
+              stage: applicationStatus,
+              source: 'MANUAL',
+            },
+            update: { status: applicationStatus, stage: applicationStatus },
+          })
+          return updateCandidate(tx, createdPosition)
+        })
+        : await updateCandidate(prisma)
     if (!candidate) {
       return NextResponse.json({ error: "המשרה אינה קיימת או אינה פעילה" }, { status: 400 })
     }
@@ -296,7 +359,8 @@ export async function PUT(
     // הסטטוס כבר נשמר. סנכרון הפניות, יומן, מייל ו-Meta CAPI רצים אחרי התשובה
     // כדי שסימון בסטטוס חודשי/שנתי יתעדכן מיד ולא יחכה ל-SMTP/Meta.
     const statusChanged =
-      'employmentStatus' in body && (statusPositionId || employmentStatus !== existingCandidate.employmentStatus)
+      'employmentStatus' in body &&
+      (Boolean(resolvedExplicitPositionId) || employmentStatus !== existingCandidate.employmentStatus)
     const interviewDateChanged =
       'interviewDate' in body &&
       Boolean(candidate.interviewDate) &&
@@ -312,8 +376,8 @@ export async function PUT(
         employmentStatus: employmentStatus as string | null,
         previousStatus: existingCandidate.employmentStatus,
         previousPositionId: existingCandidate.inProcessPositionId,
-        positionId: statusPositionId || (inProcessPositionId as string | undefined) || candidate.inProcessPositionId,
-        explicitPosition: Boolean(statusPositionId),
+        positionId: resolvedExplicitPositionId || (inProcessPositionId as string | undefined) || candidate.inProcessPositionId,
+        explicitPosition: Boolean(resolvedExplicitPositionId),
         inProcessAt: candidate.inProcessAt,
         hiredAt: candidate.hiredAt,
         previousHiredAt: existingCandidate.hiredAt,

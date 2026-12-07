@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Badge } from "@/components/ui/badge"
 import { BrandLoader } from "@/components/brand-loader"
+import { StatusPositionPickerModal, type StatusPositionSelection } from "@/components/status-position-picker-modal"
 import { 
   Save, 
   X, 
@@ -134,7 +135,8 @@ export default function CandidateDetailsPage() {
   const [analysisResult, setAnalysisResult] = useState<any>(null)  // 🆕 תוצאות ניתוח
   const [employers, setEmployers] = useState<any[]>([])  // 🆕 רשימת מעסיקים
   const [candidateStatus, setCandidateStatus] = useState<'new' | 'in-process' | 'hired' | 'rejected'>('new')  // 🆕 סטטוס מועמד
-  const [statusSaving, setStatusSaving] = useState(false)  // 🆕 שומר סטטוס
+  const [statusSaving, setStatusSaving] = useState(false)
+  const [requiredPositionModalStatus, setRequiredPositionModalStatus] = useState<'IN_PROCESS' | 'EMPLOYED' | null>(null)  // 🆕 שומר סטטוס
   
   // 🆕 סטייטים למודל בחירת משרה לתהליך
   const [showPositionModal, setShowPositionModal] = useState(false)
@@ -457,6 +459,55 @@ export default function CandidateDetailsPage() {
       console.error('Analysis error:', error)
     } finally {
       setAnalyzing(false)
+    }
+  }
+
+  // שיוך חובה של משרה (קיימת פעילה, לא פעילה, או חדשה/לא רלוונטית) בעת סימון "בתהליך" או "התקבל"
+  const handleConfirmRequiredPositionStatus = async (selection: StatusPositionSelection) => {
+    if (!requiredPositionModalStatus) return
+    const targetStatus = requiredPositionModalStatus
+    setStatusSaving(true)
+    try {
+      const body: Record<string, unknown> = {
+        employmentStatus: targetStatus,
+      }
+      if (targetStatus === 'EMPLOYED' && !candidate?.hiredAt) {
+        body.hiredAt = new Date().toISOString()
+      }
+      if (selection.mode === 'existing') {
+        body.statusPositionId = selection.positionId
+        if (selection.allowInactivePosition) {
+          body.allowInactivePosition = true
+        }
+      } else {
+        body.newStatusPosition = {
+          title: selection.title,
+          location: selection.location || undefined,
+          employerId: selection.employerId || undefined,
+          active: selection.active,
+        }
+      }
+
+      const response = await fetch(`/api/candidates/${candidateId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      })
+
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}))
+        throw new Error(data.error || "שמירת הסטטוס והמשרה נכשלה")
+      }
+
+      setCandidateStatus(targetStatus === 'EMPLOYED' ? 'hired' : 'in-process')
+      setRequiredPositionModalStatus(null)
+      await fetchCandidate()
+      router.refresh()
+    } catch (err: any) {
+      setError(err.message)
+      alert(err.message)
+    } finally {
+      setStatusSaving(false)
     }
   }
 
@@ -812,7 +863,7 @@ export default function CandidateDetailsPage() {
                 size="sm"
                 variant={candidateStatus === 'in-process' ? 'default' : 'outline'}
                 className={candidateStatus === 'in-process' ? 'bg-blue-500 hover:bg-blue-600' : 'hover:bg-blue-100'}
-                onClick={() => handleInProcessClick(false)}
+                onClick={() => setRequiredPositionModalStatus('IN_PROCESS')}
                 disabled={statusSaving}
               >
                 <Clock className="h-4 w-4 ml-1" />
@@ -822,10 +873,7 @@ export default function CandidateDetailsPage() {
                 size="sm"
                 variant={candidateStatus === 'hired' ? 'default' : 'outline'}
                 className={candidateStatus === 'hired' ? 'bg-green-500 hover:bg-green-600' : 'hover:bg-green-100'}
-                onClick={() => {
-                  const employerId = formData.hiredToEmployerId || ''
-                  updateCandidateStatus('hired', employerId || undefined)
-                }}
+                onClick={() => setRequiredPositionModalStatus('EMPLOYED')}
                 disabled={statusSaving}
               >
                 <CheckCircle className="h-4 w-4 ml-1" />
@@ -2111,6 +2159,19 @@ export default function CandidateDetailsPage() {
           onSuccess={(interview) => {
             fetchCandidate()
           }}
+        />
+      )}
+
+      {/* חובת בחירת משרה (או הוספת משרה חדשה / לא רלוונטית) בעת סימון "בתהליך" או "התקבל" */}
+      {candidate && (
+        <StatusPositionPickerModal
+          open={Boolean(requiredPositionModalStatus)}
+          targetStatus={requiredPositionModalStatus || 'IN_PROCESS'}
+          candidateName={candidate.name}
+          defaultPositionId={candidate.inProcessPositionId || candidate.applications?.[0]?.position?.id || null}
+          saving={statusSaving}
+          onClose={() => setRequiredPositionModalStatus(null)}
+          onConfirm={handleConfirmRequiredPositionStatus}
         />
       )}
     </div>

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { z } from "zod"
-import { requireApiUser } from "@/lib/api-authorization"
+import { requireFacebookUser } from "@/lib/facebook-auth"
 import { isRateLimited } from "@/lib/facebook-rate-limit"
 import { updateReadyPost } from "@/lib/facebook-publish-board"
 
@@ -14,7 +14,7 @@ const patchSchema = z.object({
 
 // עריכת הפוסט המוכן של משרה מתוך הלוח: טקסט ו/או קבוצות יעד ידניות (null/[] = חזרה לבחירה אוטומטית לפי עיר).
 export async function PATCH(request: NextRequest, context: { params: Promise<{ positionId: string }> }) {
-  const authorization = await requireApiUser("ADMIN")
+  const authorization = await requireFacebookUser()
   if ("response" in authorization) return authorization.response
 
   if (isRateLimited(`facebook-board-patch:${authorization.user.id}`, 120, 60 * 60 * 1000)) {

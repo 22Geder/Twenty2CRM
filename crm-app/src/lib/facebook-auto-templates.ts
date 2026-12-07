@@ -3,6 +3,7 @@
 // מתעדכנות לפי שם ייחודי, לא נוצרות כפולות. כך מגייס לא צריך לבחור קבוצות אחת-אחת - הכל כבר מסודר במקום שלו.
 
 import { prisma } from "@/lib/prisma"
+import { getAccountContextForUser } from "@/lib/facebook-accounts"
 import { categoryLabel } from "@/lib/facebook-group-category"
 
 export const AUTO_TEMPLATE_PREFIX_CITY = "דרושים - "
@@ -13,8 +14,10 @@ const MIN_GROUPS_FOR_CITY_CATEGORY_TEMPLATE = 3
 export type AutoTemplateResult = { kind: "city" | "category" | "cityCategory" | "all"; name: string; groupCount: number }
 
 export async function refreshAutoGroupTemplates(createdById: string): Promise<AutoTemplateResult[]> {
+  // תבניות של משתמש נבנות רק מהקבוצות של חשבון הפייסבוק שלו
+  const account = await getAccountContextForUser(createdById)
   const groups = await prisma.facebookGroup.findMany({
-    where: { active: true, isJobRelated: true },
+    where: { active: true, isJobRelated: true, ...(account ? { accountId: account.accountId } : {}) },
     select: { id: true, city: true, category: true },
   })
 

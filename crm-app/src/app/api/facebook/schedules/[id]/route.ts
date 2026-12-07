@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { z } from "zod"
-import { requireApiUser } from "@/lib/api-authorization"
+import { requireFacebookUser } from "@/lib/facebook-auth"
 import { prisma } from "@/lib/prisma"
 import { isPositionActiveForFacebook } from "@/lib/facebook-publish-board"
 
@@ -16,7 +16,7 @@ async function loadOwnedSchedule(id: string, userId: string) {
 
 // PATCH: השהיה (active:false) / חידוש (active:true) של תזמון. אין עריכת תוכן/קבוצות דרך הנתיב הזה.
 export async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const authorization = await requireApiUser("ADMIN")
+  const authorization = await requireFacebookUser()
   if ("response" in authorization) return authorization.response
   const { id } = await params
 
@@ -58,7 +58,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
 }
 
 export async function DELETE(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const authorization = await requireApiUser("ADMIN")
+  const authorization = await requireFacebookUser()
   if ("response" in authorization) return authorization.response
   const { id } = await params
 

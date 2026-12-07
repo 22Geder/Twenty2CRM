@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { z } from "zod"
-import { requireApiUser } from "@/lib/api-authorization"
+import { requireFacebookUser } from "@/lib/facebook-auth"
 import { prisma } from "@/lib/prisma"
 
 const headers = { "Cache-Control": "private, no-store" }
@@ -24,7 +24,7 @@ async function loadOwnedPost(id: string, userId: string) {
 }
 
 export async function GET(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const authorization = await requireApiUser("ADMIN")
+  const authorization = await requireFacebookUser()
   if ("response" in authorization) return authorization.response
   const { id } = await params
 
@@ -34,7 +34,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
 }
 
 export async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const authorization = await requireApiUser("ADMIN")
+  const authorization = await requireFacebookUser()
   if ("response" in authorization) return authorization.response
   const { id } = await params
 
@@ -67,7 +67,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
 }
 
 export async function DELETE(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const authorization = await requireApiUser("ADMIN")
+  const authorization = await requireFacebookUser()
   if ("response" in authorization) return authorization.response
   const { id } = await params
 

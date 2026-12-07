@@ -4,11 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 const mocks = vi.hoisted(() => ({
   isRateLimited: vi.fn(() => false),
   syncFacebookGroupsAndPositions: vi.fn(),
+  syncAllFacebookAccounts: vi.fn(),
 }))
 
 vi.mock("@/lib/facebook-rate-limit", () => ({ isRateLimited: mocks.isRateLimited }))
 vi.mock("@/lib/facebook-morning-sync", () => ({
   syncFacebookGroupsAndPositions: mocks.syncFacebookGroupsAndPositions,
+  syncAllFacebookAccounts: mocks.syncAllFacebookAccounts,
 }))
 
 import { GET } from "@/app/api/cron/facebook-morning-sync/route"
@@ -44,7 +46,7 @@ describe("GET /api/cron/facebook-morning-sync", () => {
   })
 
   it("מריץ סנכרון קבוצות + משרות ומחזיר את מספרי הסנכרון", async () => {
-    mocks.syncFacebookGroupsAndPositions.mockResolvedValueOnce({
+    mocks.syncAllFacebookAccounts.mockResolvedValueOnce({ accounts: [{ accountId: "acc-1", ok: true, syncedGroupsCount: 42 }], primary: {
       ok: true,
       syncedGroupsCount: 42,
       autoTemplatesCount: 14,
@@ -55,7 +57,7 @@ describe("GET /api/cron/facebook-morning-sync", () => {
         readyWithGroups: 16,
       },
       syncedAt: "2026-12-02T05:30:00.000Z",
-    })
+    } })
 
     const res = await GET(makeRequest("test-cron-secret"))
     const data = await res.json()
@@ -73,11 +75,11 @@ describe("GET /api/cron/facebook-morning-sync", () => {
   })
 
   it("מדווח skipped כשאין חשבון פייסבוק מחובר", async () => {
-    mocks.syncFacebookGroupsAndPositions.mockResolvedValueOnce({
+    mocks.syncAllFacebookAccounts.mockResolvedValueOnce({ accounts: [], primary: {
       ok: false,
       reason: "NOT_CONNECTED",
       error: "אין חשבון פייסבוק מחובר",
-    })
+    } })
 
     const res = await GET(makeRequest("test-cron-secret"))
     const data = await res.json()

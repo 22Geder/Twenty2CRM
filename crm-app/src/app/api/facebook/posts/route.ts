@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { z } from "zod"
-import { requireApiUser } from "@/lib/api-authorization"
+import { requireFacebookUser } from "@/lib/facebook-auth"
 import { prisma } from "@/lib/prisma"
 import { isRateLimited } from "@/lib/facebook-rate-limit"
 import { isPositionActiveForFacebook } from "@/lib/facebook-publish-board"
@@ -20,7 +20,7 @@ function serialize(post: { mediaUrls: string | null; [key: string]: unknown }) {
 }
 
 export async function GET(request: NextRequest) {
-  const authorization = await requireApiUser("ADMIN")
+  const authorization = await requireFacebookUser()
   if ("response" in authorization) return authorization.response
 
   const status = request.nextUrl.searchParams.get("status") || undefined
@@ -34,7 +34,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const authorization = await requireApiUser("ADMIN")
+  const authorization = await requireFacebookUser()
   if ("response" in authorization) return authorization.response
 
   if (isRateLimited(`facebook-posts:${authorization.user.id}`, 30, 60 * 1000)) {

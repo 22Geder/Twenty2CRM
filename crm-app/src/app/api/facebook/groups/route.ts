@@ -1,12 +1,13 @@
 import { NextRequest, NextResponse } from "next/server"
-import { requireApiUser } from "@/lib/api-authorization"
+import { requireFacebookUser } from "@/lib/facebook-auth"
 import { prisma } from "@/lib/prisma"
 import { isRateLimited } from "@/lib/facebook-rate-limit"
+import { getAccountContextForUser } from "@/lib/facebook-accounts"
 
 const headers = { "Cache-Control": "private, no-store" }
 
 export async function GET(request: NextRequest) {
-  const authorization = await requireApiUser("ADMIN")
+  const authorization = await requireFacebookUser()
   if ("response" in authorization) return authorization.response
 
   if (isRateLimited(`facebook-groups-list:${authorization.user.id}`, 60, 60 * 1000)) {
@@ -17,8 +18,12 @@ export async function GET(request: NextRequest) {
   const activeOnly = request.nextUrl.searchParams.get("activeOnly") !== "false"
 
   try {
+    // רק הקבוצות של חשבון הפייסבוק שהמשתמש עובד מולו
+    const accountContext = await getAccountContextForUser(authorization.user.id)
+    if (!accountContext) return NextResponse.json({ groups: [] }, { headers })
     const groups = await prisma.facebookGroup.findMany({
       where: {
+        accountId: accountContext.accountId,
         ...(activeOnly ? { active: true } : {}),
         ...(search ? { name: { contains: search, mode: "insensitive" } } : {}),
       },

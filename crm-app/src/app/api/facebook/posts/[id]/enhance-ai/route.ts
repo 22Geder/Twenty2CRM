@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { z } from "zod"
-import { requireApiUser } from "@/lib/api-authorization"
+import { requireFacebookUser } from "@/lib/facebook-auth"
 import { prisma } from "@/lib/prisma"
 import { enhanceFacebookPostWithGemini } from "@/lib/gemini-ai"
 import { isRateLimited } from "@/lib/facebook-rate-limit"
@@ -10,7 +10,7 @@ const headers = { "Cache-Control": "private, no-store" }
 const toneSchema = z.object({ tone: z.enum(["פורמלי", "קליל", "נמרץ"]).optional() })
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const authorization = await requireApiUser("ADMIN")
+  const authorization = await requireFacebookUser()
   if ("response" in authorization) return authorization.response
   const { id } = await params
 

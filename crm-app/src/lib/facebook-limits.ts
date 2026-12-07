@@ -157,3 +157,18 @@ export function describeBatchPlan(batches: PlannedBatch[]): string {
   if (batches.length === 1) return `פוסט אחד ל-${totalGroups} קבוצות - יתחיל בריצת הקרון הקרובה (עד 10 דקות)`
   return `${totalGroups} קבוצות פוצלו אוטומטית ל-${batches.length} פוסטים (עד ${MAX_GROUPS_PER_POST} קבוצות בכל אחד), במרווחי ${BATCH_STAGGER_MINUTES} דק'${days > 1 ? ` על פני ${days} ימים (תקרה: ${MAX_POSTS_PER_DAY} פרסומים ביום)` : ""}`
 }
+
+// חשבון פייסבוק נוסף (לא הראשי) עולה בהדרגה (הוגדר ע"י הלקוח 07.12.2026): 60 ביום בשבועיים הראשונים,
+// 90 עד סוף החודש הראשון, ואחר כך 120. נמדד מיום יצירת החשבון במערכת.
+export const SECONDARY_ACCOUNT_RAMP = [
+  { untilDay: 14, limit: 60 },
+  { untilDay: 30, limit: 90 },
+] as const
+
+/** התקרה היומית של חשבון נוסף לפי הוותק שלו במערכת. טהור. */
+export function secondaryAccountDailyCeiling(createdAt: Date | null | undefined, now: Date = new Date()): number {
+  if (!createdAt) return SECONDARY_ACCOUNT_RAMP[0].limit
+  const ageDays = (now.getTime() - new Date(createdAt).getTime()) / (24 * 60 * 60 * 1000)
+  for (const step of SECONDARY_ACCOUNT_RAMP) if (ageDays < step.untilDay) return step.limit
+  return MAX_POSTS_PER_DAY
+}

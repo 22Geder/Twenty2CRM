@@ -70,6 +70,8 @@ beforeEach(() => {
   mocks.prisma.facebookPublishLog.findMany.mockResolvedValue([])
   mocks.prisma.facebookGroup.findMany.mockResolvedValue([])
   mocks.prisma.facebookGroup.update.mockResolvedValue({})
+  // ריבוי חשבונות: הקרון טוען את כל החשבונות (findMany); ברירת מחדל - חשבון מחובר אחד
+  mocks.prisma.facebookAccount.findMany.mockResolvedValue([connectedAccount])
   mocks.prisma.facebookAccount.update.mockResolvedValue({})
   mocks.prisma.facebookSchedule.update.mockResolvedValue({})
   mocks.prisma.facebookPublishLog.create.mockResolvedValue({})
@@ -103,7 +105,7 @@ describe("GET /api/cron/facebook-publish", () => {
 
   it("NOT_CONNECTED - מדלג אם אין חשבון מחובר", async () => {
     mocks.prisma.facebookModuleSettings.findFirst.mockResolvedValueOnce(settings)
-    mocks.prisma.facebookAccount.findFirst.mockResolvedValueOnce(null)
+    mocks.prisma.facebookAccount.findMany.mockResolvedValue([])
     const response = await GET(makeRequest("test-cron-secret"))
     const body = await response.json()
     expect(body.reason).toBe("NOT_CONNECTED")
@@ -111,7 +113,7 @@ describe("GET /api/cron/facebook-publish", () => {
 
   it("ALREADY_RUNNING - מדלג אם isPublishing=true ועדיין בתוך חלון הזמן", async () => {
     mocks.prisma.facebookModuleSettings.findFirst.mockResolvedValueOnce(settings)
-    mocks.prisma.facebookAccount.findFirst.mockResolvedValueOnce({ ...connectedAccount, isPublishing: true, publishingLockedAt: new Date() })
+    mocks.prisma.facebookAccount.findMany.mockResolvedValue([{ ...connectedAccount, isPublishing: true, publishingLockedAt: new Date() }])
     const response = await GET(makeRequest("test-cron-secret"))
     const body = await response.json()
     expect(body.reason).toBe("ALREADY_RUNNING")
@@ -119,7 +121,7 @@ describe("GET /api/cron/facebook-publish", () => {
 
   it("DAILY_LIMIT_REACHED - מדלג אם publishesToday >= dailyPublishLimit", async () => {
     mocks.prisma.facebookModuleSettings.findFirst.mockResolvedValueOnce(settings)
-    mocks.prisma.facebookAccount.findFirst.mockResolvedValueOnce({ ...connectedAccount, publishesToday: 45 })
+    mocks.prisma.facebookAccount.findMany.mockResolvedValue([{ ...connectedAccount, publishesToday: 45 }])
     mocks.prisma.facebookAccount.update.mockResolvedValueOnce({})
     const response = await GET(makeRequest("test-cron-secret"))
     const body = await response.json()

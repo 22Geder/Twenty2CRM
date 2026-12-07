@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server"
-import { requireApiUser } from "@/lib/api-authorization"
+import { requireFacebookUser } from "@/lib/facebook-auth"
 import { isRateLimited } from "@/lib/facebook-rate-limit"
 import { refreshAutoGroupTemplates } from "@/lib/facebook-auto-templates"
 
@@ -10,7 +10,7 @@ const headers = { "Cache-Control": "private, no-store" }
 // כך שמגייס בוחר בלחיצה אחת, בלי לסמן אחת-אחת. רץ גם אוטומטית בסוף כל סנכרון (ראה groups/sync), כאן - רענון ידני.
 // ניתן להריץ שוב בכל רגע - התבניות מתעדכנות (לא נוצרות כפולות) לפי השם הייחודי.
 export async function POST() {
-  const authorization = await requireApiUser("ADMIN")
+  const authorization = await requireFacebookUser()
   if ("response" in authorization) return authorization.response
 
   if (isRateLimited(`facebook-group-templates-autogen:${authorization.user.id}`, 10, 60 * 1000)) {

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { timingSafeEqual } from "node:crypto"
 import { isRateLimited } from "@/lib/facebook-rate-limit"
-import { syncFacebookGroupsAndPositions } from "@/lib/facebook-morning-sync"
+import { syncAllFacebookAccounts } from "@/lib/facebook-morning-sync"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -30,7 +30,7 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const result = await syncFacebookGroupsAndPositions()
+    const { primary: result, accounts } = await syncAllFacebookAccounts()
     if (!result.ok) {
       return NextResponse.json({ skipped: true, reason: result.reason, error: result.error }, { headers })
     }
@@ -40,6 +40,7 @@ export async function GET(request: NextRequest) {
         autoTemplatesCount: result.autoTemplatesCount,
         positionsSynced: result.positionsSynced,
         syncedAt: result.syncedAt,
+        accounts,
       },
       { headers }
     )

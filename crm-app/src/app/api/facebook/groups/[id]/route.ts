@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server"
 import { z } from "zod"
-import { requireApiUser } from "@/lib/api-authorization"
+import { requireFacebookUser } from "@/lib/facebook-auth"
 import { prisma } from "@/lib/prisma"
 import { isRateLimited } from "@/lib/facebook-rate-limit"
+import { getAccountContextForUser } from "@/lib/facebook-accounts"
 
 const headers = { "Cache-Control": "private, no-store" }
 
@@ -13,7 +14,7 @@ const patchSchema = z.object({
 })
 
 export async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const authorization = await requireApiUser("ADMIN")
+  const authorization = await requireFacebookUser()
   if ("response" in authorization) return authorization.response
 
   if (isRateLimited(`facebook-group-patch:${authorization.user.id}`, 60, 60 * 1000)) {
@@ -32,6 +33,12 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
   }
 
   try {
+    // מותר לעדכן רק קבוצה של חשבון הפייסבוק שהמשתמש עובד מולו
+    const accountContext = await getAccountContextForUser(authorization.user.id)
+    const owned = accountContext ? await prisma.facebookGroup.findFirst({ where: { id, accountId: accountContext.accountId }, select: { id: true } }) : null
+    if (!owned) {
+      return NextResponse.json({ error: "קבוצה לא נמצאה" }, { status: 404, headers })
+    }
     const group = await prisma.facebookGroup.update({
       where: { id },
       data: {

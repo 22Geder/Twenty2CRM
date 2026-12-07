@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server"
-import { requireApiUser } from "@/lib/api-authorization"
+import { requireFacebookUser } from "@/lib/facebook-auth"
 import { prisma } from "@/lib/prisma"
 import { isRateLimited } from "@/lib/facebook-rate-limit"
+import { getAccountContextForUser } from "@/lib/facebook-accounts"
 
 const headers = { "Cache-Control": "private, no-store" }
 
 export async function POST() {
-  const authorization = await requireApiUser("ADMIN")
+  const authorization = await requireFacebookUser()
   if ("response" in authorization) return authorization.response
 
   if (isRateLimited(`facebook-disconnect:${authorization.user.id}`, 10, 60 * 60 * 1000)) {
@@ -14,8 +15,10 @@ export async function POST() {
   }
 
   try {
-    const account = await prisma.facebookAccount.findFirst({ select: { id: true } })
-    if (!account) {
+    // מנתקים רק את החשבון שהמשתמש עובד מולו, ומשהים רק את התזמונים של אותו חשבון
+    const accountContext = await getAccountContextForUser(authorization.user.id)
+    const account = accountContext ? { id: accountContext.accountId } : null
+    if (!account || !accountContext) {
       return NextResponse.json({ disconnected: true }, { headers })
     }
 
@@ -25,7 +28,7 @@ export async function POST() {
         data: { status: "DISCONNECTED", encryptedSession: "" },
       }),
       prisma.facebookSchedule.updateMany({
-        where: { active: true },
+        where: { active: true, post: accountContext.postFilter },
         data: { active: false, blockedReason: "SESSION_EXPIRED" },
       }),
     ])

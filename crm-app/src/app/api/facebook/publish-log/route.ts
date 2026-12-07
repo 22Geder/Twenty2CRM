@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { z } from "zod"
-import { requireApiUser } from "@/lib/api-authorization"
+import { requireFacebookUser } from "@/lib/facebook-auth"
 import { prisma } from "@/lib/prisma"
 
 const headers = { "Cache-Control": "private, no-store" }
@@ -17,7 +17,7 @@ const querySchema = z.object({
 // לוג פרסום עם חיפוש וסינון: טקסט חופשי (שם קבוצה / עיר / שם פוסט), סטטוס, טווח תאריכים.
 // תואם לאחור: מחזיר `logs` באותו מבנה (עם שדות נוספים) + `summary` לספירות KPI.
 export async function GET(request: NextRequest) {
-  const authorization = await requireApiUser("ADMIN")
+  const authorization = await requireFacebookUser()
   if ("response" in authorization) return authorization.response
 
   try {

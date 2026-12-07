@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { z } from "zod"
-import { requireApiUser } from "@/lib/api-authorization"
+import { requireFacebookUser } from "@/lib/facebook-auth"
+import { getAccountContextForUser } from "@/lib/facebook-accounts"
 import { prisma } from "@/lib/prisma"
 import { isRateLimited } from "@/lib/facebook-rate-limit"
 import { publishPositions } from "@/lib/facebook-publish-board"
@@ -32,7 +33,7 @@ const requestSchema = z.object({
 
 // פרסום/תזמון של כמה משרות בבת אחת מתוך לוח הפרסום. תכנון גלובלי: עד 15 קבוצות לפוסט, עד 120 ביום על כל המשרות יחד.
 export async function POST(request: NextRequest) {
-  const authorization = await requireApiUser("ADMIN")
+  const authorization = await requireFacebookUser()
   if ("response" in authorization) return authorization.response
 
   if (isRateLimited(`facebook-board-publish:${authorization.user.id}`, 10, 60 * 60 * 1000)) {
@@ -44,7 +45,9 @@ export async function POST(request: NextRequest) {
     if (!parsed.success) return NextResponse.json({ error: "נתונים לא תקינים" }, { status: 400, headers })
     const data = parsed.data
 
-    const account = await prisma.facebookAccount.findFirst({ select: { status: true } })
+    const accountContext = await getAccountContextForUser(authorization.user.id)
+
+    const account = accountContext ? await prisma.facebookAccount.findUnique({ where: { id: accountContext.accountId }, select: { status: true } }) : null
     if (!account || account.status !== "CONNECTED") {
       return NextResponse.json({ error: "אין חשבון פייסבוק מחובר" }, { status: 400, headers })
     }

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { z } from "zod"
-import { requireApiUser } from "@/lib/api-authorization"
+import { requireFacebookUser } from "@/lib/facebook-auth"
 import { prisma } from "@/lib/prisma"
 import { isRateLimited } from "@/lib/facebook-rate-limit"
 import { resolveTargetGroupIds, createBatchedSchedules } from "@/lib/facebook-schedule-create"
@@ -34,7 +34,7 @@ function serialize(schedule: { groupIds: string; recurrenceRule: string | null; 
 }
 
 export async function GET() {
-  const authorization = await requireApiUser("ADMIN")
+  const authorization = await requireFacebookUser()
   if ("response" in authorization) return authorization.response
 
   const schedules = await prisma.facebookSchedule.findMany({
@@ -46,7 +46,7 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
-  const authorization = await requireApiUser("ADMIN")
+  const authorization = await requireFacebookUser()
   if ("response" in authorization) return authorization.response
 
   if (isRateLimited(`facebook-schedules:${authorization.user.id}`, 20, 60 * 60 * 1000)) {

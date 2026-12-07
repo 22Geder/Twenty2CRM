@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { z } from "zod"
-import { requireApiUser } from "@/lib/api-authorization"
+import { requireFacebookUser } from "@/lib/facebook-auth"
+import { getAccountContextForUser } from "@/lib/facebook-accounts"
 import { prisma } from "@/lib/prisma"
 import { isRateLimited } from "@/lib/facebook-rate-limit"
 import { resolveTargetGroupIds, createBatchedSchedules } from "@/lib/facebook-schedule-create"
@@ -18,14 +19,16 @@ const requestSchema = z.object({
 // פרסום "עכשיו" הוא בפועל Schedule מסוג ONCE עם nextRunAt=now; הקרון מבצע בפועל (עד תקרת קבוצות/ריצה).
 // אם מספר הקבוצות חורג מהמכסה היומית - לא דוחים את הבקשה, רק מחזירים הערכת ימים (הקרון עצמו מפזר אוטומטית).
 export async function POST(request: NextRequest) {
-  const authorization = await requireApiUser("ADMIN")
+  const authorization = await requireFacebookUser()
   if ("response" in authorization) return authorization.response
 
   if (isRateLimited(`facebook-publish-now:${authorization.user.id}`, 3, 60 * 60 * 1000)) {
     return NextResponse.json({ error: "יותר מדי בקשות פרסום מיידי - נסה שוב בעוד שעה" }, { status: 429, headers })
   }
 
-  const account = await prisma.facebookAccount.findFirst({ select: { status: true } })
+  const accountContext = await getAccountContextForUser(authorization.user.id)
+
+  const account = accountContext ? await prisma.facebookAccount.findUnique({ where: { id: accountContext.accountId }, select: { status: true } }) : null
   if (!account || account.status !== "CONNECTED") {
     return NextResponse.json({ error: "אין חשבון פייסבוק מחובר" }, { status: 400, headers })
   }

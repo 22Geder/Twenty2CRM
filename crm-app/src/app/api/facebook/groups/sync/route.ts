@@ -1,16 +1,16 @@
 import { NextResponse } from "next/server"
-import { requireApiUser } from "@/lib/api-authorization"
+import { requireFacebookUser } from "@/lib/facebook-auth"
 import { isRateLimited } from "@/lib/facebook-rate-limit"
 import { syncFacebookGroupsAndPositions } from "@/lib/facebook-morning-sync"
 
 const headers = { "Cache-Control": "private, no-store" }
 
 export async function POST() {
-  const authorization = await requireApiUser("ADMIN")
+  const authorization = await requireFacebookUser()
   if ("response" in authorization) return authorization.response
 
   // מגבלה גלובלית (לא פר-משתמש) - זו פעולת scrape יקרה שלא צריכה לרוץ יותר מפעם ב-10 דקות.
-  if (isRateLimited("facebook-groups-sync:global", 1, 10 * 60 * 1000)) {
+  if (isRateLimited(`facebook-groups-sync:${authorization.user.role === "ADMIN" ? "global" : authorization.user.id}`, 1, 10 * 60 * 1000)) {
     return NextResponse.json({ error: "סנכרון כבר רץ לאחרונה - נסה שוב בעוד כמה דקות" }, { status: 429, headers })
   }
 

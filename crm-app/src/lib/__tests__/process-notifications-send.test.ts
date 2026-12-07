@@ -39,36 +39,22 @@ describe('notification email recipients', () => {
     }
   })
 
-  it('שולח מייל העלאה לכתובות הצוות גם כשמעלה Liel', async () => {
+  it('אינו שולח מייל מיידי בהעלאת מועמד (מוחלף בסיכומי 09:00 / 12:00 / 15:00)', async () => {
     await sendCandidateUploadEmail({
       candidateName: 'מועמד בדיקה',
       createdCandidate: true,
       uploadedByName: 'Liel',
       candidateId: 'candidate-1',
     })
-
-    expect(sendCrmEmail).toHaveBeenCalledTimes(1)
-    expect(sendCrmEmail.mock.calls[0][0].to).toEqual([
-      'office@hr22group.com',
-      '22geder@gmail.com',
-      'liel@twenty.com',
-    ])
-  })
-
-  it('שולח מייל העלאה לכתובות הצוות גם כשמעלה 22geder', async () => {
     await sendCandidateUploadEmail({
-      candidateName: 'מועמד בדיקה',
-      createdCandidate: true,
+      candidateName: 'מועמד בדיקה 2',
+      createdCandidate: false,
       uploadedByName: '22geder',
       candidateId: 'candidate-2',
     })
 
-    expect(sendCrmEmail).toHaveBeenCalledTimes(1)
-    expect(sendCrmEmail.mock.calls[0][0].to).toEqual([
-      'office@hr22group.com',
-      '22geder@gmail.com',
-      'liel@twenty.com',
-    ])
+    expect(sendCrmEmail).not.toHaveBeenCalled()
+    expect(sendViaGmailApi).not.toHaveBeenCalled()
   })
 
   it('אינו שולח מייל מיידי כשמועמד נכנס לתהליך (מוחלף בסיכומי 09:00 / 12:00 / 15:00)', async () => {
@@ -125,6 +111,18 @@ describe('notification email recipients', () => {
     const res = await sendCandidateStatusDigestEmail({
       hired: [],
       rejected: [],
+      uploadedToday: [
+        {
+          candidateId: 'cand-up-1',
+          candidateName: 'דניאל אברהם',
+          phone: '0521234567',
+          city: 'אשדוד',
+          currentTitle: 'מלגזן היגש',
+          uploadedByName: 'Liel',
+          createdAt: new Date('2026-12-02T09:05:00Z'),
+          isRecentWindow: true,
+        },
+      ],
       sentToday: [
         {
           candidateId: 'cand-sent-1',
@@ -166,6 +164,9 @@ describe('notification email recipients', () => {
     expect(sendCrmEmail).toHaveBeenCalledTimes(1)
     const html = sendCrmEmail.mock.calls[0][0].html as string
     expect(html).toContain('טבלת ריכוז מועמדים מסונכרנת')
+    expect(html).toContain('עלו היום למערכת (1)')
+    expect(html).toContain('דניאל אברהם')
+    expect(html).toContain('מלגזן היגש • אשדוד')
     expect(html).toContain('נשלחו למעסיקים')
     expect(html).toContain('(5 שליחות)')
     expect(html).toContain('בתהליך (היום ובכללי)')

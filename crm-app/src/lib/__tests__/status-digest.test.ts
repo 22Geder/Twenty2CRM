@@ -341,4 +341,35 @@ describe('status-digest', () => {
       data: expect.objectContaining({ key: 'status-digest:2026-12-03:15:00' }),
     })
   })
+
+  it('כולל בסיכום הקבוע את רשימת המועמדים שעלו היום למערכת', async () => {
+    const uploadedTime = new Date('2026-12-02T09:15:00Z')
+    mocks.candidateFindMany
+      .mockResolvedValueOnce([]) // collectStatusDigestEntries: candidates
+      .mockResolvedValueOnce([]) // collectStatusDigestEntries: droppedCandidates
+      .mockResolvedValueOnce([]) // collectDailySentAndInProcess: activeInProcessRows
+      .mockResolvedValueOnce([]) // collectStatusDigestStats: endedMonthRows
+      .mockResolvedValueOnce([]) // collectStatusDigestStats: endedPrevMonthRows
+      .mockResolvedValueOnce([   // collectUploadedToday
+        {
+          id: 'cand-up-1',
+          name: 'יוסי לוי',
+          phone: '0541112233',
+          city: 'לוד',
+          currentTitle: 'נהג ג׳',
+          createdAt: uploadedTime,
+          uploadedBy: { name: 'Liel', email: 'liel@twenty.com' },
+        },
+      ])
+
+    const res = await runCandidateStatusDigest(new Date('2026-12-02T10:00:00Z'))
+    expect(res.sent).toBe(true)
+    expect(res.uploadedTodayCount).toBe(1)
+    expect(res.stats.uploaded.today).toBe(1)
+    expect(mocks.sendCrmEmail).toHaveBeenCalledTimes(1)
+    const html = mocks.sendCrmEmail.mock.calls[0][0].html as string
+    expect(html).toContain('עלו היום למערכת (1)')
+    expect(html).toContain('יוסי לוי')
+    expect(html).toContain('נהג ג׳ • לוד')
+  })
 })

@@ -15,6 +15,7 @@ import {
   type StatusDigestEntry,
   type StatusDigestInProcessEntry,
   type StatusDigestStats,
+  type StatusDigestUploadedEntry,
 } from './process-notifications'
 
 function pad2(n: number): string {
@@ -834,6 +835,44 @@ export async function collectStatusDigestStats(now: Date = new Date()): Promise<
   }
 }
 
+export async function collectUploadedToday(
+  now: Date = new Date(),
+  recentSince?: Date
+): Promise<StatusDigestUploadedEntry[]> {
+  if (!prisma.candidate?.findMany) return []
+  const { todayStart } = getStatusDigestPeriodBounds(now)
+  const windowStart = recentSince ?? todayStart
+
+  const rows = await prisma.candidate.findMany({
+    where: {
+      createdAt: { gte: todayStart, lte: now },
+    },
+    select: {
+      id: true,
+      name: true,
+      phone: true,
+      city: true,
+      currentTitle: true,
+      createdAt: true,
+      uploadedBy: {
+        select: { name: true, email: true },
+      },
+    },
+    orderBy: { createdAt: 'desc' },
+  })
+
+  return (rows || []).map((c) => ({
+    candidateId: c.id,
+    candidateName: c.name,
+    phone: c.phone ?? null,
+    city: c.city ?? null,
+    currentTitle: c.currentTitle ?? null,
+    uploadedByName: c.uploadedBy?.name || c.uploadedBy?.email || null,
+    createdAt: c.createdAt,
+    isRecentWindow: c.createdAt >= windowStart,
+  }))
+}
+
 export async function runCandidateStatusDigest(
   now: Date = new Date(),
   options?: { forceSend?: boolean }
@@ -870,22 +909,34 @@ export async function runCandidateStatusDigest(
   let hired: StatusDigestEntry[] = []
   let rejected: StatusDigestEntry[] = []
   let droppedFromHired: StatusDigestEntry[] = []
+  let uploadedToday: StatusDigestUploadedEntry[] = []
   let sentToday: StatusDigestEntry[] = []
   let inProcessCandidates: StatusDigestInProcessEntry[] = []
   let stats: StatusDigestStats
 
   try {
-    const [entriesResult, dailyResult, computedStats] = await Promise.all([
+    const [entriesResult, dailyResult, computedStats, uploadedRows] = await Promise.all([
       collectStatusDigestEntries(entriesSince, until, { recentWindowSince: since }),
       collectDailySentAndInProcess(now, since),
       collectStatusDigestStats(now),
+      collectUploadedToday(now, since),
     ])
     hired = entriesResult.hired
     rejected = entriesResult.rejected
     droppedFromHired = entriesResult.droppedFromHired
+    uploadedToday = uploadedRows
     sentToday = dailyResult.sentToday
     inProcessCandidates = dailyResult.inProcessCandidates
     stats = computedStats
+
+    if (uploadedToday.length > stats.uploaded.today) {
+      stats.uploaded = computeDigestMetric(
+        stats.uploaded.label,
+        uploadedToday.length,
+        Math.max(stats.uploaded.thisMonth, uploadedToday.length),
+        stats.uploaded.prevMonthToDate
+      )
+    }
 
     if (sentToday.length > (stats.sentToEmployers?.today ?? 0) && stats.sentToEmployers) {
       stats.sentToEmployers = computeDigestMetric(
@@ -919,6 +970,7 @@ export async function runCandidateStatusDigest(
       hired,
       rejected,
       droppedFromHired,
+      uploadedToday,
       sentToday,
       inProcessCandidates,
       windowLabel,
@@ -943,6 +995,7 @@ export async function runCandidateStatusDigest(
     until: until.toISOString(),
     windowLabel,
     reportTimeLabel,
+    uploadedTodayCount: uploadedToday.length,
     hiredCount: hired.length,
     rejectedCount: rejected.length,
     droppedFromHiredCount: droppedFromHired.length,

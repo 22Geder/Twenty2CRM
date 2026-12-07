@@ -338,17 +338,10 @@ export async function sendCandidateStatusChangeEmail({
 }
 
 // -----------------------------------------------------------
-// 4️⃣  מייל על כל העלאת קורות חיים (מכל משתמש)
+// 4️⃣  העלאת מועמד / קורות חיים - מייל מיידי מבוטל (נשלח רק בסיכומי 09:00 / 12:00 / 15:00)
 // -----------------------------------------------------------
 export async function sendCandidateUploadEmail({
   candidateName,
-  phone,
-  email,
-  city,
-  currentTitle,
-  createdCandidate,
-  uploadedByName,
-  candidateId,
 }: {
   candidateName: string
   phone?: string | null
@@ -359,80 +352,8 @@ export async function sendCandidateUploadEmail({
   uploadedByName?: string | null
   candidateId?: string | null
 }) {
-  try {
-    const toEmails = getNotifyEmails()
-    const now = new Date().toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem' })
-    const baseUrl = process.env.NEXTAUTH_URL || 'https://twenty2crm-production.up.railway.app'
-    const candidateLink = candidateId
-      ? `${baseUrl}/dashboard/candidates/${candidateId}`
-      : `${baseUrl}/dashboard/candidates`
-    const actionLabel = createdCandidate ? 'מועמד חדש הועלה' : 'קורות חיים עודכנו'
-    const safeName = escapeHtml(candidateName)
-    const safePhone = escapeHtml(phone)
-    const safeEmail = escapeHtml(email)
-    const safeCity = escapeHtml(city)
-    const safeTitle = escapeHtml(currentTitle)
-    const safeUploader = escapeHtml(uploadedByName)
-
-    const html = `
-      <!DOCTYPE html>
-      <html dir="rtl" lang="he">
-      <head><meta charset="UTF-8"></head>
-      <body style="font-family: Arial, sans-serif; padding: 20px; background: #f5f5f5;">
-        <div style="max-width: 600px; margin: 0 auto; background: white; border-radius: 12px; overflow: hidden; box-shadow: 0 2px 10px rgba(0,0,0,0.1);">
-          <div style="background: linear-gradient(135deg, #0ea5e9 0%, #0284c7 100%); color: white; padding: 30px; text-align: center;">
-            <h1 style="margin: 0; font-size: 26px;">📄 ${actionLabel}</h1>
-            <p style="margin: 10px 0 0 0; opacity: 0.9;">${now}</p>
-          </div>
-          <div style="padding: 30px;">
-            <table style="width: 100%; border-collapse: collapse;">
-              <tr style="border-bottom: 1px solid #e5e7eb;">
-                <td style="padding: 12px 0; color: #6b7280; width: 40%;">שם מועמד:</td>
-                <td style="padding: 12px 0; font-weight: bold; color: #111;">${safeName}</td>
-              </tr>
-              ${safePhone ? `<tr style="border-bottom: 1px solid #e5e7eb;">
-                <td style="padding: 12px 0; color: #6b7280;">טלפון:</td>
-                <td style="padding: 12px 0; color: #111;">${safePhone}</td>
-              </tr>` : ''}
-              ${safeEmail ? `<tr style="border-bottom: 1px solid #e5e7eb;">
-                <td style="padding: 12px 0; color: #6b7280;">אימייל מועמד:</td>
-                <td style="padding: 12px 0; color: #111;">${safeEmail}</td>
-              </tr>` : ''}
-              ${safeTitle ? `<tr style="border-bottom: 1px solid #e5e7eb;">
-                <td style="padding: 12px 0; color: #6b7280;">תפקיד:</td>
-                <td style="padding: 12px 0; color: #111;">${safeTitle}</td>
-              </tr>` : ''}
-              ${safeCity ? `<tr style="border-bottom: 1px solid #e5e7eb;">
-                <td style="padding: 12px 0; color: #6b7280;">עיר:</td>
-                <td style="padding: 12px 0; color: #111;">${safeCity}</td>
-              </tr>` : ''}
-              ${safeUploader ? `<tr>
-                <td style="padding: 12px 0; color: #6b7280;">הועלה ע״י:</td>
-                <td style="padding: 12px 0; font-weight: bold; color: #111;">${safeUploader}</td>
-              </tr>` : ''}
-            </table>
-            <div style="margin-top: 24px;">
-              <a href="${candidateLink}"
-                 style="display: inline-block; background: #0ea5e9; color: white; padding: 12px 28px; border-radius: 8px; text-decoration: none; font-size: 15px;">
-                צפה במועמד
-              </a>
-            </div>
-          </div>
-        </div>
-      </body>
-      </html>
-    `
-
-    await sendEmail({
-      from: `"העלאת קורות חיים - Twenty2CRM" <${process.env.SMTP_USER || getNotifyEmail()}>`,
-      to: toEmails,
-      subject: `📄 ${actionLabel}: ${candidateName}${uploadedByName ? ` | ע״י ${uploadedByName}` : ''}`,
-      html,
-    })
-    console.log(`📧 Upload email sent for: ${candidateName}`)
-  } catch (err) {
-    console.error('❌ Failed to send upload email:', err)
-  }
+  // מייל העלאה מיידי בוטל לבקשת המשתמש — מועמדים שעלו למערכת מופיעים רק בסיכומי 09:00, 12:00 ו-15:00.
+  console.log(`⏭️ Upload immediate email skipped for: ${candidateName} (sent in 09:00/12:00/15:00 summaries)`)
 }
 
 // -----------------------------------------------------------
@@ -447,6 +368,17 @@ export type StatusDigestEntry = {
   employerName?: string | null
   rejectionReason?: string | null
   updatedAt: Date
+  isRecentWindow?: boolean
+}
+
+export type StatusDigestUploadedEntry = {
+  candidateId: string
+  candidateName: string
+  phone?: string | null
+  city?: string | null
+  currentTitle?: string | null
+  uploadedByName?: string | null
+  createdAt: Date
   isRecentWindow?: boolean
 }
 
@@ -579,6 +511,41 @@ export function computeDigestMetric(
 }
 
 const MAX_DETAIL_ROWS = 30
+
+function buildUploadedRowsHtml(
+  entries: StatusDigestUploadedEntry[],
+  baseUrl: string
+): string {
+  return entries
+    .slice(0, MAX_DETAIL_ROWS)
+    .map((entry) => {
+      const safeName = escapeHtml(entry.candidateName)
+      const nameCell = `<a href="${baseUrl}/dashboard/candidates/${encodeURIComponent(entry.candidateId)}" style="color: #0369a1; text-decoration: none;">${safeName}</a>`
+      const windowBadge = entry.isRecentWindow
+        ? ` <span style="background: #e0f2fe; color: #0369a1; padding: 1px 6px; border-radius: 999px; font-size: 11px; font-weight: normal;">חדש</span>`
+        : ''
+      const safePhone = escapeHtml(entry.phone) || '-'
+      const roleCity = [entry.currentTitle, entry.city].filter(Boolean).join(' • ')
+      const safeRoleCity = escapeHtml(roleCity) || '-'
+      const safeUploader = escapeHtml(entry.uploadedByName) || '-'
+      const timeStr = new Date(entry.createdAt).toLocaleTimeString('he-IL', {
+        timeZone: 'Asia/Jerusalem',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+
+      return `
+        <tr style="border-bottom: 1px solid #e5e7eb;">
+          <td style="padding: 10px 12px; font-weight: bold;">${nameCell}${windowBadge}</td>
+          <td style="padding: 10px 12px; color: #374151; direction: ltr; text-align: right;">${safePhone}</td>
+          <td style="padding: 10px 12px; color: #111827;">${safeRoleCity}</td>
+          <td style="padding: 10px 12px; color: #475569; font-size: 13px;">${safeUploader}</td>
+          <td style="padding: 10px 12px; color: #6b7280; text-align: center; white-space: nowrap;">${timeStr}</td>
+        </tr>
+      `
+    })
+    .join('')
+}
 
 function buildDigestRowsHtml(
   entries: StatusDigestEntry[],
@@ -881,6 +848,7 @@ export async function sendCandidateStatusDigestEmail({
   hired,
   rejected,
   droppedFromHired = [],
+  uploadedToday = [],
   sentToday = [],
   inProcessCandidates = [],
   windowLabel,
@@ -892,6 +860,7 @@ export async function sendCandidateStatusDigestEmail({
   hired: StatusDigestEntry[]
   rejected: StatusDigestEntry[]
   droppedFromHired?: StatusDigestEntry[]
+  uploadedToday?: StatusDigestUploadedEntry[]
   sentToday?: StatusDigestEntry[]
   inProcessCandidates?: StatusDigestInProcessEntry[]
   windowLabel: string
@@ -919,6 +888,7 @@ export async function sendCandidateStatusDigestEmail({
     hired.length === 0 &&
     rejected.length === 0 &&
     droppedFromHired.length === 0 &&
+    uploadedToday.length === 0 &&
     sentToday.length === 0 &&
     !hasTodayActivity &&
     !hasWorkdayPipeline
@@ -944,6 +914,30 @@ export async function sendCandidateStatusDigestEmail({
         ? `<div style="margin-top: 6px; font-size: 12px; color: #64748b; text-align: left;">
              ועוד ${total - MAX_DETAIL_ROWS} רשומות נוספות — <a href="${baseUrl}/dashboard/monthly-status${filterParam ? `?filter=${filterParam}` : ''}" style="color: #1d4ed8;">צפה ברשימה המלאה ב-CRM</a>
            </div>`
+        : ''
+
+    const uploadedSection =
+      uploadedToday.length > 0
+        ? `
+          <div style="margin-top: 24px;">
+            <h2 style="margin: 0 0 10px 0; font-size: 17px; color: #0369a1;">📄 עלו היום למערכת (${uploadedToday.length})</h2>
+            <table style="width: 100%; border-collapse: collapse; border: 1px solid #bae6fd; border-radius: 8px; overflow: hidden;">
+              <thead>
+                <tr style="background: #f0f9ff;">
+                  <th style="padding: 10px 12px; text-align: right; color: #075985; font-size: 13px;">שם מועמד</th>
+                  <th style="padding: 10px 12px; text-align: right; color: #075985; font-size: 13px;">טלפון</th>
+                  <th style="padding: 10px 12px; text-align: right; color: #075985; font-size: 13px;">תפקיד / עיר</th>
+                  <th style="padding: 10px 12px; text-align: right; color: #075985; font-size: 13px;">הועלה ע״י</th>
+                  <th style="padding: 10px 12px; text-align: center; color: #075985; font-size: 13px;">שעה</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${buildUploadedRowsHtml(uploadedToday, baseUrl)}
+              </tbody>
+            </table>
+            ${moreRowNote(uploadedToday.length)}
+          </div>
+        `
         : ''
 
     const sentSection =
@@ -1096,6 +1090,7 @@ export async function sendCandidateStatusDigestEmail({
           <div style="padding: 24px 26px;">
             ${topSummaryHtml}
             ${stats ? buildStatsSectionHtml(stats) : ''}
+            ${uploadedSection}
             ${sentSection}
             ${hiredSection}
             ${droppedSection}
@@ -1125,7 +1120,7 @@ export async function sendCandidateStatusDigestEmail({
     })
 
     console.log(
-      `📧 Synchronized candidate summary sent to ${toEmails.join(', ')}: hired=${hired.length}, rejected=${rejected.length}, sentToday=${sentToday.length}, inProcess=${inProcessCandidates.length} (${windowLabel})`
+      `📧 Synchronized candidate summary sent to ${toEmails.join(', ')}: uploadedToday=${uploadedToday.length}, hired=${hired.length}, rejected=${rejected.length}, sentToday=${sentToday.length}, inProcess=${inProcessCandidates.length} (${windowLabel})`
     )
     return { sent: true, recipients: toEmails }
   } catch (err) {

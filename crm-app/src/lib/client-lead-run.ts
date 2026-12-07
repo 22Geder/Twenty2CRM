@@ -7,7 +7,7 @@ import type { Prisma } from '@prisma/client'
 import { prisma } from './prisma'
 import { buildClientOutreachEmailBody, buildClientOutreachEmailSubject, isValidEmail } from './client-outreach'
 import { enqueueClientEmailOutreachTargets } from './client-email-outreach-queue'
-import { evaluateLeadRelevance } from './client-lead-filter'
+import { emailOutreachPriority, evaluateLeadRelevance } from './client-lead-filter'
 
 export const MAX_RUN_LEADS = 5000
 
@@ -73,7 +73,7 @@ export function planOutreachRun(leads: RunLead[], options: { email: boolean; cal
       if (lead.emailSentAt || legacyContact) plan.alreadyEmailed += 1
       else if (!seenEmails.has(email)) {
         seenEmails.add(email)
-        prioritizedEmails.push({ email, priority: relevance.priority })
+        prioritizedEmails.push({ email, priority: emailOutreachPriority(relevance) })
       }
     }
 

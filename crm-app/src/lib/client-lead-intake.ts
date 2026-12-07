@@ -11,7 +11,7 @@ import {
 import { enqueueClientEmailOutreachTargets } from './client-email-outreach-queue'
 import { toE164Israel } from './client-lead-calls'
 import { normalizeLeadJobType } from './client-lead-job-types'
-import { evaluateLeadRelevance } from './client-lead-filter'
+import { emailOutreachPriority, evaluateLeadRelevance } from './client-lead-filter'
 import type { ParsedLeadRow } from './client-lead-import'
 
 export interface IntakeOptions {
@@ -121,7 +121,7 @@ export async function intakeClientLeads(rows: ParsedLeadRow[], options: IntakeOp
           // ליד ישן שנוצר איתו קשר לפני שנוסף תיעוד המייל נחשב כמי שכבר קיבל פנייה
           alreadySent: Boolean(lead.emailSentAt) || legacyContact,
           notRelevant: !relevance.relevant || lead.status === 'not_relevant',
-          priority: relevance.priority,
+          priority: emailOutreachPriority(relevance),
         })
       }
     } else {
@@ -144,7 +144,7 @@ export async function intakeClientLeads(rows: ParsedLeadRow[], options: IntakeOp
           email,
           alreadySent: false,
           notRelevant: !relevance.relevant,
-          priority: relevance.priority,
+          priority: emailOutreachPriority(relevance),
         })
       }
     }

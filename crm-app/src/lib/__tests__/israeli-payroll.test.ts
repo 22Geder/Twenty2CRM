@@ -15,7 +15,7 @@ import {
   buildPayrollSummaryFromRows,
 } from '@/lib/payroll-timesheet-parser'
 import { parseAttendancePdfText } from '@/lib/payroll-pdf-parser'
-import { createEmptyForm101Data, evaluateForm101 } from '@/lib/form-101'
+import { createEmptyForm101Data, evaluateForm101, extractForm101FromPdfText } from '@/lib/form-101'
 
 describe('Israeli Payroll Engine 2026', () => {
   it('מחשב משמרת יום רגילה ונוספות 125% ו-150% בשבוע עבודה 5 ימים', () => {
@@ -297,5 +297,28 @@ describe('Israeli Payroll Engine 2026', () => {
     expect(ev.totalCreditPoints).toBe(11.25)
     expect(ev.completenessStatus).toBe('COMPLETE')
     expect(ev.missingFields.length).toBe(0)
+  })
+
+  it('מחלץ ת.ז, אימייל, טלפון, תאריך לידה וקופת חולים מטקסט של טופס 101', () => {
+    const sample101Text = `
+שנת המס
+2026
+9 5 1 7 4 8 2 9 2
+2 1 2 9 5 0 6 6 1
+0546181970
+mish5025977@gmail.com
+1 4 0 7 2 0 0 2
+0 1 0 1 2 0 2 6
+כללית
+`
+    const extracted = extractForm101FromPdfText(sample101Text)
+    expect(extracted.taxYear).toBe(2026)
+    expect(extracted.idNumber).toBe('212950661')
+    expect(extracted.employerDeductionsFile).toBe('951748292')
+    expect(extracted.phone).toBe('0546181970')
+    expect(extracted.email).toBe('mish5025977@gmail.com')
+    expect(extracted.birthDate).toBe('2002-07-14')
+    expect(extracted.startDate).toBe('2026-01-01')
+    expect(extracted.healthFund).toBe('כללית')
   })
 })

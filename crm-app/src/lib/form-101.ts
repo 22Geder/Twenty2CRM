@@ -57,12 +57,14 @@ export interface Form101Data {
     localityDiscountPercent?: number
     newImmigrant: boolean
     immigrantMonthsBracket?: 'none' | '1_18' | '19_30' | '31_42'
+    immigrationDate?: string // YYYY-MM-DD
     spouseWithoutIncomeEligible: boolean
     singleParent: boolean
     soleParentNoOtherParent?: boolean
     payingAlimony: boolean
     teenager16to18?: boolean
     dischargedSoldier: 'none' | 'full' | 'partial'
+    militaryDischargeDate?: string // YYYY-MM-DD (זכאות 36 חודש מהחודש שאחרי השחרור)
     academicDegree: 'none' | 'bachelor' | 'master' | 'teaching_or_tech'
     reserveCombatPoints: number
     disabledFamilyMemberSupport: boolean
@@ -428,4 +430,89 @@ export function createEmptyForm101Data(): Form101Data {
     },
     signedByEmployee: false,
   }
+}
+
+function normalizeSpacedDigits(raw: string): string {
+  return raw.replace(/\s+/g, '')
+}
+
+function ddmmyyyyToIso(ddmmyyyy: string): string {
+  const clean = normalizeSpacedDigits(ddmmyyyy)
+  const m = /^(\d{2})[./-]?(\d{2})[./-]?(\d{4})$/.exec(clean)
+  if (!m) return ''
+  return `${m[3]}-${m[2]}-${m[1]}`
+}
+
+/**
+ * חילוץ דטרמיניסטי של שדות מטקסט של טופס 101 (PDF רשות המסים)
+ * משמש גם כבסיס מדויק לתעודת זהות, טלפון, אימייל ותאריכים, וגם כגיבוי אם Gemini לא זמין.
+ */
+export function extractForm101FromPdfText(text: string): Partial<Form101Data> {
+  if (!text || text.trim().length < 30) return {}
+
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+
+  const result: Partial<Form101Data> = {}
+
+  // שנת מס
+  const yearMatch = text.match(/\b(202[4-9])\b/)
+  if (yearMatch) result.taxYear = Number(yearMatch[1])
+
+  // אימייל
+  const emailMatch = text.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/)
+  if (emailMatch) result.email = emailMatch[0]
+
+  // טלפון ישראלי
+  const phones = text.match(/\b05\d[\d-]{7,8}\b/g) || []
+  if (phones.length > 0) {
+    // בטופס 101 לרוב הטלפון של העובד מופיע אחרי המייל או עם קידומת נייד
+    result.phone = phones[0].replace(/-/g, '')
+  }
+
+  // מספרי זהות בני 9 ספרות (עם או בלי רווחים בין הספרות, כפי ש-pdf-parse מפיק בטופס 101)
+  const spacedIds: string[] = []
+  for (const line of lines) {
+    const compact = line.replace(/\s+/g, '')
+    if (/^\d{9}$/.test(compact)) {
+      spacedIds.push(compact)
+    }
+  }
+  // תיק ניכויים מתחיל לרוב ב-9 (9 ספרות) — לא ת.ז עובד
+  const personalIds = spacedIds.filter((id) => !id.startsWith('9'))
+  if (personalIds.length > 0) {
+    result.idNumber = personalIds[0]
+  }
+  const deductions = spacedIds.find((id) => id.startsWith('9'))
+  if (deductions) result.employerDeductionsFile = deductions
+
+  // קופת חולים
+  const hmo = ['כללית', 'מכבי', 'מאוחדת', 'לאומית'].find((k) => text.includes(k))
+  if (hmo) result.healthFund = hmo
+
+  // תאריכים (עם או בלי רווחים)
+  const dateCandidates: string[] = []
+  for (const line of lines) {
+    const compact = line.replace(/\s+/g, '')
+    if (/^\d{8}$/.test(compact)) {
+      const iso = ddmmyyyyToIso(compact)
+      if (iso) dateCandidates.push(iso)
+    } else {
+      const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(compact)
+      if (m) dateCandidates.push(`${m[3]}-${m[2]}-${m[1]}`)
+    }
+  }
+
+  const birthCand = dateCandidates.find((d) => {
+    const y = Number(d.slice(0, 4))
+    return y >= 1945 && y <= 2010
+  })
+  if (birthCand) result.birthDate = birthCand
+
+  const startCand = dateCandidates.find((d) => d.startsWith('2026-'))
+  if (startCand) result.startDate = startCand
+
+  return result
 }

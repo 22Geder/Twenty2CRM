@@ -1,10 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { GoogleGenerativeAI } from '@google/generative-ai'
+import fs from 'node:fs'
+import path from 'node:path'
 import { authOptions } from '@/app/api/auth/[...nextauth]/route'
 import {
   createEmptyForm101Data,
   evaluateForm101,
+  extractForm101FromPdfText,
   FORM_101_TAX_YEAR,
   type Form101Data,
 } from '@/lib/form-101'
@@ -122,12 +125,14 @@ function sanitizeExtractedForm101(raw: any): Form101Data {
       localityDiscountPercent: Number(s8.localityDiscountPercent) || 0,
       newImmigrant: normalizeBoolean(s8.newImmigrant, false),
       immigrantMonthsBracket,
+      immigrationDate: s8.immigrationDate ? String(s8.immigrationDate).trim() : '',
       spouseWithoutIncomeEligible: normalizeBoolean(s8.spouseWithoutIncomeEligible, false),
       singleParent: normalizeBoolean(s8.singleParent, false),
       soleParentNoOtherParent: normalizeBoolean(s8.soleParentNoOtherParent, false),
       payingAlimony: normalizeBoolean(s8.payingAlimony, false),
       teenager16to18: normalizeBoolean(s8.teenager16to18, false),
       dischargedSoldier,
+      militaryDischargeDate: s8.militaryDischargeDate ? String(s8.militaryDischargeDate).trim() : '',
       academicDegree,
       reserveCombatPoints: Math.min(4, Math.max(0, Number(s8.reserveCombatPoints) || 0)),
       disabledFamilyMemberSupport: normalizeBoolean(s8.disabledFamilyMemberSupport, false),
@@ -135,6 +140,39 @@ function sanitizeExtractedForm101(raw: any): Form101Data {
     signedByEmployee: normalizeBoolean(raw.signedByEmployee, false),
     signatureDate: raw.signatureDate ? String(raw.signatureDate).trim() : '',
     notes: raw.notes ? String(raw.notes).trim() : '',
+  }
+}
+
+function resolveGeminiApiKey(): string {
+  if (process.env.GEMINI_API_KEY) return process.env.GEMINI_API_KEY
+  try {
+    const p = path.join(process.cwd(), 'runtime-env.json')
+    if (fs.existsSync(p)) {
+      const parsed = JSON.parse(fs.readFileSync(p, 'utf8'))
+      if (parsed?.GEMINI_API_KEY) return String(parsed.GEMINI_API_KEY)
+    }
+  } catch {
+    // ignore
+  }
+  return ''
+}
+
+async function extractPdfTextSafe(buffer: Buffer): Promise<string> {
+  try {
+    // שימוש ב-pdf-parse/lib/pdf-parse מונע קריאה לקובץ הבדיקה של הספרייה בפרודקשן
+    let pdfParse: any
+    try {
+      pdfParse = require('pdf-parse/lib/pdf-parse')
+    } catch {
+      pdfParse = require('pdf-parse')
+    }
+    const parsedPdf = await Promise.race([
+      pdfParse(buffer) as Promise<{ text?: string }>,
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('pdf-parse timeout')), 15000)),
+    ])
+    return String(parsedPdf?.text || '').trim()
+  } catch {
+    return ''
   }
 }
 
@@ -157,14 +195,15 @@ export async function POST(request: NextRequest) {
 
     const lowerName = file.name.toLowerCase()
     const inferredMime =
-      file.type ||
-      (lowerName.endsWith('.pdf')
-        ? 'application/pdf'
-        : lowerName.endsWith('.png')
-          ? 'image/png'
-          : lowerName.endsWith('.webp')
-            ? 'image/webp'
-            : 'image/jpeg')
+      file.type && ALLOWED_MIME_TYPES.has(file.type)
+        ? file.type
+        : lowerName.endsWith('.pdf')
+          ? 'application/pdf'
+          : lowerName.endsWith('.png')
+            ? 'image/png'
+            : lowerName.endsWith('.webp')
+              ? 'image/webp'
+              : 'image/jpeg'
 
     if (!ALLOWED_MIME_TYPES.has(inferredMime)) {
       return NextResponse.json(
@@ -180,35 +219,25 @@ export async function POST(request: NextRequest) {
     const arrayBuffer = await file.arrayBuffer()
     const buffer = Buffer.from(arrayBuffer)
 
-    let extractedText = ''
-    if (inferredMime === 'application/pdf') {
-      try {
-        const pdfParseModule = await import('pdf-parse')
-        const pdfParse = (pdfParseModule as any).default || pdfParseModule
-        const parsedPdf = await pdfParse(buffer)
-        extractedText = String(parsedPdf?.text || '').trim()
-      } catch {
-        extractedText = ''
-      }
-    }
+    const extractedText =
+      inferredMime === 'application/pdf' ? await extractPdfTextSafe(buffer) : ''
+    const deterministic = extractedText ? extractForm101FromPdfText(extractedText) : {}
 
-    const apiKey = process.env.GEMINI_API_KEY
-    if (!apiKey) {
-      return NextResponse.json(
-        { error: 'מפתח GEMINI_API_KEY חסר בהגדרות השרת לקריאת טופס 101.' },
-        { status: 500 },
-      )
-    }
+    const apiKey = resolveGeminiApiKey()
+    let aiParsed: Partial<Form101Data> | null = null
+    let aiFailureNote = ''
 
-    const genAI = new GoogleGenerativeAI(apiKey)
-    const model = genAI.getGenerativeModel({
-      model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
-    })
+    if (apiKey) {
+      const genAI = new GoogleGenerativeAI(apiKey)
+      const prompt = `אתה מומחה חשבות שכר ומיסוי ישראלי. קרא את טופס 101 (כרטיס עובד) וכל מסמך נלווה המצורף בקובץ (למשל תעודת עולה, תעודת שחרור מצה"ל, ת.ז וכו') וחלץ את כל הנתונים האמיתיים (ללא ניחוש; אם שדה חסר השאר ריק "").
 
-    const prompt = `אתה מומחה חשבות שכר ומיסוי ישראלי. קרא את טופס 101 (כרטיס עובד ובקשה להקלה ולתיאום מס) המצורף במלואו וחלץ את כל הנתונים האמיתיים שמופיעים בו (ללא ניחוש פרטים שלא קיימים; אם שדה חסר השאר ריק "").
+שים לב במיוחד:
+1. הבחן בין פרטי העובד/ת בחלק ב' לבין פרטי בן/בת הזוג בחלק ו'.
+2. בדוק תיבות סימון (V / X / סימון) בחלק ד', חלק ה' (הכנסות נוספות) וחלק ח' (בקשה לפטור או זיכוי ממס).
+3. אם מצורפת תעודת שחרור מצה"ל / שירות לאומי או תאריך שחרור, מלא את section8.dischargedSoldier ("full" לשירות מלא 22/23+ חודש, "partial" ל-12-22 חודש) ואת section8.militaryDischargeDate.
+4. אם מופיע תאריך עלייה, מלא את section8.immigrationDate, ובדוק האם ב-2026 העובד עדיין בתוך 42 חודשים מתאריך העלייה (רק אם כן סמן newImmigrant=true והמדרגה המתאימה).
 
-שים לב במיוחד לתיבות סימון (V / X / סימון) בחלק ב', חלק ג' (ילדים), חלק ה' (הכנסות נוספות), וחלק ח' (בקשה לפטור או זיכוי ממס).
-החזר JSON תקני בלבד (ללא markdown) במבנה המדויק הזה:
+החזר JSON תקני בלבד (ללא markdown) במבנה הזה:
 {
   "taxYear": 2026,
   "employerName": "",
@@ -255,12 +284,14 @@ export async function POST(request: NextRequest) {
     "localityDiscountPercent": 0,
     "newImmigrant": false,
     "immigrantMonthsBracket": "none | 1_18 | 19_30 | 31_42",
+    "immigrationDate": "YYYY-MM-DD או ריק",
     "spouseWithoutIncomeEligible": false,
     "singleParent": false,
     "soleParentNoOtherParent": false,
     "payingAlimony": false,
     "teenager16to18": false,
     "dischargedSoldier": "none | full | partial",
+    "militaryDischargeDate": "YYYY-MM-DD או ריק",
     "academicDegree": "none | bachelor | master | teaching_or_tech",
     "reserveCombatPoints": 0,
     "disabledFamilyMemberSupport": false
@@ -271,38 +302,81 @@ export async function POST(request: NextRequest) {
 }
 ${extractedText ? `\nטקסט שחולץ מה-PDF לעזר:\n${extractedText.slice(0, 12000)}` : ''}`
 
-    const result = await model.generateContent([
-      {
-        inlineData: {
-          mimeType: inferredMime,
-          data: buffer.toString('base64'),
-        },
-      },
-      prompt,
-    ])
+      const modelsToTry = Array.from(
+        new Set([process.env.GEMINI_MODEL || 'gemini-2.5-flash', 'gemini-2.0-flash']),
+      )
 
-    const rawText = result.response.text()
-    const jsonMatch = rawText.match(/\{[\s\S]*\}/)
-    if (!jsonMatch) {
+      for (const modelName of modelsToTry) {
+        try {
+          const model = genAI.getGenerativeModel({ model: modelName })
+          const result = await Promise.race([
+            model.generateContent([
+              {
+                inlineData: {
+                  mimeType: inferredMime,
+                  data: buffer.toString('base64'),
+                },
+              },
+              prompt,
+            ]),
+            new Promise<never>((_, reject) =>
+              setTimeout(() => reject(new Error('Gemini timeout')), 30000),
+            ),
+          ])
+          const rawText = result.response.text()
+          const jsonMatch = rawText.match(/\{[\s\S]*\}/)
+          if (jsonMatch) {
+            aiParsed = JSON.parse(jsonMatch[0])
+            break
+          }
+        } catch (err: any) {
+          aiFailureNote = err?.message || 'Gemini call failed'
+          console.warn(`Form 101 Gemini (${modelName}) failed:`, aiFailureNote)
+        }
+      }
+    } else {
+      aiFailureNote = 'GEMINI_API_KEY לא מוגדר'
+    }
+
+    if (!aiParsed && !extractedText) {
       return NextResponse.json(
-        { error: 'לא הצלחנו לפענח JSON מתוך טופס 101. נסו קובץ ברור יותר.' },
+        {
+          error: `לא ניתן היה לפענח את טופס 101 (${aiFailureNote || 'קובץ סרוק ללא טקסט'}). ודאו שהקובץ קריא ושמפתח GEMINI_API_KEY תקין.`,
+        },
         { status: 422 },
       )
     }
 
-    const parsedJson = JSON.parse(jsonMatch[0])
-    const form101Data = sanitizeExtractedForm101(parsedJson)
+    // מיזוג חילוץ AI עם העוגנים הדטרמיניסטיים מתוך טקסט ה-PDF
+    const mergedRaw = {
+      ...deterministic,
+      ...(aiParsed || {}),
+      idNumber: aiParsed?.idNumber || deterministic.idNumber || '',
+      email: aiParsed?.email || deterministic.email || '',
+      phone: aiParsed?.phone || deterministic.phone || '',
+      birthDate: aiParsed?.birthDate || deterministic.birthDate || '',
+      startDate: aiParsed?.startDate || deterministic.startDate || '',
+      healthFund: aiParsed?.healthFund || deterministic.healthFund || '',
+      employerDeductionsFile:
+        aiParsed?.employerDeductionsFile || deterministic.employerDeductionsFile || '',
+    }
+
+    const form101Data = sanitizeExtractedForm101(mergedRaw)
     const evaluation = evaluateForm101(form101Data)
 
     return NextResponse.json({
       fileName: file.name,
       form101Data,
       evaluation,
+      usedFallbackOnly: !aiParsed,
+      warning: !aiParsed
+        ? 'הקובץ פוענח במצב חילוץ טקסט בסיסי (ללא סריקת סימוני V חזותית) — בדקו והשלימו סעיפים במידת הצורך.'
+        : undefined,
     })
-  } catch (error) {
+  } catch (error: any) {
     console.error('Form 101 parse failed:', error)
     return NextResponse.json(
-      { error: 'שגיאה בקריאת טופס 101. ודאו שהקובץ קריא ונסו שוב.' },
+      { error: error?.message || 'שגיאה בקריאת טופס 101. ודאו שהקובץ קריא ונסו שוב.' },
       { status: 500 },
     )
   }

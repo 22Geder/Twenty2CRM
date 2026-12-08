@@ -822,3 +822,55 @@ model FacebookModuleSettings {
   autopilotLastRunAt          DateTime?
   updatedAt             DateTime @updatedAt
 }
+
+// ===== שכר, קליטה לעבודה וכרטיסי עובדים (טופס 101) =====
+model EmployeeCard {
+  id                    String   @id @default(uuid())
+  firstName             String
+  lastName              String
+  fullName              String
+  idNumber              String?  @unique // ת.ז / דרכון
+  phone                 String?
+  email                 String?
+  birthDate             String?  // YYYY-MM-DD
+  gender                String?  // male | female | other
+  maritalStatus         String?  // single | married | divorced | widowed | separated
+  address               String?
+  city                  String?
+  healthFund            String?  // כללית / מכבי / מאוחדת / לאומית
+  isIsraeliResident     Boolean  @default(true)
+
+  // קליטה לעבודה והגדרות שכר
+  onboardingStatus      String   @default("ONBOARDING") // ONBOARDING | ACTIVE | INACTIVE
+  startDate             String?  // YYYY-MM-DD
+  jobTitle              String?
+  department            String?
+  workSite              String?  // למשל: נמל אשדוד / משרד
+  hourlyRate            Float    @default(45)
+  nightBonusMode        String   @default("amount") // amount | percent
+  nightBonusValue       Float    @default(2)
+  bankName              String?
+  bankBranch            String?
+  bankAccount           String?
+  onboardingNotes       String?  @db.Text
+
+  // טופס 101 ונקודות זיכוי
+  form101Year           Int      @default(2026)
+  form101Status         String   @default("MISSING") // COMPLETE | NEEDS_COMPLETION | MISSING
+  form101FileName       String?
+  form101Data           Json?    // כל סעיפי טופס 101 (א'-י', ילדים, הכנסות, פטורים)
+  creditPoints          Float    @default(2.25)
+  creditPointsBreakdown Json?    // פירוט חוקי של כל סעיף זיכוי
+  missingFields         Json?    // רשימת שדות חסרים להשלמה מאוחרת
+
+  // קישור אופציונלי לישויות קיימות במערכת (ללא מחיקת היסטוריה)
+  linkedCandidateId     String?
+  linkedUserId          String?
+
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  @@index([fullName])
+  @@index([onboardingStatus])
+  @@index([form101Status])
+}

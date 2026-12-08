@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   Download,
   FileSpreadsheet,
+  FileText,
   Moon,
   Printer,
   RefreshCw,
@@ -16,6 +17,7 @@ import {
   Upload,
   Users,
 } from 'lucide-react'
+import { AdminEmployees101Panel, type EmployeeCardRecord } from '@/components/admin-employees-101-panel'
 import {
   calculateEmployeePayroll,
   classifyShiftHours,
@@ -45,7 +47,7 @@ export type PayrollSystemUser = {
   email: string
 }
 
-type ActiveTab = 'calculator' | 'upload' | 'laws'
+type ActiveTab = 'calculator' | 'upload' | 'employees101' | 'laws'
 
 function fmtCurrency(n: number): string {
   return new Intl.NumberFormat('he-IL', {
@@ -397,6 +399,20 @@ export function AdminPayrollCalculator({ users }: { users: PayrollSystemUser[] }
     downloadBlob(csv, `דוח-שכר-לרואה-חשבון-${safeDate}.csv`, 'text/csv;charset=utf-8;')
   }
 
+  const handleSelectEmployeeFrom101 = (emp: EmployeeCardRecord) => {
+    setEmployeeName(emp.fullName)
+    setEmployeeIdNumber(emp.idNumber || '')
+    setSettings((prev) => ({
+      ...prev,
+      hourlyRate: emp.hourlyRate || prev.hourlyRate,
+      creditPoints: emp.creditPoints ?? prev.creditPoints,
+      nightBonusMode: emp.nightBonusMode === 'percent' ? 'percent' : 'amount',
+      nightBonusFixedAmount: emp.nightBonusMode === 'percent' ? prev.nightBonusFixedAmount : (emp.nightBonusValue ?? 2),
+      nightBonusPercent: emp.nightBonusMode === 'percent' ? (emp.nightBonusValue ?? 0) : prev.nightBonusPercent,
+    }))
+    setActiveTab('calculator')
+  }
+
   // חישוב משלים להצגה נוחה של תעריפי לילה
   const nightEffectiveRegularRate = useMemo(() => {
     if ((settings.nightBonusMode ?? 'percent') === 'amount') {
@@ -472,6 +488,18 @@ export function AdminPayrollCalculator({ users }: { users: PayrollSystemUser[] }
           >
             <FileSpreadsheet className="h-4 w-4" aria-hidden="true" />
             <span>העלאת דוח שעות</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('employees101')}
+            className={`px-3.5 py-2 rounded-lg text-sm font-semibold transition-colors flex items-center gap-2 ${
+              activeTab === 'employees101'
+                ? 'bg-white text-slate-900 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <FileText className="h-4 w-4" aria-hidden="true" />
+            <span>טופס 101 וכרטיסי עובדים</span>
           </button>
           <button
             type="button"
@@ -681,7 +709,7 @@ export function AdminPayrollCalculator({ users }: { users: PayrollSystemUser[] }
                     className="w-full h-10 rounded-lg border border-slate-200 px-3 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-teal-600"
                   />
                   <div className="text-[11px] text-slate-500 mt-1 tabular-nums">
-                    {fmtCurrency(singleResult.earnings.dayOvertime125Pay)}
+                    {fmtNum(singleResult.rates.day125Rate)} ₪/ש׳ (×1.25) = {fmtCurrency(singleResult.earnings.dayOvertime125Pay)}
                   </div>
                 </div>
                 <div>
@@ -697,7 +725,7 @@ export function AdminPayrollCalculator({ users }: { users: PayrollSystemUser[] }
                     className="w-full h-10 rounded-lg border border-slate-200 px-3 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-teal-600"
                   />
                   <div className="text-[11px] text-slate-500 mt-1 tabular-nums">
-                    {fmtCurrency(singleResult.earnings.dayOvertime150Pay)}
+                    {fmtNum(singleResult.rates.day150Rate)} ₪/ש׳ (×1.50) = {fmtCurrency(singleResult.earnings.dayOvertime150Pay)}
                   </div>
                 </div>
               </div>
@@ -848,7 +876,7 @@ export function AdminPayrollCalculator({ users }: { users: PayrollSystemUser[] }
                     className="w-full h-10 rounded-lg border border-slate-200 px-3 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-teal-600"
                   />
                   <div className="text-[11px] text-slate-500 mt-1 tabular-nums">
-                    {fmtCurrency(singleResult.earnings.nightOvertime125Pay)}
+                    {fmtNum(singleResult.rates.night125Rate)} ₪/ש׳ (×1.25) = {fmtCurrency(singleResult.earnings.nightOvertime125Pay)}
                   </div>
                 </div>
                 <div>
@@ -864,7 +892,7 @@ export function AdminPayrollCalculator({ users }: { users: PayrollSystemUser[] }
                     className="w-full h-10 rounded-lg border border-slate-200 px-3 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-teal-600"
                   />
                   <div className="text-[11px] text-slate-500 mt-1 tabular-nums">
-                    {fmtCurrency(singleResult.earnings.nightOvertime150Pay)}
+                    {fmtNum(singleResult.rates.night150Rate)} ₪/ש׳ (×1.50) = {fmtCurrency(singleResult.earnings.nightOvertime150Pay)}
                   </div>
                 </div>
               </div>
@@ -1245,10 +1273,10 @@ export function AdminPayrollCalculator({ users }: { users: PayrollSystemUser[] }
                 <div className="text-xs font-semibold text-slate-500">תשלומים (ברוטו)</div>
                 <Row label={`יום רגיל (${fmtNum(singleResult.hours.dayRegularHours)} ש׳)`} value={singleResult.earnings.dayRegularPay} />
                 {singleResult.hours.dayOvertime125Hours > 0 && (
-                  <Row label={`נוספות יום 125% (${fmtNum(singleResult.hours.dayOvertime125Hours)} ש׳)`} value={singleResult.earnings.dayOvertime125Pay} />
+                  <Row label={`נוספות יום 125% (${fmtNum(singleResult.hours.dayOvertime125Hours)} × ${fmtNum(singleResult.rates.day125Rate)} ₪)`} value={singleResult.earnings.dayOvertime125Pay} />
                 )}
                 {singleResult.hours.dayOvertime150Hours > 0 && (
-                  <Row label={`נוספות יום 150% (${fmtNum(singleResult.hours.dayOvertime150Hours)} ש׳)`} value={singleResult.earnings.dayOvertime150Pay} />
+                  <Row label={`נוספות יום 150% (${fmtNum(singleResult.hours.dayOvertime150Hours)} × ${fmtNum(singleResult.rates.day150Rate)} ₪)`} value={singleResult.earnings.dayOvertime150Pay} />
                 )}
                 {singleResult.hours.nightRegularHours > 0 && (
                   <Row label={`לילה רגיל בסיס (${fmtNum(singleResult.hours.nightRegularHours)} ש׳)`} value={singleResult.earnings.nightRegularBasePay} />
@@ -1264,10 +1292,10 @@ export function AdminPayrollCalculator({ users }: { users: PayrollSystemUser[] }
                   />
                 )}
                 {singleResult.hours.nightOvertime125Hours > 0 && (
-                  <Row label={`נוספות לילה 125% (${fmtNum(singleResult.hours.nightOvertime125Hours)} ש׳)`} value={singleResult.earnings.nightOvertime125Pay} />
+                  <Row label={`נוספות לילה 125% (${fmtNum(singleResult.hours.nightOvertime125Hours)} × ${fmtNum(singleResult.rates.night125Rate)} ₪)`} value={singleResult.earnings.nightOvertime125Pay} />
                 )}
                 {singleResult.hours.nightOvertime150Hours > 0 && (
-                  <Row label={`נוספות לילה 150% (${fmtNum(singleResult.hours.nightOvertime150Hours)} ש׳)`} value={singleResult.earnings.nightOvertime150Pay} />
+                  <Row label={`נוספות לילה 150% (${fmtNum(singleResult.hours.nightOvertime150Hours)} × ${fmtNum(singleResult.rates.night150Rate)} ₪)`} value={singleResult.earnings.nightOvertime150Pay} />
                 )}
                 {singleResult.hours.shabbatHours > 0 && (
                   <Row label={`שעות שבת / חג 150% (${fmtNum(singleResult.hours.shabbatHours)} ש׳)`} value={singleResult.earnings.shabbatPay} />
@@ -1831,7 +1859,12 @@ export function AdminPayrollCalculator({ users }: { users: PayrollSystemUser[] }
         </div>
       )}
 
-      {/* טאב 3: חוקי המדינה 2026 */}
+      {/* טאב 3: טופס 101 וכרטיסי עובדים */}
+      {activeTab === 'employees101' && (
+        <AdminEmployees101Panel onSelectForCalculator={handleSelectEmployeeFrom101} />
+      )}
+
+      {/* טאב 4: חוקי המדינה 2026 */}
       {activeTab === 'laws' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-5 space-y-3">

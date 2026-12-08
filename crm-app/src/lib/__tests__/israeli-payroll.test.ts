@@ -15,6 +15,7 @@ import {
   buildPayrollSummaryFromRows,
 } from '@/lib/payroll-timesheet-parser'
 import { parseAttendancePdfText } from '@/lib/payroll-pdf-parser'
+import { createEmptyForm101Data, evaluateForm101 } from '@/lib/form-101'
 
 describe('Israeli Payroll Engine 2026', () => {
   it('מחשב משמרת יום רגילה ונוספות 125% ו-150% בשבוע עבודה 5 ימים', () => {
@@ -248,5 +249,53 @@ describe('Israeli Payroll Engine 2026', () => {
     // שורה 2: 17:50 -> 05:55 (משמרת חצי יום חצי לילה)
     expect(parsed.employees[0].shifts[1].startTime).toBe('17:50')
     expect(parsed.employees[0].shifts[1].endTime).toBe('05:55')
+  })
+
+  it('מציג תעריפי 125% (50×1.25=62.5) ו-150% (50×1.5=75) במדויק', () => {
+    const res = calculateEmployeePayroll(
+      {
+        dayRegularHours: 10,
+        dayOvertime125Hours: 2,
+        dayOvertime150Hours: 1,
+        nightRegularHours: 0,
+        nightOvertime125Hours: 0,
+        nightOvertime150Hours: 0,
+        shabbatHours: 0,
+      },
+      {
+        ...DEFAULT_PAYROLL_SETTINGS,
+        hourlyRate: 50,
+        includeIncomeTax: false,
+        includeNationalInsurance: false,
+        includePension: false,
+      },
+    )
+    expect(res.rates.day125Rate).toBe(62.5)
+    expect(res.rates.day150Rate).toBe(75)
+    expect(res.earnings.dayOvertime125Pay).toBe(125)
+    expect(res.earnings.dayOvertime150Pay).toBe(75)
+  })
+
+  it('מחשב נקודות זיכוי מטופס 101 לפי מדריכי רשות המסים 2026', () => {
+    const form = createEmptyForm101Data()
+    form.firstName = 'דנה'
+    form.lastName = 'לוי'
+    form.idNumber = '123456789'
+    form.gender = 'female' // 2.25 + 0.5 = 2.75
+    form.birthDate = '1992-05-10'
+    form.phone = '0501234567'
+    form.address = 'הרצל 10 אשדוד'
+    form.section8.singleParent = true // +1.0
+    form.section8.academicDegree = 'bachelor' // +1.0
+    form.children = [
+      { name: 'ילד א', birthDate: '2024-03-01', inCustody: true, receivesChildAllowance: true }, // גיל 2 -> 4.5
+      { name: 'ילד ב', birthDate: '2018-06-01', inCustody: true, receivesChildAllowance: true }, // גיל 8 -> 2.0
+    ]
+
+    const ev = evaluateForm101(form)
+    // 2.25 + 0.5 + 1.0 + 1.0 + 4.5 + 2.0 = 11.25
+    expect(ev.totalCreditPoints).toBe(11.25)
+    expect(ev.completenessStatus).toBe('COMPLETE')
+    expect(ev.missingFields.length).toBe(0)
   })
 })

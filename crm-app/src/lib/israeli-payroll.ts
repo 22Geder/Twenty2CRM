@@ -152,6 +152,15 @@ export interface InvoiceSummary {
 
 export interface PayrollCalculationResult {
   hours: PayrollHoursInput & { totalHours: number }
+  rates: {
+    dayRegularRate: number
+    day125Rate: number
+    day150Rate: number
+    nightRegularRate: number
+    night125Rate: number
+    night150Rate: number
+    shabbatRate: number
+  }
   invoice: InvoiceSummary
   earnings: {
     dayRegularPay: number
@@ -697,6 +706,15 @@ export function calculateEmployeePayroll(
       nightOvertime150Hours,
       shabbatHours,
       totalHours,
+    },
+    rates: {
+      dayRegularRate: round2(hourlyRate),
+      day125Rate: round2(hourlyRate * 1.25),
+      day150Rate: round2(hourlyRate * 1.5),
+      nightRegularRate: round2(nightEffectiveRate),
+      night125Rate: round2(nightOvertimeBaseRate * 1.25),
+      night150Rate: round2(nightOvertimeBaseRate * 1.5),
+      shabbatRate: round2(hourlyRate * 1.5),
     },
     invoice: {
       actualWorkedHours: totalHours,

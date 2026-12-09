@@ -55,22 +55,22 @@ describe("selectGroupsForPosition", () => {
     expect(selectGroupsForPosition(groups, null, "GENERAL")).toEqual([])
   })
 
-  it("בוחר רק את 10 הקבוצות עם הכי הרבה חברים של העיר", () => {
+  it("בוחר רק את 5 הקבוצות עם הכי הרבה חברים של העיר", () => {
     const many = Array.from({ length: 25 }, (_, i) => group(`lod-${i}`, "לוד", { memberCount: (i + 1) * 1000 }))
     const picked = selectGroupsForPosition(many, "לוד", "GENERAL")
-    expect(picked).toHaveLength(10)
-    expect(picked.map((g) => g.memberCount)).toEqual([25000, 24000, 23000, 22000, 21000, 20000, 19000, 18000, 17000, 16000])
+    expect(picked).toHaveLength(5)
+    expect(picked.map((g) => g.memberCount)).toEqual([25000, 24000, 23000, 22000, 21000])
   })
 
-  it("משלב עיר + תחום: גם קבוצות מכירות וגם קבוצות העיר נכנסות ל-10, גם כשקבוצות העיר גדולות יותר", () => {
+  it("משלב עיר + תחום: גם קבוצות מכירות וגם קבוצות העיר נכנסות ל-5, גם כשקבוצות העיר גדולות יותר", () => {
     const pool = [
       ...Array.from({ length: 20 }, (_, i) => group(`lod-${i}`, "לוד", { memberCount: 50_000 + i })),
       ...Array.from({ length: 6 }, (_, i) => group(`sales-${i}`, null, { category: "SALES", memberCount: 1_000 + i })),
     ]
     const picked = selectGroupsForPosition(pool, "לוד", "SALES")
-    expect(picked).toHaveLength(10)
-    expect(picked.filter((g) => g.id.startsWith("sales-")).map((g) => g.id).sort()).toEqual(["sales-3", "sales-4", "sales-5"]) // 3 הגדולות מהתחום
-    expect(picked.filter((g) => g.id.startsWith("lod-"))).toHaveLength(7)
+    expect(picked).toHaveLength(5)
+    expect(picked.filter((g) => g.id.startsWith("sales-")).map((g) => g.id).sort()).toEqual(["sales-4", "sales-5"]) // 2 הגדולות מהתחום
+    expect(picked.filter((g) => g.id.startsWith("lod-"))).toHaveLength(3)
     expect(picked[0].id).toBe("lod-19") // הגדולה ביותר ראשונה
   })
 
@@ -80,8 +80,8 @@ describe("selectGroupsForPosition", () => {
       ...Array.from({ length: 5 }, (_, i) => group(`lod-${i}`, "לוד", { memberCount: 500 + i })),
     ]
     const picked = selectGroupsForPosition(pool, "לוד", "SALES")
-    expect(picked).toHaveLength(10)
-    expect(picked.filter((g) => g.id.startsWith("lod-"))).toHaveLength(3)
+    expect(picked).toHaveLength(5)
+    expect(picked.filter((g) => g.id.startsWith("lod-"))).toHaveLength(2)
   })
 
   it("קבוצות בלי מספר חברים ידוע נכנסות רק אחרי הקבוצות שיש להן נתון", () => {
@@ -90,8 +90,8 @@ describe("selectGroupsForPosition", () => {
       ...Array.from({ length: 6 }, (_, i) => group(`known-${i}`, "לוד", { memberCount: 100 + i })),
     ]
     const picked = selectGroupsForPosition(pool, "לוד", "GENERAL").map((g) => g.id)
-    expect(picked.slice(0, 6).every((id) => id.startsWith("known-"))).toBe(true)
-    expect(picked).toHaveLength(10)
+    expect(picked.every((id) => id.startsWith("known-"))).toBe(true)
+    expect(picked).toHaveLength(5)
   })
 })
 

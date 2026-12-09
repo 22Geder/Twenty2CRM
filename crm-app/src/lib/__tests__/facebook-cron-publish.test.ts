@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => {
   const model = () => ({
     findFirst: vi.fn(),
     findUnique: vi.fn(),
+    findUniqueOrThrow: vi.fn(),
     findMany: vi.fn(),
     count: vi.fn(),
     create: vi.fn(),
@@ -282,6 +283,7 @@ describe("GET /api/cron/facebook-publish", () => {
     mocks.prisma.position.findUnique
       .mockResolvedValueOnce({ active: false, closedAt: new Date("2026-12-05") })
       .mockResolvedValueOnce({ active: true, closedAt: null })
+    mocks.prisma.position.findUniqueOrThrow.mockResolvedValueOnce({ employer: { name: "Acme Ltd" } })
     mocks.prisma.facebookPost.findMany.mockResolvedValueOnce([{ id: "post-offline" }])
     mocks.prisma.facebookSchedule.updateMany.mockResolvedValueOnce({ count: 1 })
     mocks.prisma.facebookPost.updateMany.mockResolvedValueOnce({ count: 1 })

@@ -1,25 +1,28 @@
 // מגבלות קשיחות של מודול הפרסום בקבוצות פייסבוק - תקרות מוחלטות שאי אפשר לחרוג מהן גם דרך מסך ההגדרות.
-// הוגדרו ע"י הלקוח (עודכן 06.12.2026): כל פוסט יוצא ל-10 הקבוצות הגדולות ביותר (לפי מספר חברים) של העיר + התחום.
-// תקרה יומית (עודכן 07.12.2026 אחרי שפייסבוק הגביל את החשבון ביום של 250): עד 120 ביום, ובפועל כל יום נסגר על מספר אחר ולא עגול (dailyLimitForDate).
-// קצב "אנושי" (הוגדר ע"י הלקוח 02.12.2026): 25-35 ש' אקראי בין קבוצה לקבוצה, ואחרי 15 דק' פרסום רצוף - הפסקה של 5 דק'.
-// 10 קבוצות × (~30 ש' השהיה + ~30 ש' פרסום) ≈ 10 דק' → באצ' + הפסקה ≈ 20 דק' = BATCH_STAGGER_MINUTES.
-// שעות לא עגולות (06.12.2026): כל באצ' מקבל היסט אקראי של דקות+שניות, והקרון ממתין השהיה אקראית לפני הפוסט הראשון.
+// מדיניות בטוחה (הוגדרה ע"י הלקוח 09.12.2026, אחרי הגבלת חשבון שנייה):
+// - עד 40 פרסומים ביום (כל קבוצה = פרסום), ובפועל כל יום נסגר על מספר אחר ולא עגול (dailyLimitForDate).
+// - עד 5 קבוצות לפוסט, והשהיה ארוכה (90-180 ש') בין קבוצה לקבוצה - שלעולם לא ייצאו 10 קבוצות ב-10 דקות (טריגר ספאם).
+// - שעות אקראיות: באצ'ים מפוזרים על פני היום (BATCH_STAGGER + היסט אקראי גדול), חלון פרסום 07:30-22:30 שעון ישראל.
+// - בלי לינקים בפוסטים (wa.me / טפסים חיצוניים = טריגר ספאם) - נאכף ב-facebook-job-post.ts.
 import { getIsraelParts, israelWallTimeToDate } from "./israel-time"
 
-export const MAX_GROUPS_PER_POST = 10
-export const MAX_POSTS_PER_DAY = 120
-export const BATCH_STAGGER_MINUTES = 20
-export const DEFAULT_DELAY_MIN_SECONDS = 25
-export const DEFAULT_DELAY_MAX_SECONDS = 35
+export const MAX_GROUPS_PER_POST = 5
+export const MAX_POSTS_PER_DAY = 40
+export const BATCH_STAGGER_MINUTES = 105
+export const DEFAULT_DELAY_MIN_SECONDS = 90
+export const DEFAULT_DELAY_MAX_SECONDS = 180
 export const CONTINUOUS_PUBLISH_MINUTES = 15 // כמה דקות פרסום רצוף לפני הפסקה
 export const REST_BREAK_MINUTES = 5 // אורך ההפסקה (גם בתוך ריצה וגם מינימום מנוחה בין ריצות)
-// חלון פרסום יומי (שעון ישראל, הוגדר ע"י הלקוח 03.12.2026): מפרסמים רק בין 06:00 ל-22:00. מחוץ לחלון הקרון/הטייס לא נוגעים בפייסבוק.
-export const PUBLISH_WINDOW_START_HOUR = 6
+// חלון פרסום יומי (שעון ישראל, עודכן ע"י הלקוח 09.12.2026): מפרסמים רק בין 07:30 ל-22:30. מחוץ לחלון הקרון/הטייס לא נוגעים בפייסבוק.
+export const PUBLISH_WINDOW_START_HOUR = 7
+export const PUBLISH_WINDOW_START_MINUTE = 30
 export const PUBLISH_WINDOW_END_HOUR = 22
+export const PUBLISH_WINDOW_END_MINUTE = 30
+export const PUBLISH_WINDOW_LABEL = `${String(PUBLISH_WINDOW_START_HOUR).padStart(2, "0")}:${String(PUBLISH_WINDOW_START_MINUTE).padStart(2, "0")}-${PUBLISH_WINDOW_END_HOUR}:${String(PUBLISH_WINDOW_END_MINUTE).padStart(2, "0")}`
 export const DEFAULT_PUBLISH_WINDOW_START_HOUR = PUBLISH_WINDOW_START_HOUR // שעת תחילת חלון פרסום יומי לבאצ'ים שנדחים ליום הבא
-export const BATCHES_PER_DAY = Math.floor(MAX_POSTS_PER_DAY / MAX_GROUPS_PER_POST) // 12
-// היסט אקראי לזמני הבאצ'ים - שלא ייצאו ב-:00/:20/:40 בדיוק (נראה כמו מכונה)
-export const BATCH_JITTER_MAX_MINUTES = 9
+export const BATCHES_PER_DAY = Math.floor(MAX_POSTS_PER_DAY / MAX_GROUPS_PER_POST) // 8
+// היסט אקראי גדול לזמני הבאצ'ים - שהפרסומים ייצאו בשעות אקראיות ולא בדפוס קבוע (נראה כמו מכונה)
+export const BATCH_JITTER_MAX_MINUTES = 40
 // השהיה אקראית בתחילת כל ריצת קרון לפני הפוסט הראשון (הקרון מתקתק בדקות עגולות)
 export const START_JITTER_MIN_SECONDS = 20
 export const START_JITTER_MAX_SECONDS = 210
@@ -30,18 +33,22 @@ export type BatchJitter = (batchIndex: number) => number
 export const randomBatchJitterMs: BatchJitter = (batchIndex) => (batchIndex === 0 ? 0 : Math.floor(Math.random() * BATCH_JITTER_MAX_MINUTES * 60 * 1000))
 export const noBatchJitter: BatchJitter = () => 0
 
-/** האם הרגע הנתון נמצא בתוך חלון הפרסום היומי (06:00-22:00 שעון ישראל). טהור - קל לבדיקה. */
+const WINDOW_START_MINUTES = PUBLISH_WINDOW_START_HOUR * 60 + PUBLISH_WINDOW_START_MINUTE
+const WINDOW_END_MINUTES = PUBLISH_WINDOW_END_HOUR * 60 + PUBLISH_WINDOW_END_MINUTE
+
+/** האם הרגע הנתון נמצא בתוך חלון הפרסום היומי (07:30-22:30 שעון ישראל). טהור - קל לבדיקה. */
 export function isWithinPublishWindow(now: Date = new Date()): boolean {
-  const { hour } = getIsraelParts(now)
-  return hour >= PUBLISH_WINDOW_START_HOUR && hour < PUBLISH_WINDOW_END_HOUR
+  const { hour, minute } = getIsraelParts(now)
+  const minutes = hour * 60 + minute
+  return minutes >= WINDOW_START_MINUTES && minutes < WINDOW_END_MINUTES
 }
 
-/** הרגע הבא שבו חלון הפרסום נפתח (06:00 שעון ישראל היום או מחר). אם כבר בתוך החלון - מחזיר את now. */
+/** הרגע הבא שבו חלון הפרסום נפתח (07:30 שעון ישראל היום או מחר). אם כבר בתוך החלון - מחזיר את now. */
 export function nextPublishWindowStart(now: Date = new Date()): Date {
   if (isWithinPublishWindow(now)) return now
   const p = getIsraelParts(now)
-  const dayOffset = p.hour < PUBLISH_WINDOW_START_HOUR ? 0 : 1
-  return israelWallTimeToDate(p.year, p.month, p.day + dayOffset, PUBLISH_WINDOW_START_HOUR)
+  const dayOffset = p.hour * 60 + p.minute < WINDOW_START_MINUTES ? 0 : 1
+  return israelWallTimeToDate(p.year, p.month, p.day + dayOffset, PUBLISH_WINDOW_START_HOUR, PUBLISH_WINDOW_START_MINUTE)
 }
 
 /** מהדק ערך מכסה יומית שהוזן בהגדרות לתקרה הקשיחה. */
@@ -51,8 +58,8 @@ export function clampDailyLimit(value: number | null | undefined): number {
   return Math.min(Math.floor(n), MAX_POSTS_PER_DAY)
 }
 
-// כמה מתחת לתקרה היעד היומי יכול לרדת (120 -> 103..119)
-export const DAILY_LIMIT_SPREAD = 17
+// כמה מתחת לתקרה היעד היומי יכול לרדת (40 -> 33..39)
+export const DAILY_LIMIT_SPREAD = 7
 
 /**
  * היעד היומי בפועל: מספר שונה בכל יום (שעון ישראל), לפעמים זוגי ולפעמים אי-זוגי, ואף פעם לא עגול (לא מתחלק ב-10) -
@@ -77,6 +84,20 @@ export function clampGroupsPerRun(value: number | null | undefined): number {
   const n = Number(value ?? MAX_GROUPS_PER_POST)
   if (!Number.isFinite(n) || n < 1) return MAX_GROUPS_PER_POST
   return Math.min(Math.floor(n), MAX_GROUPS_PER_POST)
+}
+
+/**
+ * רצפת השהיה בין קבוצות: ערכים מההגדרות (שאולי נשמרו לפני ההחמרה, למשל 25-35 ש')
+ * לעולם לא יורדים מתחת לברירת המחדל הבטוחה - שלא ייצאו 10 קבוצות ב-10 דקות (טריגר ספאם).
+ */
+export function clampDelaySeconds(minValue: number | null | undefined, maxValue: number | null | undefined): { min: number; max: number } {
+  const rawMin = Number(minValue ?? DEFAULT_DELAY_MIN_SECONDS)
+  const rawMax = Number(maxValue ?? DEFAULT_DELAY_MAX_SECONDS)
+  const min = Math.max(Number.isFinite(rawMin) ? Math.floor(rawMin) : DEFAULT_DELAY_MIN_SECONDS, DEFAULT_DELAY_MIN_SECONDS)
+  // ערך מקסימום ישן שנמוך מהרצפה (למשל 35) = שריד מהמדיניות הקודמת → חוזרים לברירת המחדל הבטוחה
+  const legacyMax = !Number.isFinite(rawMax) || rawMax < DEFAULT_DELAY_MIN_SECONDS
+  const max = Math.max(legacyMax ? DEFAULT_DELAY_MAX_SECONDS : Math.floor(rawMax), min)
+  return { min, max }
 }
 
 export type PlannedBatch = { groupIds: string[]; nextRunAt: Date; batchIndex: number; dayIndex: number }
@@ -158,11 +179,11 @@ export function describeBatchPlan(batches: PlannedBatch[]): string {
   return `${totalGroups} קבוצות פוצלו אוטומטית ל-${batches.length} פוסטים (עד ${MAX_GROUPS_PER_POST} קבוצות בכל אחד), במרווחי ${BATCH_STAGGER_MINUTES} דק'${days > 1 ? ` על פני ${days} ימים (תקרה: ${MAX_POSTS_PER_DAY} פרסומים ביום)` : ""}`
 }
 
-// חשבון פייסבוק נוסף (לא הראשי) עולה בהדרגה (הוגדר ע"י הלקוח 07.12.2026): 60 ביום בשבועיים הראשונים,
-// 90 עד סוף החודש הראשון, ואחר כך 120. נמדד מיום יצירת החשבון במערכת.
+// חשבון פייסבוק נוסף (לא הראשי) עולה בהדרגה (עודכן 09.12.2026 להתאמה לתקרת 40/יום): 20 ביום בשבועיים הראשונים,
+// 30 עד סוף החודש הראשון, ואחר כך התקרה המלאה (40). נמדד מיום יצירת החשבון במערכת.
 export const SECONDARY_ACCOUNT_RAMP = [
-  { untilDay: 14, limit: 60 },
-  { untilDay: 30, limit: 90 },
+  { untilDay: 14, limit: 20 },
+  { untilDay: 30, limit: 30 },
 ] as const
 
 /** התקרה היומית של חשבון נוסף לפי הוותק שלו במערכת. טהור. */

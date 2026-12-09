@@ -6,7 +6,7 @@ import { decryptFacebookSession } from "@/lib/facebook-session-crypto"
 import { launchFacebookBrowser, createFacebookContext, publishPostToGroup, scrapeGroupMemberCount, randomDelayMs, sleep } from "@/lib/facebook-playwright"
 import { ensureRecruiterPhoneInPost } from "@/lib/facebook-job-post"
 import { CLIENT_POST_SOURCE, ensureClientPhoneInPost } from "@/lib/facebook-client-post"
-import { clampGroupsPerRun, DEFAULT_DELAY_MIN_SECONDS, DEFAULT_DELAY_MAX_SECONDS, CONTINUOUS_PUBLISH_MINUTES, REST_BREAK_MINUTES, isWithinPublishWindow, nextPublishWindowStart, PUBLISH_WINDOW_START_HOUR, PUBLISH_WINDOW_END_HOUR, START_JITTER_MIN_SECONDS, START_JITTER_MAX_SECONDS } from "@/lib/facebook-limits"
+import { clampGroupsPerRun, clampDelaySeconds, CONTINUOUS_PUBLISH_MINUTES, REST_BREAK_MINUTES, isWithinPublishWindow, nextPublishWindowStart, PUBLISH_WINDOW_LABEL, START_JITTER_MIN_SECONDS, START_JITTER_MAX_SECONDS } from "@/lib/facebook-limits"
 import { runAutopilot, isPositionActiveForFacebook, pauseFacebookPublishingForPositions } from "@/lib/facebook-publish-board"
 import { ACCOUNT_RESTRICTED_PREFIX, RESTRICTION_FAILURE_STREAK, PROBE_INCONCLUSIVE_PREFIX, PROBE_MAX_GROUPS, PROBE_MAX_INCONCLUSIVE_PER_SLOT, canProbeNow, isAccountLevelFailure, isInconclusiveProbe, isRestrictedFromLogs, isRestrictionError, lastProbeSlotAt, nextProbeSlotAt } from "@/lib/facebook-restriction"
 import { getIsraelParts } from "@/lib/israel-time"
@@ -110,19 +110,19 @@ async function runForAccount(account: FacebookAccountRow, accountContext: Accoun
       return NextResponse.json({ skipped: true, reason: "ACCOUNT_RESTRICTED", nextProbeAt: nextProbeSlotAt().toISOString() }, { headers })
     }
   }
-  // חלון פרסום יומי 06:00-22:00 שעון ישראל - בלילה לא נוגעים בפייסבוק (דרישת הלקוח 03.12.2026).
+  // חלון פרסום יומי 07:30-22:30 שעון ישראל - בלילה לא נוגעים בפייסבוק (עודכן ע"י הלקוח 09.12.2026).
   // יוצא מן הכלל יחיד: ניסיון הבדיקה של 02:00 בזמן הגבלה (פוסט אחד בלבד).
   if (!probeMode && !isWithinPublishWindow()) {
     return NextResponse.json(
-      { skipped: true, reason: "OUTSIDE_PUBLISH_WINDOW", window: `${PUBLISH_WINDOW_START_HOUR}:00-${PUBLISH_WINDOW_END_HOUR}:00`, resumesAt: nextPublishWindowStart().toISOString() },
+      { skipped: true, reason: "OUTSIDE_PUBLISH_WINDOW", window: PUBLISH_WINDOW_LABEL, resumesAt: nextPublishWindowStart().toISOString() },
       { headers }
     )
   }
-  // תקרות קשיחות (facebook-limits.ts): לעולם לא יותר מ-120 פרסומים ביום ולא יותר מ-10 קבוצות לפוסט/ריצה -
+  // תקרות קשיחות (facebook-limits.ts): לעולם לא יותר מ-40 פרסומים ביום ולא יותר מ-5 קבוצות לפוסט/ריצה -
   // גם אם מישהו הזין ערך גבוה יותר בהגדרות. היעד היומי בפועל משתנה מיום ליום ואינו עגול (dailyLimitForDate).
+  // ההשהיה בין קבוצות לעולם לא יורדת מהרצפה הבטוחה (90-180 ש') גם אם בהגדרות נשמר ערך ישן נמוך יותר.
   const dailyLimit = accountDailyLimit(accountContext, settings?.dailyPublishLimit)
-  const delayMinSeconds = settings?.delayMinSeconds ?? DEFAULT_DELAY_MIN_SECONDS
-  const delayMaxSeconds = settings?.delayMaxSeconds ?? DEFAULT_DELAY_MAX_SECONDS
+  const { min: delayMinSeconds, max: delayMaxSeconds } = clampDelaySeconds(settings?.delayMinSeconds, settings?.delayMaxSeconds)
   const maxGroupsPerRun = clampGroupsPerRun(settings?.maxGroupsPerRun)
   const continuousPublishMs = CONTINUOUS_PUBLISH_MINUTES * 60 * 1000
   const restBreakMs = REST_BREAK_MINUTES * 60 * 1000
@@ -235,7 +235,10 @@ async function runForAccount(account: FacebookAccountRow, accountContext: Accoun
   // טלפון המגייס חייב להופיע בכל פוסט שיוצא - שכבת הגנה אחרונה לפני הפרסום בפועל (גם לפוסטים שנכתבו ידנית/שודרגו ב-AI).
   // פוסט גיוס הלקוחות (מעסיקים) נושא את טלפון המכירות ולא את טלפון המגייס.
   const rawContent = schedule.post.useEnhanced && schedule.post.enhancedContent ? schedule.post.enhancedContent : schedule.post.originalContent
-  const content = schedule.post.source === CLIENT_POST_SOURCE ? ensureClientPhoneInPost(rawContent) : ensureRecruiterPhoneInPost(rawContent)
+  const position = schedule.post.positionId
+    ? await prisma.position.findUniqueOrThrow({ where: { id: schedule.post.positionId }, select: { employer: { select: { name: true } } } })
+    : null
+  const content = schedule.post.source === CLIENT_POST_SOURCE ? ensureClientPhoneInPost(rawContent) : ensureRecruiterPhoneInPost(rawContent, position?.employer.name)
   const mediaUrls: string[] = schedule.post.mediaUrls ? JSON.parse(schedule.post.mediaUrls) : []
 
   let browser: Browser | undefined
@@ -257,7 +260,7 @@ async function runForAccount(account: FacebookAccountRow, accountContext: Accoun
 
     for (const group of groups) {
       if (Date.now() - startedAt - pausedMs > maxRunDurationMs) break // תקרת זמן ריצה - הקבוצות שנותרו ימתינו לריצה הבאה
-      if (!probeMode && !isWithinPublishWindow()) break // הגענו ל-22:00 - עוצרים; ההמשך ימתין ל-06:00 מחר
+      if (!probeMode && !isWithinPublishWindow()) break // הגענו ל-22:30 - עוצרים; ההמשך ימתין ל-07:30 מחר
 
       // אחרי CONTINUOUS_PUBLISH_MINUTES דקות פרסום רצוף - הפסקה של REST_BREAK_MINUTES דקות (דפוס אנושי).
       if (Date.now() - publishingSince >= continuousPublishMs) {

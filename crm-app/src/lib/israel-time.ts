@@ -49,8 +49,8 @@ export function getIsraelParts(date: Date): IsraelZonedParts {
 }
 
 /** הרגע (UTC) שבו השעון בישראל מראה את התאריך והשעה הנתונים. day יכול לחרוג מסוף החודש. */
-export function israelWallTimeToDate(year: number, month: number, day: number, hour: number): Date {
-  const guess = Date.UTC(year, month - 1, day, hour)
+export function israelWallTimeToDate(year: number, month: number, day: number, hour: number, minute: number = 0): Date {
+  const guess = Date.UTC(year, month - 1, day, hour, minute)
   const p = getIsraelParts(new Date(guess))
   const offsetMs = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - guess
   return new Date(guess - offsetMs)

@@ -47,6 +47,7 @@ const segmentLabels: Record<string, string> = {
   admin: "ניהול אדמין",
   "hours-report": "דוח שעות",
   payroll: "מחשבון שכר",
+  "form-101": "טופס 101 וכרטיסי עובדים",
   new: "חדש",
   edit: "עריכה",
   reports: "דוחות",

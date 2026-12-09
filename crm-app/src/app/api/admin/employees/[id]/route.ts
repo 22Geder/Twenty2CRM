@@ -2,7 +2,12 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/app/api/auth/[...nextauth]/route'
 import { prisma } from '@/lib/prisma'
-import { evaluateForm101, type Form101Data } from '@/lib/form-101'
+import {
+  buildForm101SectionsSummary,
+  evaluateForm101,
+  normalizeIsraeliIdNumber,
+  type Form101Data,
+} from '@/lib/form-101'
 
 export const runtime = 'nodejs'
 
@@ -52,13 +57,22 @@ export async function PATCH(
     const currentForm = (existing.form101Data as unknown as Form101Data | null) || null
 
     const nextForm: Form101Data | null = body.form101Data
-      ? body.form101Data
+      ? {
+          ...body.form101Data,
+          timesheets:
+            body.form101Data.timesheets !== undefined
+              ? body.form101Data.timesheets
+              : currentForm?.timesheets,
+        }
       : currentForm
         ? {
             ...currentForm,
             firstName: body.firstName ?? currentForm.firstName,
             lastName: body.lastName ?? currentForm.lastName,
-            idNumber: body.idNumber ?? currentForm.idNumber,
+            idNumber:
+              body.idNumber !== undefined
+                ? normalizeIsraeliIdNumber(String(body.idNumber))
+                : currentForm.idNumber,
             phone: body.phone ?? currentForm.phone,
             email: body.email ?? currentForm.email,
             birthDate: body.birthDate ?? currentForm.birthDate,
@@ -69,8 +83,13 @@ export async function PATCH(
             healthFund: body.healthFund ?? currentForm.healthFund,
             isIsraeliResident: body.isIsraeliResident ?? currentForm.isIsraeliResident,
             startDate: body.startDate ?? currentForm.startDate,
+            timesheets: body.timesheets !== undefined ? body.timesheets : currentForm.timesheets,
           }
         : null
+
+    if (nextForm) {
+      nextForm.parsedSections = buildForm101SectionsSummary(nextForm)
+    }
 
     const evaluation = nextForm ? evaluateForm101(nextForm) : null
     const firstName = String(body.firstName ?? existing.firstName).trim()
@@ -86,7 +105,10 @@ export async function PATCH(
         firstName,
         lastName,
         fullName,
-        idNumber: body.idNumber !== undefined ? (String(body.idNumber).trim() || null) : existing.idNumber,
+        idNumber:
+          body.idNumber !== undefined
+            ? normalizeIsraeliIdNumber(String(body.idNumber)) || null
+            : existing.idNumber,
         phone: body.phone !== undefined ? (String(body.phone).trim() || null) : existing.phone,
         email: body.email !== undefined ? (String(body.email).trim() || null) : existing.email,
         birthDate: body.birthDate !== undefined ? (String(body.birthDate).trim() || null) : existing.birthDate,

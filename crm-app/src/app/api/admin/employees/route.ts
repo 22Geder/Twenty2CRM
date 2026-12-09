@@ -3,8 +3,10 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/app/api/auth/[...nextauth]/route'
 import { prisma } from '@/lib/prisma'
 import {
+  buildForm101SectionsSummary,
   createEmptyForm101Data,
   evaluateForm101,
+  normalizeIsraeliIdNumber,
   type Form101Data,
 } from '@/lib/form-101'
 
@@ -58,8 +60,13 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'חובה להזין שם פרטי או שם מלא לפתיחת כרטיס עובד' }, { status: 400 })
     }
 
-    const idNumberRaw = String(body.idNumber ?? form101Data.idNumber ?? '').trim()
+    const idNumberRaw = normalizeIsraeliIdNumber(String(body.idNumber ?? form101Data.idNumber ?? ''))
     const idNumber = idNumberRaw || null
+
+    const existing = idNumber
+      ? await prisma.employeeCard.findUnique({ where: { idNumber } })
+      : null
+    const existingForm = (existing?.form101Data as unknown as Form101Data | null) || null
 
     const mergedForm101: Form101Data = {
       ...form101Data,
@@ -72,7 +79,9 @@ export async function POST(request: NextRequest) {
       address: String(body.address ?? form101Data.address ?? '').trim(),
       city: String(body.city ?? form101Data.city ?? '').trim(),
       startDate: String(body.startDate ?? form101Data.startDate ?? '').trim(),
+      timesheets: form101Data.timesheets ?? existingForm?.timesheets,
     }
+    mergedForm101.parsedSections = buildForm101SectionsSummary(mergedForm101)
 
     const evaluation = evaluateForm101(mergedForm101)
 
@@ -139,10 +148,6 @@ export async function POST(request: NextRequest) {
       linkedCandidateId,
       linkedUserId,
     }
-
-    const existing = idNumber
-      ? await prisma.employeeCard.findUnique({ where: { idNumber } })
-      : null
 
     const employee = existing
       ? await prisma.employeeCard.update({

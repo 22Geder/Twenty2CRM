@@ -18,6 +18,7 @@ import {
   Users,
 } from 'lucide-react'
 import { AdminEmployees101Panel, type EmployeeCardRecord } from '@/components/admin-employees-101-panel'
+import { findBestMatchingTimesheetIndex } from '@/lib/form-101'
 import {
   calculateEmployeePayroll,
   classifyShiftHours,
@@ -82,8 +83,14 @@ function currentMonthStr(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
 }
 
-export function AdminPayrollCalculator({ users }: { users: PayrollSystemUser[] }) {
-  const [activeTab, setActiveTab] = useState<ActiveTab>('calculator')
+export function AdminPayrollCalculator({
+  users,
+  initialTab = 'calculator',
+}: {
+  users: PayrollSystemUser[]
+  initialTab?: ActiveTab
+}) {
+  const [activeTab, setActiveTab] = useState<ActiveTab>(initialTab)
 
   // הגדרות שכר וחוקי עבודה משותפות
   const [settings, setSettings] = useState<PayrollSettingsInput>(DEFAULT_PAYROLL_SETTINGS)
@@ -293,6 +300,10 @@ export function AdminPayrollCalculator({ users }: { users: PayrollSystemUser[] }
     setUploadedFileName(file.name)
     setUploadingFile(true)
     try {
+      let nextEmployees: ParsedEmployeeTimesheet[] = []
+      let nextWarnings: string[] = []
+      let nextMode: 'shifts' | 'summary' = 'shifts'
+
       const isPdf =
         file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')
       if (isPdf) {
@@ -308,16 +319,61 @@ export function AdminPayrollCalculator({ users }: { users: PayrollSystemUser[] }
         if (!res.ok) {
           throw new Error(data.error || 'שגיאה בפענוח קובץ ה-PDF')
         }
-        setParsedEmployees(data.employees || [])
-        setParseWarnings(data.warnings || [])
-        setParseMode(data.detectedMode || 'shifts')
+        nextEmployees = data.employees || []
+        nextWarnings = data.warnings || []
+        nextMode = data.detectedMode || 'shifts'
       } else {
         const buf = await file.arrayBuffer()
         const parsed = parseTimesheetBuffer(buf, workWeekDays, splitMode)
-        setParsedEmployees(parsed.employees)
-        setParseWarnings(parsed.warnings)
-        setParseMode(parsed.detectedMode)
+        nextEmployees = parsed.employees
+        nextWarnings = parsed.warnings
+        nextMode = parsed.detectedMode
       }
+
+      // סנכרון אוטומטי של נקודות זיכוי ותעריף שעתי מכרטיסי עובדים (טופס 101) קיימים במערכת
+      if (nextEmployees.length > 0) {
+        try {
+          const cardsRes = await fetch('/api/admin/employees', { cache: 'no-store' })
+          if (cardsRes.ok) {
+            const cardsData = await cardsRes.json()
+            const cards: EmployeeCardRecord[] = cardsData.employees || []
+            if (cards.length > 0) {
+              nextEmployees = nextEmployees.map((pe) => {
+                const matchIdx = findBestMatchingTimesheetIndex(
+                  cards.map((c) => ({
+                    employeeName: c.fullName,
+                    employeeIdNumber: c.idNumber || '',
+                  })),
+                  { fullName: pe.employeeName, idNumber: pe.employeeIdNumber },
+                )
+                const matchedCard = matchIdx >= 0 ? cards[matchIdx] : null
+                if (!matchedCard) return pe
+                // מוודאים שיש באמת חפיפת ת.ז או מילת שם כדי לא לשייך סתם כשיש כרטיס בודד
+                const peWords = pe.employeeName.trim().split(/\s+/)
+                const hasWordMatch = peWords.some(
+                  (w) => w.length >= 2 && matchedCard.fullName.includes(w),
+                )
+                const hasIdMatch =
+                  Boolean(pe.employeeIdNumber) &&
+                  Boolean(matchedCard.idNumber) &&
+                  matchedCard.idNumber!.endsWith(pe.employeeIdNumber)
+                if (!hasWordMatch && !hasIdMatch) return pe
+                return {
+                  ...pe,
+                  hourlyRateOverride: pe.hourlyRateOverride ?? matchedCard.hourlyRate,
+                  creditPointsOverride: pe.creditPointsOverride ?? matchedCard.creditPoints,
+                }
+              })
+            }
+          }
+        } catch {
+          // best-effort enrichment
+        }
+      }
+
+      setParsedEmployees(nextEmployees)
+      setParseWarnings(nextWarnings)
+      setParseMode(nextMode)
     } catch (err: any) {
       setParsedEmployees([])
       setParseWarnings([err?.message || 'שגיאה בקריאת הקובץ. ודאו שזהו קובץ PDF / Excel / CSV תקין.'])
@@ -399,7 +455,10 @@ export function AdminPayrollCalculator({ users }: { users: PayrollSystemUser[] }
     downloadBlob(csv, `דוח-שכר-לרואה-חשבון-${safeDate}.csv`, 'text/csv;charset=utf-8;')
   }
 
-  const handleSelectEmployeeFrom101 = (emp: EmployeeCardRecord) => {
+  const handleSelectEmployeeFrom101 = (
+    emp: EmployeeCardRecord,
+    uploadedHours?: PayrollHoursInput,
+  ) => {
     setEmployeeName(emp.fullName)
     setEmployeeIdNumber(emp.idNumber || '')
     setSettings((prev) => ({
@@ -410,6 +469,14 @@ export function AdminPayrollCalculator({ users }: { users: PayrollSystemUser[] }
       nightBonusFixedAmount: emp.nightBonusMode === 'percent' ? prev.nightBonusFixedAmount : (emp.nightBonusValue ?? 2),
       nightBonusPercent: emp.nightBonusMode === 'percent' ? (emp.nightBonusValue ?? 0) : prev.nightBonusPercent,
     }))
+    if (uploadedHours) {
+      setHours(uploadedHours)
+    } else if (emp.form101Data?.timesheets) {
+      const months = Object.keys(emp.form101Data.timesheets).sort((a, b) => b.localeCompare(a))
+      if (months[0] && emp.form101Data.timesheets[months[0]]?.hours) {
+        setHours(emp.form101Data.timesheets[months[0]].hours)
+      }
+    }
     setActiveTab('calculator')
   }
 

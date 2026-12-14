@@ -113,6 +113,8 @@ export async function GET(request: NextRequest) {
             { hiredAt: periodRange },
             { inProcessAt: periodRange },
             { employmentEndAt: periodRange },
+            { interviewDate: periodRange },
+            { interviews: { some: { scheduledAt: periodRange } } },
           ],
         }
       : null
@@ -196,6 +198,31 @@ export async function GET(request: NextRequest) {
             select: {
               id: true,
               name: true,
+            },
+          },
+        },
+      },
+      // 🆕 ראיונות מתואמים שממתינים
+      interviews: {
+        where: { status: "SCHEDULED" },
+        orderBy: { scheduledAt: "asc" },
+        select: {
+          id: true,
+          title: true,
+          type: true,
+          scheduledAt: true,
+          status: true,
+          location: true,
+          position: {
+            select: {
+              id: true,
+              title: true,
+              employer: {
+                select: {
+                  id: true,
+                  name: true,
+                },
+              },
             },
           },
         },

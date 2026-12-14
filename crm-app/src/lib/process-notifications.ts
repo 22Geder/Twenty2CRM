@@ -394,6 +394,18 @@ export type StatusDigestInProcessEntry = {
   enteredToday: boolean
 }
 
+export type StatusDigestInterviewEntry = {
+  candidateId: string
+  candidateName: string
+  phone?: string | null
+  positionTitle?: string | null
+  employerName?: string | null
+  interviewType?: string | null
+  location?: string | null
+  scheduledAt: Date
+  interviewState: 'today' | 'upcoming' | 'awaiting_result'
+}
+
 export type DigestMetricComparison = {
   label: string
   today: number
@@ -412,12 +424,15 @@ export type StatusDigestTotals = {
   activeHiredTotal: number
   droppedFromHiredTotal: number
   rejectedTotal: number
+  pendingInterviewsTotal?: number
+  interviewsAwaitingResult?: number
 }
 
 export type StatusDigestStats = {
   uploaded: DigestMetricComparison
   sentToEmployers?: DigestMetricComparison
   inProcess: DigestMetricComparison
+  pendingInterviews?: DigestMetricComparison
   hired: DigestMetricComparison
   droppedFromHired?: DigestMetricComparison
   rejected: DigestMetricComparison
@@ -632,6 +647,73 @@ function buildInProcessRowsHtml(
     .join('')
 }
 
+const INTERVIEW_TYPE_HE: Record<string, string> = {
+  PHONE: 'ראיון טלפוני',
+  VIDEO: 'ראיון וידאו',
+  ONSITE: 'ראיון פרונטלי',
+  TECHNICAL: 'ראיון מקצועי',
+  HR: 'ראיון משאבי אנוש',
+}
+
+function buildPendingInterviewsRowsHtml(
+  entries: StatusDigestInterviewEntry[],
+  baseUrl: string
+): string {
+  return entries
+    .slice(0, MAX_DETAIL_ROWS)
+    .map((entry) => {
+      const safeName = escapeHtml(entry.candidateName)
+      const candidateLink = `${baseUrl}/dashboard/candidates/${encodeURIComponent(entry.candidateId)}`
+      const stateBadge =
+        entry.interviewState === 'today'
+          ? `<span style="background: #7c3aed; color: #ffffff; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: bold; margin-left: 5px;">🔔 היום</span>`
+          : entry.interviewState === 'awaiting_result'
+            ? `<span style="background: #fef3c7; color: #92400e; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: bold; margin-left: 5px;">⏳ ממתין לתוצאה</span>`
+            : `<span style="background: #ede9fe; color: #5b21b6; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: bold; margin-left: 5px;">📅 מתואם</span>`
+
+      const safePhone = escapeHtml(entry.phone) || '-'
+      const positionText = [entry.positionTitle, entry.employerName ? `(${entry.employerName})` : null]
+        .filter(Boolean)
+        .join(' ')
+      const safePosition = escapeHtml(positionText) || 'לא צוינה משרה'
+
+      const typeLabel = entry.interviewType
+        ? INTERVIEW_TYPE_HE[entry.interviewType] || entry.interviewType
+        : null
+      const detailsText = [typeLabel, entry.location].filter(Boolean).join(' · ')
+      const safeDetails = escapeHtml(detailsText) || 'ראיון עבודה'
+
+      const dateTimeStr = new Date(entry.scheduledAt).toLocaleString('he-IL', {
+        timeZone: 'Asia/Jerusalem',
+        weekday: 'short',
+        day: '2-digit',
+        month: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+
+      const rowBg =
+        entry.interviewState === 'today'
+          ? ' background: #faf5ff;'
+          : entry.interviewState === 'awaiting_result'
+            ? ' background: #fffbeb;'
+            : ''
+
+      return `
+        <tr style="border-bottom: 1px solid #e5e7eb;${rowBg}">
+          <td style="padding: 10px 12px; font-weight: bold;">
+            ${stateBadge}<a href="${candidateLink}" style="color: #1d4ed8; text-decoration: none;">${safeName}</a>
+          </td>
+          <td style="padding: 10px 12px; color: #374151; direction: ltr; text-align: right;">${safePhone}</td>
+          <td style="padding: 10px 12px; color: #111827;">${safePosition}</td>
+          <td style="padding: 10px 12px; color: #475569; font-size: 13px;">${safeDetails}</td>
+          <td style="padding: 10px 12px; text-align: center; color: #5b21b6; font-weight: bold; font-size: 12px; white-space: nowrap;">${escapeHtml(dateTimeStr)}</td>
+        </tr>
+      `
+    })
+    .join('')
+}
+
 function formatTrendBadge(metric: DigestMetricComparison): string {
   if (metric.trend === 'up') {
     const pctText =
@@ -649,6 +731,10 @@ function buildKpiSummaryGridHtml(stats: StatusDigestStats): string {
   const sentTodaySends = stats.totals?.sentTodaySends ?? sentToday
   const droppedToday = stats.droppedFromHired?.today ?? 0
   const droppedMonth = stats.droppedFromHired?.thisMonth ?? 0
+  const interviewsToday = stats.pendingInterviews?.today ?? 0
+  const interviewsMonth = stats.pendingInterviews?.thisMonth ?? 0
+  const pendingInterviewsTotal = stats.totals?.pendingInterviewsTotal ?? interviewsToday
+  const awaitingResult = stats.totals?.interviewsAwaitingResult ?? 0
 
   return `
     <table role="presentation" style="width: 100%; border-collapse: separate; border-spacing: 8px; margin: 0 -8px 8px -8px;">
@@ -686,6 +772,23 @@ function buildKpiSummaryGridHtml(stats: StatusDigestStats): string {
           <div style="font-size: 11px; color: #991b1b; margin-top: 3px;">החודש: ${stats.rejected.thisMonth}${stats.totals ? ` | בכללי: ${stats.totals.rejectedTotal}` : ''}</div>
         </td>
       </tr>
+      ${
+        stats.pendingInterviews || stats.totals?.pendingInterviewsTotal !== undefined
+          ? `
+      <tr>
+        <td colspan="3" style="background: #faf5ff; border: 1px solid #d8b4fe; border-radius: 10px; padding: 12px 16px; text-align: center;">
+          <div style="font-size: 15px; font-weight: bold; color: #5b21b6;">
+            📅 ראיונות עבודה שממתינים כרגע: <span style="font-size: 20px; color: #7c3aed;">${pendingInterviewsTotal}</span>
+            <span style="font-size: 13px; font-weight: normal; color: #6b21a8;">
+              &nbsp;|&nbsp; היום: <strong>${interviewsToday}</strong>
+              ${awaitingResult > 0 ? `&nbsp;|&nbsp; ממתינים לתוצאה: <strong>${awaitingResult}</strong>` : ''}
+              &nbsp;|&nbsp; החודש: <strong>${interviewsMonth}</strong>
+            </span>
+          </div>
+        </td>
+      </tr>`
+          : ''
+      }
     </table>
   `
 }
@@ -755,6 +858,25 @@ function buildStatsSectionHtml(stats: StatusDigestStats): string {
       accentColor: '#1d4ed8',
       rowBg: '#f8fafc',
     },
+    ...(stats.pendingInterviews
+      ? [
+          {
+            icon: '📅',
+            title: 'ראיונות עבודה שממתינים',
+            subtitle: 'ראיונות להיום, קרובים וממתינים לתוצאה',
+            todayCell: `${stats.pendingInterviews.today}<div style="font-size: 11px; color: #6d28d9; font-weight: normal;">להיום</div>`,
+            monthCell: `${stats.pendingInterviews.thisMonth}`,
+            overallCell: `<span style="background: #ede9fe; color: #5b21b6; padding: 3px 10px; border-radius: 999px; font-weight: bold;">${stats.totals?.pendingInterviewsTotal ?? stats.pendingInterviews.today} ממתינים</span>${
+              stats.totals?.interviewsAwaitingResult
+                ? `<div style="font-size: 11px; color: #92400e; font-weight: normal; margin-top: 2px;">(${stats.totals.interviewsAwaitingResult} ממתינים לתוצאה)</div>`
+                : ''
+            }`,
+            metric: stats.pendingInterviews,
+            accentColor: '#7c3aed',
+            rowBg: '#faf5ff',
+          } satisfies TableRowSpec,
+        ]
+      : []),
     {
       icon: '🎉',
       title: 'גוייסו (התקבלו לעבודה)',
@@ -791,6 +913,7 @@ function buildStatsSectionHtml(stats: StatusDigestStats): string {
     stats.uploaded,
     ...(stats.sentToEmployers ? [stats.sentToEmployers] : []),
     stats.inProcess,
+    ...(stats.pendingInterviews ? [stats.pendingInterviews] : []),
     stats.hired,
     ...(stats.droppedFromHired ? [stats.droppedFromHired] : []),
     stats.rejected,
@@ -836,6 +959,15 @@ function buildStatsSectionHtml(stats: StatusDigestStats): string {
       </table>
       <div style="margin-top: 12px; padding: 12px 16px; background: #f8fafc; border-radius: 8px; border: 1px solid #e2e8f0; font-size: 13px; color: #334155; line-height: 1.8;">
         <div><strong>כרגע בתהליך פעיל:</strong> ${stats.activeInProcessTotal} מועמדים (מתוכם נכנסו היום לתהליך: <strong>${stats.inProcess.today}</strong>)</div>
+        ${
+          stats.pendingInterviews || stats.totals?.pendingInterviewsTotal !== undefined
+            ? `<div><strong>ראיונות עבודה שממתינים:</strong> ${stats.totals?.pendingInterviewsTotal ?? stats.pendingInterviews?.today ?? 0} ראיונות (מתוכם להיום: <strong>${stats.pendingInterviews?.today ?? 0}</strong>${
+                stats.totals?.interviewsAwaitingResult
+                  ? `, ממתינים לעדכון תוצאה: <strong>${stats.totals.interviewsAwaitingResult}</strong>`
+                  : ''
+              })</div>`
+            : ''
+        }
         ${typeof stats.hiredAndDroppedThisMonth === 'number' ? `<div><strong>גוייסו החודש וירדו מגיוס:</strong> ${stats.hiredAndDroppedThisMonth} מועמדים</div>` : ''}
         <div><strong>📈 בעלייה מול חודש קודם:</strong> ${rising.length > 0 ? escapeHtml(rising.join(', ')) : 'אין'}</div>
         <div><strong>📉 בירידה מול חודש קודם:</strong> ${falling.length > 0 ? escapeHtml(falling.join(', ')) : 'אין'}</div>
@@ -851,6 +983,7 @@ export async function sendCandidateStatusDigestEmail({
   uploadedToday = [],
   sentToday = [],
   inProcessCandidates = [],
+  pendingInterviews = [],
   windowLabel,
   reportTimeLabel,
   stats,
@@ -863,6 +996,7 @@ export async function sendCandidateStatusDigestEmail({
   uploadedToday?: StatusDigestUploadedEntry[]
   sentToday?: StatusDigestEntry[]
   inProcessCandidates?: StatusDigestInProcessEntry[]
+  pendingInterviews?: StatusDigestInterviewEntry[]
   windowLabel: string
   reportTimeLabel?: string
   stats?: StatusDigestStats
@@ -874,6 +1008,7 @@ export async function sendCandidateStatusDigestEmail({
     (stats.uploaded.today > 0 ||
       (stats.sentToEmployers?.today ?? 0) > 0 ||
       stats.inProcess.today > 0 ||
+      (stats.pendingInterviews?.today ?? 0) > 0 ||
       stats.hired.today > 0 ||
       (stats.droppedFromHired?.today ?? 0) > 0 ||
       stats.rejected.today > 0)
@@ -881,7 +1016,8 @@ export async function sendCandidateStatusDigestEmail({
   const ilParts = getIsraelDateParts(now)
   const ilDayOfWeek = new Date(Date.UTC(ilParts.year, ilParts.month - 1, ilParts.day)).getUTCDay()
   const isIsraeliWorkday = ilDayOfWeek >= 0 && ilDayOfWeek <= 4
-  const hasWorkdayPipeline = isIsraeliWorkday && inProcessCandidates.length > 0
+  const hasWorkdayPipeline =
+    isIsraeliWorkday && (inProcessCandidates.length > 0 || pendingInterviews.length > 0)
 
   if (
     !forceSend &&
@@ -890,6 +1026,7 @@ export async function sendCandidateStatusDigestEmail({
     droppedFromHired.length === 0 &&
     uploadedToday.length === 0 &&
     sentToday.length === 0 &&
+    pendingInterviews.length === 0 &&
     !hasTodayActivity &&
     !hasWorkdayPipeline
   ) {
@@ -1033,6 +1170,34 @@ export async function sendCandidateStatusDigestEmail({
         `
         : ''
 
+    const todayInterviewsCount = pendingInterviews.filter((iv) => iv.interviewState === 'today').length
+    const awaitingInterviewsCount = pendingInterviews.filter((iv) => iv.interviewState === 'awaiting_result').length
+    const pendingInterviewsSection =
+      pendingInterviews.length > 0
+        ? `
+          <div style="margin-top: 24px;">
+            <h2 style="margin: 0 0 10px 0; font-size: 17px; color: #6d28d9;">
+              📅 ראיונות עבודה שממתינים (${pendingInterviews.length} בכללי${todayInterviewsCount > 0 ? ` | ${todayInterviewsCount} היום` : ''}${awaitingInterviewsCount > 0 ? ` | ${awaitingInterviewsCount} ממתינים לתוצאה` : ''})
+            </h2>
+            <table style="width: 100%; border-collapse: collapse; border: 1px solid #d8b4fe; border-radius: 8px; overflow: hidden;">
+              <thead>
+                <tr style="background: #f5f3ff;">
+                  <th style="padding: 10px 12px; text-align: right; color: #5b21b6; font-size: 13px;">שם מועמד</th>
+                  <th style="padding: 10px 12px; text-align: right; color: #5b21b6; font-size: 13px;">טלפון</th>
+                  <th style="padding: 10px 12px; text-align: right; color: #5b21b6; font-size: 13px;">משרה / מעסיק</th>
+                  <th style="padding: 10px 12px; text-align: right; color: #5b21b6; font-size: 13px;">סוג / מיקום</th>
+                  <th style="padding: 10px 12px; text-align: center; color: #5b21b6; font-size: 13px;">מועד ראיון</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${buildPendingInterviewsRowsHtml(pendingInterviews, baseUrl)}
+              </tbody>
+            </table>
+            ${moreRowNote(pendingInterviews.length, 'interviews')}
+          </div>
+        `
+        : ''
+
     const enteredTodayCount = inProcessCandidates.filter((c) => c.enteredToday).length
     const inProcessSection =
       inProcessCandidates.length > 0
@@ -1090,6 +1255,7 @@ export async function sendCandidateStatusDigestEmail({
           <div style="padding: 24px 26px;">
             ${topSummaryHtml}
             ${stats ? buildStatsSectionHtml(stats) : ''}
+            ${pendingInterviewsSection}
             ${uploadedSection}
             ${sentSection}
             ${hiredSection}
@@ -1108,8 +1274,9 @@ export async function sendCandidateStatusDigestEmail({
       </html>
     `
 
+    const pendingTotalForSubject = stats?.totals?.pendingInterviewsTotal ?? pendingInterviews.length
     const subject = stats
-      ? `📊 סיכום מועמדים${reportTimeLabel ? ` (${reportTimeLabel})` : ''} | הועלו: ${stats.uploaded.today} | נשלחו: ${stats.sentToEmployers?.today ?? 0} | בתהליך: ${stats.inProcess.today}/${stats.activeInProcessTotal} | גוייסו: ${stats.hired.today} | לא התקבלו: ${stats.rejected.today}`
+      ? `📊 סיכום מועמדים${reportTimeLabel ? ` (${reportTimeLabel})` : ''} | הועלו: ${stats.uploaded.today} | נשלחו: ${stats.sentToEmployers?.today ?? 0} | בתהליך: ${stats.inProcess.today}/${stats.activeInProcessTotal} | ראיונות: ${pendingTotalForSubject} | גוייסו: ${stats.hired.today} | לא התקבלו: ${stats.rejected.today}`
       : `📊 דוח ${reportTimeLabel ? `${reportTimeLabel} ` : ''}- התקבלו (${hired.length}) / לא התקבלו (${rejected.length})`
 
     await sendEmail({

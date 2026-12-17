@@ -12,7 +12,7 @@ import { buildClientOutreachEmailHtml, isValidEmail, maskEmail } from './client-
 import { buildUnsubscribeUrl } from './client-outreach-unsubscribe'
 import { sendViaGmailApi } from './gmail-send'
 import { getOutreachAutomationSettings } from './client-outreach-settings'
-import { evaluateLeadRelevance } from './client-lead-filter'
+import { emailOutreachPriority, evaluateLeadRelevance } from './client-lead-filter'
 
 export const DEFAULT_DAILY_START_HOUR = 8
 export const DEFAULT_DAILY_END_HOUR = 19
@@ -465,32 +465,41 @@ export async function processDueClientEmailOutreachQueue(now: Date = new Date())
     return { ...idle, skippedReason: 'waiting for interval' }
   }
 
-  const dueItems = await prisma.clientEmailOutreachQueueItem.findMany({
-    where: { status: 'QUEUED', scheduledAt: { lte: now } },
-    orderBy: { scheduledAt: 'asc' },
-    take: 1,
-    select: { id: true },
-  })
-
-  if (dueItems.length === 0) {
-    return idle
-  }
-
-  const dueIds = dueItems.map((item) => item.id)
-  await prisma.clientEmailOutreachQueueItem.updateMany({
-    where: { id: { in: dueIds }, status: 'QUEUED' },
-    data: { status: 'PROCESSING' },
-  })
-  const claimedItems = await prisma.clientEmailOutreachQueueItem.findMany({
-    where: { id: { in: dueIds }, status: 'PROCESSING' },
-    orderBy: { scheduledAt: 'asc' },
-  })
-
+  let processed = 0
   let sent = 0
   let failed = 0
   let skipped = 0
+  const MAX_SKIPS_PER_TICK = 25
 
-  for (const item of claimedItems) {
+  for (let attempt = 0; attempt < MAX_SKIPS_PER_TICK; attempt++) {
+    // בניסיון הראשון לוקחים רק פריט שהגיע זמנו; אם דילגנו על פריט של ה-slot הנוכחי,
+    // לוקחים מיד את הפריט הבא בתור כדי שפריטים מסוננים לא יבזבזו חלונות זמן של 4 דקות.
+    const nextCandidate = await prisma.clientEmailOutreachQueueItem.findFirst({
+      where: attempt === 0 ? { status: 'QUEUED', scheduledAt: { lte: now } } : { status: 'QUEUED' },
+      orderBy: [{ scheduledAt: 'asc' }, { id: 'asc' }],
+      select: { id: true },
+    })
+
+    if (!nextCandidate) {
+      break
+    }
+
+    const claimed = await prisma.clientEmailOutreachQueueItem.updateMany({
+      where: { id: nextCandidate.id, status: 'QUEUED' },
+      data: { status: 'PROCESSING' },
+    })
+    if (claimed.count === 0) {
+      continue
+    }
+
+    const item = await prisma.clientEmailOutreachQueueItem.findUnique({
+      where: { id: nextCandidate.id },
+    })
+    if (!item || item.status !== 'PROCESSING') {
+      continue
+    }
+
+    processed += 1
     const result = await sendOneQueuedEmail(item)
 
     if (result.status === 'sent') {
@@ -499,6 +508,7 @@ export async function processDueClientEmailOutreachQueue(now: Date = new Date())
         data: { status: 'SENT', sentAt: new Date() },
       })
       sent += 1
+      break
     } else if (result.status === 'skipped') {
       await prisma.clientEmailOutreachQueueItem.update({
         where: { id: item.id },
@@ -511,22 +521,109 @@ export async function processDueClientEmailOutreachQueue(now: Date = new Date())
         data: { status: 'FAILED', errorReason: result.reason, sentAt: new Date() },
       })
       failed += 1
+      break
     }
   }
 
-  return { processed: claimedItems.length, sent, failed, skipped }
+  return { processed, sent, failed, skipped }
 }
 
-/** מתזמן מחדש את כל המיילים שעדיין ממתינים בתור (QUEUED) לפי הקצב והתקרה העדכניים. */
+/**
+ * מתזמן מחדש את כל המיילים שעדיין ממתינים בתור (QUEUED) לפי הקצב והתקרה העדכניים:
+ * מסיר מהתור לידים שכבר נשלחו או לא רלוונטיים, וממיין כך שכל אנשי ה-HR/גיוס יהיו ראשונים.
+ */
 export async function rescheduleQueuedClientEmails(now: Date = new Date()) {
   const queuedItems = await prisma.clientEmailOutreachQueueItem.findMany({
     where: { status: 'QUEUED' },
     orderBy: [{ scheduledAt: 'asc' }, { id: 'asc' }],
-    select: { id: true },
+    select: { id: true, targetEmail: true, targetName: true, scheduledAt: true },
   })
   if (queuedItems.length === 0) {
-    return { rescheduled: 0, firstScheduledAt: null, lastScheduledAt: null }
+    return { rescheduled: 0, skipped: 0, firstScheduledAt: null, lastScheduledAt: null }
   }
+
+  const emails = [...new Set(queuedItems.map((q) => q.targetEmail.toLowerCase()))]
+  const matchingLeads = await prisma.clientLead.findMany({
+    where: { email: { in: emails } },
+    select: { id: true, name: true, email: true, jobType: true, notes: true, status: true, emailSentAt: true },
+  })
+  const leadByEmail = new Map(
+    matchingLeads.filter((l) => l.email).map((l) => [l.email!.toLowerCase(), l])
+  )
+
+  const eligible: Array<{ id: string; priority: number; origOrder: number }> = []
+  const toSkip: Array<{ id: string; reason: string; leadId?: string; leadNotes?: string | null }> = []
+
+  queuedItems.forEach((item, index) => {
+    const email = item.targetEmail.toLowerCase()
+    const lead = leadByEmail.get(email)
+
+    if (lead?.status === 'not_relevant') {
+      toSkip.push({ id: item.id, reason: 'ליד מסומן כלא רלוונטי' })
+      return
+    }
+    if (lead?.emailSentAt) {
+      toSkip.push({ id: item.id, reason: 'הליד כבר קיבל מייל פנייה' })
+      return
+    }
+
+    const rel = evaluateLeadRelevance({
+      name: lead?.name || item.targetName,
+      email,
+      jobType: lead?.jobType,
+      notes: lead?.notes,
+    })
+    if (!rel.relevant) {
+      toSkip.push({
+        id: item.id,
+        reason: `סונן אוטומטית: ${rel.reason || 'לא רלוונטי'}`,
+        leadId: lead?.id,
+        leadNotes: lead?.notes,
+      })
+      return
+    }
+
+    eligible.push({
+      id: item.id,
+      priority: emailOutreachPriority(rel),
+      origOrder: index,
+    })
+  })
+
+  if (toSkip.length > 0) {
+    await Promise.all(
+      toSkip.map((entry) =>
+        prisma.clientEmailOutreachQueueItem.update({
+          where: { id: entry.id },
+          data: { status: 'SKIPPED', errorReason: entry.reason, sentAt: now },
+        })
+      )
+    )
+    const leadUpdates = toSkip.filter((entry) => entry.leadId)
+    if (leadUpdates.length > 0) {
+      await Promise.all(
+        leadUpdates.map((entry) => {
+          const updatedNotes = entry.leadNotes
+            ? entry.leadNotes.includes(entry.reason)
+              ? entry.leadNotes
+              : `${entry.leadNotes}\n${entry.reason}`
+            : entry.reason
+          return prisma.clientLead
+            .update({
+              where: { id: entry.leadId! },
+              data: { status: 'not_relevant', autoCallEnabled: false, notes: updatedNotes },
+            })
+            .catch(() => {})
+        })
+      )
+    }
+  }
+
+  if (eligible.length === 0) {
+    return { rescheduled: 0, skipped: toSkip.length, firstScheduledAt: null, lastScheduledAt: null }
+  }
+
+  eligible.sort((a, b) => a.priority - b.priority || a.origOrder - b.origOrder)
 
   const dayStart = startOfIsraelDay(now)
   const dayEnd = new Date(dayStart.getTime() + 36 * 60 * 60 * 1000)
@@ -540,9 +637,9 @@ export async function rescheduleQueuedClientEmails(now: Date = new Date()) {
     },
   })
 
-  const schedule = computeWorkBreakSchedule(queuedItems.length, now, { usedOnFirstDay })
+  const schedule = computeWorkBreakSchedule(eligible.length, now, { usedOnFirstDay })
   await Promise.all(
-    queuedItems.map((item, i) =>
+    eligible.map((item, i) =>
       prisma.clientEmailOutreachQueueItem.update({
         where: { id: item.id },
         data: { scheduledAt: schedule[i] },
@@ -551,7 +648,8 @@ export async function rescheduleQueuedClientEmails(now: Date = new Date()) {
   )
 
   return {
-    rescheduled: queuedItems.length,
+    rescheduled: eligible.length,
+    skipped: toSkip.length,
     firstScheduledAt: schedule[0] ?? null,
     lastScheduledAt: schedule[schedule.length - 1] ?? null,
   }

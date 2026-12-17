@@ -1,19 +1,22 @@
 import { Prisma } from '@prisma/client'
 import { prisma } from './prisma'
-import { getIsraelDateParts } from './candidate-hired-dates'
+import { getIsraelDateParts, israelWallTimeToUtc } from './candidate-hired-dates'
 import {
   CANDIDATE_ENDED_WHERE,
   CANDIDATE_HIRED_WHERE,
   CANDIDATE_IN_PROCESS_WHERE,
   CANDIDATE_REJECTED_WHERE,
+  getCandidateCanonicalStatus,
 } from './candidate-status'
 import {
   computeDigestMetric,
   getStatusDigestPeriodBounds,
   getStatusDigestWindow,
   sendCandidateStatusDigestEmail,
+  type DigestMetricComparison,
   type StatusDigestEntry,
   type StatusDigestInProcessEntry,
+  type StatusDigestInterviewEntry,
   type StatusDigestStats,
   type StatusDigestUploadedEntry,
 } from './process-notifications'
@@ -873,6 +876,291 @@ export async function collectUploadedToday(
   }))
 }
 
+function israelDayKey(date: Date): string {
+  const p = getIsraelDateParts(date)
+  return `${p.year}-${pad2(p.month)}-${pad2(p.day)}`
+}
+
+export async function collectPendingInterviews(now: Date = new Date()): Promise<{
+  pendingInterviews: StatusDigestInterviewEntry[]
+  metric: DigestMetricComparison
+  pendingInterviewsTotal: number
+  interviewsAwaitingResult: number
+}> {
+  const { todayStart, monthStart, prevMonthStart, prevMonthSamePoint } =
+    getStatusDigestPeriodBounds(now)
+  const ilNow = getIsraelDateParts(now)
+  const nextDayUtc = new Date(Date.UTC(ilNow.year, ilNow.month - 1, ilNow.day) + 86_400_000)
+  const tomorrowStart = israelWallTimeToUtc(
+    nextDayUtc.getUTCFullYear(),
+    nextDayUtc.getUTCMonth() + 1,
+    nextDayUtc.getUTCDate(),
+    0,
+    0
+  )
+  const nextMonth = ilNow.month === 12 ? 1 : ilNow.month + 1
+  const nextMonthYear = ilNow.month === 12 ? ilNow.year + 1 : ilNow.year
+  const nextMonthStart = israelWallTimeToUtc(nextMonthYear, nextMonth, 1, 0, 0)
+  const lookbackStart = new Date(todayStart.getTime() - 30 * 86_400_000)
+  const prevMonthCompareEnd = new Date(
+    Math.min(monthStart.getTime(), prevMonthSamePoint.getTime() + 86_400_000)
+  )
+
+  const [
+    scheduledInterviewRows,
+    candidateInterviewRows,
+    monthInterviewRows,
+    prevMonthInterviewRows,
+    monthCandidateInterviewRows,
+    prevMonthCandidateInterviewRows,
+  ] = await Promise.all([
+    prisma.interview?.findMany
+      ? prisma.interview.findMany({
+          where: {
+            status: 'SCHEDULED',
+            scheduledAt: { gte: lookbackStart },
+          },
+          include: {
+            candidate: {
+              select: {
+                id: true,
+                name: true,
+                phone: true,
+                hiredAt: true,
+                employmentStatus: true,
+                inProcessPositionId: true,
+                applications: { select: { status: true } },
+              },
+            },
+            position: {
+              select: {
+                id: true,
+                title: true,
+                employer: { select: { name: true } },
+              },
+            },
+          },
+          orderBy: { scheduledAt: 'asc' },
+        })
+      : Promise.resolve([]),
+    prisma.candidate?.findMany
+      ? prisma.candidate.findMany({
+          where: {
+            interviewDate: { gte: lookbackStart, not: null },
+            hiredAt: null,
+            OR: [
+              { employmentStatus: null },
+              { employmentStatus: { notIn: ['EMPLOYED', 'REJECTED', 'ENDED'] } },
+            ],
+          },
+          select: {
+            id: true,
+            name: true,
+            phone: true,
+            hiredAt: true,
+            employmentStatus: true,
+            inProcessPositionId: true,
+            interviewDate: true,
+            inProcessPosition: {
+              select: {
+                title: true,
+                employer: { select: { name: true } },
+              },
+            },
+            applications: {
+              orderBy: { updatedAt: 'desc' },
+              take: 3,
+              select: {
+                status: true,
+                position: {
+                  select: {
+                    title: true,
+                    employer: { select: { name: true } },
+                  },
+                },
+              },
+            },
+          },
+          orderBy: { interviewDate: 'asc' },
+        })
+      : Promise.resolve([]),
+    prisma.interview?.findMany
+      ? prisma.interview.findMany({
+          where: {
+            status: { not: 'CANCELLED' },
+            scheduledAt: { gte: monthStart, lt: nextMonthStart },
+          },
+          select: { candidateId: true, scheduledAt: true },
+        })
+      : Promise.resolve([]),
+    prisma.interview?.findMany
+      ? prisma.interview.findMany({
+          where: {
+            status: { not: 'CANCELLED' },
+            OR: [
+              { scheduledAt: { gte: prevMonthStart, lt: prevMonthCompareEnd } },
+              {
+                scheduledAt: { gte: prevMonthStart, lt: monthStart },
+                createdAt: { lte: prevMonthSamePoint },
+              },
+            ],
+          },
+          select: { candidateId: true, scheduledAt: true },
+        })
+      : Promise.resolve([]),
+    prisma.candidate?.findMany
+      ? prisma.candidate.findMany({
+          where: {
+            interviewDate: { gte: monthStart, lt: nextMonthStart, not: null },
+          },
+          select: { id: true, interviewDate: true },
+        })
+      : Promise.resolve([]),
+    prisma.candidate?.findMany
+      ? prisma.candidate.findMany({
+          where: {
+            interviewDate: { gte: prevMonthStart, lt: prevMonthCompareEnd, not: null },
+          },
+          select: { id: true, interviewDate: true },
+        })
+      : Promise.resolve([]),
+  ])
+
+  const entriesMap = new Map<string, StatusDigestInterviewEntry>()
+  const seenCandidateDays = new Set<string>()
+
+  const classifyState = (scheduledAt: Date): StatusDigestInterviewEntry['interviewState'] => {
+    if (scheduledAt >= todayStart && scheduledAt < tomorrowStart) return 'today'
+    if (scheduledAt >= tomorrowStart) return 'upcoming'
+    return 'awaiting_result'
+  }
+
+  for (const iv of scheduledInterviewRows || []) {
+    if (!iv.candidate) continue
+    const canonical = getCandidateCanonicalStatus(iv.candidate)
+    if (canonical === 'hired' || canonical === 'rejected' || canonical === 'ended') continue
+
+    const dayKey = `${iv.candidate.id}:${israelDayKey(iv.scheduledAt)}`
+    const uniqueKey = `${dayKey}:${iv.position?.id || iv.id}`
+    seenCandidateDays.add(dayKey)
+
+    entriesMap.set(uniqueKey, {
+      candidateId: iv.candidate.id,
+      candidateName: iv.candidate.name,
+      phone: iv.candidate.phone ?? null,
+      positionTitle: iv.position?.title ?? null,
+      employerName: iv.position?.employer?.name ?? null,
+      interviewType: iv.type ?? null,
+      location: iv.location ?? null,
+      scheduledAt: iv.scheduledAt,
+      interviewState: classifyState(iv.scheduledAt),
+    })
+  }
+
+  for (const c of candidateInterviewRows || []) {
+    if (!c.interviewDate) continue
+    const canonical = getCandidateCanonicalStatus(c)
+    if (canonical === 'hired' || canonical === 'rejected' || canonical === 'ended') continue
+
+    const dayKey = `${c.id}:${israelDayKey(c.interviewDate)}`
+    if (seenCandidateDays.has(dayKey)) continue
+    seenCandidateDays.add(dayKey)
+
+    const fallbackApp = c.applications?.find(
+      (a) => a.status !== 'REJECTED' && a.status !== 'WITHDRAWN'
+    )
+    const positionTitle = c.inProcessPosition?.title || fallbackApp?.position?.title || null
+    const employerName =
+      c.inProcessPosition?.employer?.name || fallbackApp?.position?.employer?.name || null
+
+    entriesMap.set(dayKey, {
+      candidateId: c.id,
+      candidateName: c.name,
+      phone: c.phone ?? null,
+      positionTitle,
+      employerName,
+      interviewType: null,
+      location: null,
+      scheduledAt: c.interviewDate,
+      interviewState: classifyState(c.interviewDate),
+    })
+  }
+
+  const stateRank: Record<StatusDigestInterviewEntry['interviewState'], number> = {
+    today: 0,
+    upcoming: 1,
+    awaiting_result: 2,
+  }
+
+  const pendingInterviews = [...entriesMap.values()].sort((a, b) => {
+    if (stateRank[a.interviewState] !== stateRank[b.interviewState]) {
+      return stateRank[a.interviewState] - stateRank[b.interviewState]
+    }
+    if (a.interviewState === 'awaiting_result') {
+      return b.scheduledAt.getTime() - a.scheduledAt.getTime()
+    }
+    return a.scheduledAt.getTime() - b.scheduledAt.getTime()
+  })
+
+  const todayKeys = new Set<string>()
+  const monthKeys = new Set<string>()
+  const prevMonthKeys = new Set<string>()
+
+  for (const entry of pendingInterviews) {
+    const key = `${entry.candidateId}:${israelDayKey(entry.scheduledAt)}`
+    if (entry.interviewState === 'today') {
+      todayKeys.add(key)
+    }
+    if (entry.scheduledAt >= monthStart && entry.scheduledAt < nextMonthStart) {
+      monthKeys.add(key)
+    }
+  }
+
+  for (const row of monthInterviewRows || []) {
+    if (!row.candidateId || !row.scheduledAt) continue
+    const key = `${row.candidateId}:${israelDayKey(row.scheduledAt)}`
+    monthKeys.add(key)
+    if (row.scheduledAt >= todayStart && row.scheduledAt < tomorrowStart) {
+      todayKeys.add(key)
+    }
+  }
+
+  for (const row of monthCandidateInterviewRows || []) {
+    if (!row.id || !row.interviewDate) continue
+    const key = `${row.id}:${israelDayKey(row.interviewDate)}`
+    monthKeys.add(key)
+    if (row.interviewDate >= todayStart && row.interviewDate < tomorrowStart) {
+      todayKeys.add(key)
+    }
+  }
+
+  for (const row of prevMonthInterviewRows || []) {
+    if (!row.candidateId || !row.scheduledAt) continue
+    prevMonthKeys.add(`${row.candidateId}:${israelDayKey(row.scheduledAt)}`)
+  }
+
+  for (const row of prevMonthCandidateInterviewRows || []) {
+    if (!row.id || !row.interviewDate) continue
+    prevMonthKeys.add(`${row.id}:${israelDayKey(row.interviewDate)}`)
+  }
+
+  const interviewsAwaitingResult = pendingInterviews.filter(
+    (iv) => iv.interviewState === 'awaiting_result'
+  ).length
+
+  return {
+    pendingInterviews,
+    metric: computeDigestMetric(
+      'ראיונות עבודה שממתינים',
+      todayKeys.size,
+      monthKeys.size,
+      prevMonthKeys.size
+    ),
+    pendingInterviewsTotal: pendingInterviews.length,
+    interviewsAwaitingResult,
+  }
+}
+
 export async function runCandidateStatusDigest(
   now: Date = new Date(),
   options?: { forceSend?: boolean }
@@ -912,6 +1200,7 @@ export async function runCandidateStatusDigest(
   let uploadedToday: StatusDigestUploadedEntry[] = []
   let sentToday: StatusDigestEntry[] = []
   let inProcessCandidates: StatusDigestInProcessEntry[] = []
+  let pendingInterviews: StatusDigestInterviewEntry[] = []
   let stats: StatusDigestStats
 
   try {
@@ -921,13 +1210,20 @@ export async function runCandidateStatusDigest(
       collectStatusDigestStats(now),
       collectUploadedToday(now, since),
     ])
+    const interviewsResult = await collectPendingInterviews(now)
     hired = entriesResult.hired
     rejected = entriesResult.rejected
     droppedFromHired = entriesResult.droppedFromHired
     uploadedToday = uploadedRows
     sentToday = dailyResult.sentToday
     inProcessCandidates = dailyResult.inProcessCandidates
+    pendingInterviews = interviewsResult.pendingInterviews
     stats = computedStats
+    stats.pendingInterviews = interviewsResult.metric
+    if (stats.totals) {
+      stats.totals.pendingInterviewsTotal = interviewsResult.pendingInterviewsTotal
+      stats.totals.interviewsAwaitingResult = interviewsResult.interviewsAwaitingResult
+    }
 
     if (uploadedToday.length > stats.uploaded.today) {
       stats.uploaded = computeDigestMetric(
@@ -973,6 +1269,7 @@ export async function runCandidateStatusDigest(
       uploadedToday,
       sentToday,
       inProcessCandidates,
+      pendingInterviews,
       windowLabel,
       reportTimeLabel,
       stats,
@@ -1001,6 +1298,7 @@ export async function runCandidateStatusDigest(
     droppedFromHiredCount: droppedFromHired.length,
     sentTodayCount: sentToday.length,
     inProcessCount: inProcessCandidates.length,
+    pendingInterviewsCount: pendingInterviews.length,
     stats,
     ...sendResult,
   }

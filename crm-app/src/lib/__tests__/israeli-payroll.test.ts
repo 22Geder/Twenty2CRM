@@ -15,6 +15,7 @@ import {
   buildPayrollSummaryFromRows,
 } from '@/lib/payroll-timesheet-parser'
 import { parseAttendancePdfText } from '@/lib/payroll-pdf-parser'
+import { createEmptyForm101Data, evaluateForm101, extractForm101FromPdfText } from '@/lib/form-101'
 
 describe('Israeli Payroll Engine 2026', () => {
   it('מחשב משמרת יום רגילה ונוספות 125% ו-150% בשבוע עבודה 5 ימים', () => {
@@ -248,5 +249,76 @@ describe('Israeli Payroll Engine 2026', () => {
     // שורה 2: 17:50 -> 05:55 (משמרת חצי יום חצי לילה)
     expect(parsed.employees[0].shifts[1].startTime).toBe('17:50')
     expect(parsed.employees[0].shifts[1].endTime).toBe('05:55')
+  })
+
+  it('מציג תעריפי 125% (50×1.25=62.5) ו-150% (50×1.5=75) במדויק', () => {
+    const res = calculateEmployeePayroll(
+      {
+        dayRegularHours: 10,
+        dayOvertime125Hours: 2,
+        dayOvertime150Hours: 1,
+        nightRegularHours: 0,
+        nightOvertime125Hours: 0,
+        nightOvertime150Hours: 0,
+        shabbatHours: 0,
+      },
+      {
+        ...DEFAULT_PAYROLL_SETTINGS,
+        hourlyRate: 50,
+        includeIncomeTax: false,
+        includeNationalInsurance: false,
+        includePension: false,
+      },
+    )
+    expect(res.rates.day125Rate).toBe(62.5)
+    expect(res.rates.day150Rate).toBe(75)
+    expect(res.earnings.dayOvertime125Pay).toBe(125)
+    expect(res.earnings.dayOvertime150Pay).toBe(75)
+  })
+
+  it('מחשב נקודות זיכוי מטופס 101 לפי מדריכי רשות המסים 2026', () => {
+    const form = createEmptyForm101Data()
+    form.firstName = 'דנה'
+    form.lastName = 'לוי'
+    form.idNumber = '123456789'
+    form.gender = 'female' // 2.25 + 0.5 = 2.75
+    form.birthDate = '1992-05-10'
+    form.phone = '0501234567'
+    form.address = 'הרצל 10 אשדוד'
+    form.section8.singleParent = true // +1.0
+    form.section8.academicDegree = 'bachelor' // +1.0
+    form.children = [
+      { name: 'ילד א', birthDate: '2024-03-01', inCustody: true, receivesChildAllowance: true }, // גיל 2 -> 4.5
+      { name: 'ילד ב', birthDate: '2018-06-01', inCustody: true, receivesChildAllowance: true }, // גיל 8 -> 2.0
+    ]
+
+    const ev = evaluateForm101(form)
+    // 2.25 + 0.5 + 1.0 + 1.0 + 4.5 + 2.0 = 11.25
+    expect(ev.totalCreditPoints).toBe(11.25)
+    expect(ev.completenessStatus).toBe('COMPLETE')
+    expect(ev.missingFields.length).toBe(0)
+  })
+
+  it('מחלץ ת.ז, אימייל, טלפון, תאריך לידה וקופת חולים מטקסט של טופס 101', () => {
+    const sample101Text = `
+שנת המס
+2026
+9 5 1 7 4 8 2 9 2
+2 1 2 9 5 0 6 6 1
+0546181970
+mish5025977@gmail.com
+1 4 0 7 2 0 0 2
+0 1 0 1 2 0 2 6
+כללית
+`
+    const extracted = extractForm101FromPdfText(sample101Text)
+    expect(extracted.taxYear).toBe(2026)
+    expect(extracted.idNumber).toBe('212950661')
+    expect(extracted.employerDeductionsFile).toBe('951748292')
+    expect(extracted.phone).toBe('0546181970')
+    expect(extracted.email).toBe('mish5025977@gmail.com')
+    expect(extracted.birthDate).toBe('2002-07-14')
+    expect(extracted.startDate).toBe('2026-01-01')
+    expect(extracted.healthFund).toBe('כללית')
   })
 })

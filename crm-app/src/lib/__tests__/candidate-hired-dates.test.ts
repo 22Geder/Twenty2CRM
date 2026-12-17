@@ -41,10 +41,22 @@ describe('monthly year-month helpers', () => {
     expect(isInYearMonth('2026-09-01T21:30:00.000Z', '2026-09')).toBe(true)
   })
 
-  it('כולל מועמד בסטטוס חודשי לפי העלאה או קבלה', () => {
+  it('כולל מועמד בסטטוס חודשי לפי העלאה או קבלה או תאריך ראיון', () => {
     expect(isMonthlyStatusCandidate({
       createdAt: '2026-08-20T10:00:00.000Z',
       hiredAt: '2026-09-05T08:00:00.000Z',
+    }, '2026-09')).toBe(true)
+
+    expect(isMonthlyStatusCandidate({
+      createdAt: '2026-08-20T10:00:00.000Z',
+      hiredAt: null,
+      interviewDate: '2026-09-10T09:00:00.000Z',
+    }, '2026-09')).toBe(true)
+
+    expect(isMonthlyStatusCandidate({
+      createdAt: '2026-08-20T10:00:00.000Z',
+      hiredAt: null,
+      interviews: [{ scheduledAt: '2026-09-12T11:00:00.000Z', status: 'SCHEDULED' }],
     }, '2026-09')).toBe(true)
 
     expect(isMonthlyStatusCandidate({

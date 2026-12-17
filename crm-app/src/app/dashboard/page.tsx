@@ -3,8 +3,9 @@ import { getServerSession } from "next-auth"
 import { authOptions } from "@/app/api/auth/[...nextauth]/route"
 import { prisma } from "@/lib/prisma"
 import Link from "next/link"
-import { Info, ChevronLeft, Bell, Send, AlertTriangle, Clock, UserCheck, CheckCircle, Users, LayoutGrid, TrendingUp, Target, Upload, Loader2, Mail, PhoneCall, Handshake } from "lucide-react"
+import { Info, ChevronLeft, Bell, Send, AlertTriangle, Clock, UserCheck, CheckCircle, Users, LayoutGrid, TrendingUp, Target, Upload, Loader2, Mail, PhoneCall, Handshake, Calendar } from "lucide-react"
 import { getClientOutreachStats } from "@/lib/client-outreach-stats"
+import { collectPendingInterviews } from "@/lib/status-digest"
 import { DashboardRefresher } from "@/components/dashboard-refresher"
 import { UrgentCandidatesAlert } from "@/components/urgent-candidates-alert"
 import { DashboardTabs } from "@/components/dashboard-tabs"
@@ -339,15 +340,16 @@ export default async function CiviDashboardPage() {
   })
 
   const [
-    stats, recentPositions, upcomingTasks, candidateSources,
+    stats, recentPositions, pendingInterviewsData, candidateSources,
     inProcessCandidates, rejectedCandidates, hiredCandidates, untreatedInProcess,
     recruiterStats, outreachStats,
   ] = await Promise.all([
-    getDashboardStats(), getRecentPositions(), getUpcomingTasks(), getCandidateSources(),
+    getDashboardStats(), getRecentPositions(), collectPendingInterviews(), getCandidateSources(),
     getCandidatesInProcess(), getRejectedCandidates(), getHiredCandidates(), getUntreatedInProcessCandidates(),
     getRecruiterStats(currentUserId, seeAllRecruiters),
     isAdmin ? getClientOutreachStats().catch(() => null) : Promise.resolve(null),
   ])
+  const pendingInterviews = pendingInterviewsData.pendingInterviews
 
   const stageKeys = ['NEW', 'SCREENING', 'INTERVIEW', 'OFFER'] as const
   const stageTotal = stageKeys.reduce((sum, k) => sum + (stats.statusMap[k] || 0), 0)
@@ -389,13 +391,26 @@ export default async function CiviDashboardPage() {
   const monthLabel = new Date(monthYear, monthNum - 1, 1).toLocaleDateString('he-IL', { month: 'long', year: 'numeric' })
   const monthConversion = stats.month.records > 0 ? Math.round((stats.month.hired / stats.month.records) * 100) : null
 
-  // אותם חמשת המדדים כמו בעמוד סטטוס חודשי — לחודש הנוכחי.
+  // אותם מדדים כמו בעמוד סטטוס חודשי — לחודש הנוכחי + ראיונות עבודה שממתינים.
   const kpiMetrics = [
     { href: '/dashboard/monthly-status', label: 'בצינור', value: stats.month.records, icon: Users, accent: 'text-slate-900', hint: 'בתקופה שנבחרה' },
-    { href: '/dashboard/monthly-status', label: 'התקבלו', value: stats.month.hired, icon: CheckCircle, accent: 'text-emerald-700', hint: monthConversion === null ? 'אין בסיס להמרה' : `${monthConversion}% המרה` },
-    { href: '/dashboard/monthly-status', label: 'בתהליך', value: stats.month.inProcess, icon: Clock, accent: 'text-sky-700', hint: 'ממתינים להחלטה' },
-    { href: '/dashboard/monthly-status', label: 'לא התקבלו', value: stats.month.rejected, icon: AlertTriangle, accent: 'text-rose-700', hint: 'נסגרו בלי קבלה' },
-    { href: '/dashboard/monthly-status', label: 'חדשים', value: stats.month.isNew, icon: UserCheck, accent: 'text-slate-900', hint: 'עדיין בלי סטטוס' },
+    { href: '/dashboard/monthly-status?filter=hired', label: 'התקבלו', value: stats.month.hired, icon: CheckCircle, accent: 'text-emerald-700', hint: monthConversion === null ? 'אין בסיס להמרה' : `${monthConversion}% המרה` },
+    { href: '/dashboard/monthly-status?filter=in-process', label: 'בתהליך', value: stats.month.inProcess, icon: Clock, accent: 'text-sky-700', hint: 'ממתינים להחלטה' },
+    {
+      href: '/dashboard/monthly-status?filter=interviews',
+      label: 'ראיונות ממתינים',
+      value: pendingInterviewsData.pendingInterviewsTotal,
+      icon: Calendar,
+      accent: 'text-violet-700',
+      hint:
+        pendingInterviewsData.metric.today > 0
+          ? `${pendingInterviewsData.metric.today} ראיונות היום`
+          : pendingInterviewsData.interviewsAwaitingResult > 0
+            ? `${pendingInterviewsData.interviewsAwaitingResult} ממתינים לתוצאה`
+            : 'ראיונות מתואמים',
+    },
+    { href: '/dashboard/monthly-status?filter=rejected', label: 'לא התקבלו', value: stats.month.rejected, icon: AlertTriangle, accent: 'text-rose-700', hint: 'נסגרו בלי קבלה' },
+    { href: '/dashboard/monthly-status?filter=new', label: 'חדשים', value: stats.month.isNew, icon: UserCheck, accent: 'text-slate-900', hint: 'עדיין בלי סטטוס' },
   ]
 
   return (
@@ -411,7 +426,7 @@ export default async function CiviDashboardPage() {
                 {(() => {
                   const parts: string[] = []
                   if (stats.inProcess > 0) parts.push(`${stats.inProcess} מועמדים בתהליך פעיל`)
-                  if (upcomingTasks.length > 0) parts.push(`${upcomingTasks.length} ראיונות קרובים`)
+                  if (pendingInterviews.length > 0) parts.push(`${pendingInterviews.length} ראיונות עבודה שממתינים`)
                   if (untreatedInProcess.length > 0) parts.push(`${untreatedInProcess.length} מועמדים דורשים מענה דחוף`)
                   return parts.length > 0
                     ? parts.join(' · ')
@@ -451,7 +466,7 @@ export default async function CiviDashboardPage() {
 
           overviewContent={
             <div className="space-y-4 md:space-y-5">
-              <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5" aria-label={`מדדי ${monthLabel}`}>
+              <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6" aria-label={`מדדי ${monthLabel}`}>
                 {kpiMetrics.map((m) => {
                   const Icon = m.icon
                   return (
@@ -877,33 +892,72 @@ export default async function CiviDashboardPage() {
               <div className="rounded-3xl border border-slate-200 bg-white p-5 md:p-6">
                 <div className="flex items-center justify-between mb-5">
                   <div className="flex items-center gap-2.5">
-                    <div className="grid h-8 w-8 place-items-center rounded-xl bg-slate-100">
-                      <Clock className="h-4 w-4 text-slate-600" />
+                    <div className="grid h-8 w-8 place-items-center rounded-xl bg-violet-50">
+                      <Calendar className="h-4 w-4 text-violet-700" />
                     </div>
-                    <span className="text-base font-semibold text-slate-950">פגישות וראיונות קרובים</span>
+                    <span className="text-base font-semibold text-slate-950">ראיונות עבודה שממתינים</span>
                   </div>
-                  <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-sm font-semibold tabular-nums text-slate-700">{upcomingTasks.length}</span>
+                  <span className="rounded-full bg-violet-50 px-2.5 py-0.5 text-sm font-semibold tabular-nums text-violet-700">{pendingInterviews.length}</span>
                 </div>
-                {upcomingTasks.length === 0 ? (
-                  <div className="py-6 text-center text-slate-400">אין ראיונות קרובים</div>
+                {pendingInterviews.length === 0 ? (
+                  <div className="py-6 text-center text-slate-400">אין ראיונות עבודה שממתינים כרגע</div>
                 ) : (
                   <div className="divide-y divide-slate-100">
-                    {upcomingTasks.map(task => (
-                      <div key={task.id} className="py-3 flex items-center justify-between">
-                        <span className="font-semibold text-slate-700 text-sm">{task.candidate?.name || 'לא מוגדר'}</span>
-                        <div className="flex items-center gap-3">
-                          <span className="px-2.5 py-1 bg-teal-50 text-teal-700 rounded-full text-xs font-medium">
-                            {task.status === 'SCHEDULED' ? 'מתוזמן' : task.status}
-                          </span>
-                          <span className="text-xs text-slate-500">{new Date(task.scheduledAt).toLocaleDateString('he-IL')}</span>
+                    {pendingInterviews.slice(0, 12).map((item, index) => {
+                      const posText = [item.positionTitle, item.employerName ? `(${item.employerName})` : null]
+                        .filter(Boolean)
+                        .join(' ')
+                      const badgeClass =
+                        item.interviewState === 'today'
+                          ? 'bg-violet-600 text-white'
+                          : item.interviewState === 'awaiting_result'
+                            ? 'bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-200'
+                            : 'bg-violet-50 text-violet-700 ring-1 ring-inset ring-violet-200'
+                      const badgeLabel =
+                        item.interviewState === 'today'
+                          ? 'היום'
+                          : item.interviewState === 'awaiting_result'
+                            ? 'ממתין לתוצאה'
+                            : 'מתואם'
+
+                      return (
+                        <div key={`${item.candidateId}-${index}`} className="py-3 flex flex-wrap items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <Link href={`/dashboard/candidates/${item.candidateId}`} className="font-semibold text-slate-800 hover:text-teal-700 text-sm">
+                              {item.candidateName}
+                            </Link>
+                            <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-500 mt-0.5">
+                              {posText && <span>{posText}</span>}
+                              {item.phone && <span dir="ltr">{item.phone}</span>}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2.5">
+                            <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${badgeClass}`}>
+                              {badgeLabel}
+                            </span>
+                            <span className="text-xs text-slate-600 tabular-nums">
+                              {new Date(item.scheduledAt).toLocaleString('he-IL', {
+                                timeZone: 'Asia/Jerusalem',
+                                day: '2-digit',
+                                month: '2-digit',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </span>
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      )
+                    })}
                   </div>
                 )}
-                <Link href="/dashboard/interviews" className="flex items-center gap-1 text-teal-700 text-sm mt-4 hover:underline">
-                  <ChevronLeft className="h-4 w-4" />כל הראיונות
-                </Link>
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                  <Link href="/dashboard/monthly-status?filter=interviews" className="flex items-center gap-1 text-violet-700 text-sm font-semibold hover:underline">
+                    <ChevronLeft className="h-4 w-4" />לכל הראיונות הממתינים בסטטוס גיוס
+                  </Link>
+                  <Link href="/dashboard/interviews" className="flex items-center gap-1 text-teal-700 text-sm hover:underline">
+                    <ChevronLeft className="h-4 w-4" />יומן ראיונות
+                  </Link>
+                </div>
               </div>
             </div>
           }

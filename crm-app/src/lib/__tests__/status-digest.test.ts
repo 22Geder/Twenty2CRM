@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   activityLogFindMany: vi.fn(),
   employerEmailFindMany: vi.fn(),
   employerEmailCount: vi.fn(),
+  interviewFindMany: vi.fn(),
   settingCreate: vi.fn(),
   settingDelete: vi.fn(),
   sendCrmEmail: vi.fn(),
@@ -23,6 +24,9 @@ vi.mock('../prisma', () => ({
     employerEmailHistory: {
       findMany: mocks.employerEmailFindMany,
       count: mocks.employerEmailCount,
+    },
+    interview: {
+      findMany: mocks.interviewFindMany,
     },
     clientOutreachSetting: {
       create: mocks.settingCreate,
@@ -48,6 +52,7 @@ describe('status-digest', () => {
     mocks.activityLogFindMany.mockResolvedValue([])
     mocks.employerEmailFindMany.mockResolvedValue([])
     mocks.employerEmailCount.mockResolvedValue(0)
+    mocks.interviewFindMany.mockResolvedValue([])
     mocks.settingCreate.mockResolvedValue({ key: 'status-digest:2026-12-03:15:00', value: '' })
     mocks.settingDelete.mockResolvedValue({})
   })
@@ -371,5 +376,126 @@ describe('status-digest', () => {
     expect(html).toContain('עלו היום למערכת (1)')
     expect(html).toContain('יוסי לוי')
     expect(html).toContain('נהג ג׳ • לוד')
+  })
+
+  it('מאחד ראיונות עבודה שממתינים (היום, קרובים וממתינים לתוצאה) ללא כפילויות ומסנן מועמדים שנסגרו', async () => {
+    const now = new Date('2026-12-14T10:00:00Z') // 12:00 IL (Monday)
+    const todayAfternoon = new Date('2026-12-14T13:30:00Z') // 15:30 IL today
+    const tomorrowMorning = new Date('2026-12-15T07:30:00Z') // 09:30 IL tomorrow
+    const yesterdayPast = new Date('2026-12-13T09:00:00Z')   // yesterday awaiting result
+
+    mocks.interviewFindMany
+      .mockResolvedValueOnce([
+        // 1. ראיון היום מטבלת Interview
+        {
+          id: 'iv-today',
+          type: 'ONSITE',
+          location: 'אשדוד',
+          scheduledAt: todayAfternoon,
+          candidate: {
+            id: 'cand-iv-1',
+            name: 'דנה שפירא',
+            phone: '0521112233',
+            hiredAt: null,
+            employmentStatus: 'IN_PROCESS',
+            inProcessPositionId: 'pos-1',
+            applications: [],
+          },
+          position: { id: 'pos-1', title: 'מנהלת חשבונות', employer: { name: 'סלע לוגיסטיקה' } },
+        },
+        // 2. מועמד שכבר התקבל - חייב להיות מסונן החוצה
+        {
+          id: 'iv-closed',
+          type: 'PHONE',
+          location: null,
+          scheduledAt: tomorrowMorning,
+          candidate: {
+            id: 'cand-hired',
+            name: 'כבר התקבל',
+            phone: '0500000001',
+            hiredAt: new Date('2026-12-14T08:00:00Z'),
+            employmentStatus: 'EMPLOYED',
+            inProcessPositionId: null,
+            applications: [],
+          },
+          position: { id: 'pos-2', title: 'מחסנאי', employer: { name: 'חברה ב' } },
+        },
+      ])
+      .mockResolvedValueOnce([]) // monthInterviewRows
+      .mockResolvedValueOnce([]) // prevMonthInterviewRows
+
+    mocks.candidateFindMany
+      .mockResolvedValueOnce([]) // collectStatusDigestEntries: candidates
+      .mockResolvedValueOnce([]) // collectStatusDigestEntries: droppedCandidates
+      .mockResolvedValueOnce([]) // collectDailySentAndInProcess: activeInProcessRows
+      .mockResolvedValueOnce([]) // collectStatusDigestStats: endedMonthRows
+      .mockResolvedValueOnce([]) // collectStatusDigestStats: endedPrevMonthRows
+      .mockResolvedValueOnce([]) // collectUploadedToday
+      .mockResolvedValueOnce([   // collectPendingInterviews: candidateInterviewRows
+        // כפילות באותו יום ל-cand-iv-1 -> לא ייספר פעמיים
+        {
+          id: 'cand-iv-1',
+          name: 'דנה שפירא',
+          phone: '0521112233',
+          hiredAt: null,
+          employmentStatus: 'IN_PROCESS',
+          inProcessPositionId: 'pos-1',
+          interviewDate: todayAfternoon,
+          inProcessPosition: { title: 'מנהלת חשבונות', employer: { name: 'סלע לוגיסטיקה' } },
+          applications: [],
+        },
+        // ראיון קרוב למחר משדה interviewDate בכרטיס המועמד
+        {
+          id: 'cand-iv-2',
+          name: 'עומר כץ',
+          phone: '0543334455',
+          hiredAt: null,
+          employmentStatus: 'IN_PROCESS',
+          inProcessPositionId: 'pos-3',
+          interviewDate: tomorrowMorning,
+          inProcessPosition: { title: 'מלגזן', employer: { name: 'לוגיסטיקר' } },
+          applications: [],
+        },
+        // ראיון מאתמול שעדיין בתהליך וממתין לתוצאה
+        {
+          id: 'cand-iv-3',
+          name: 'שני פרץ',
+          phone: '0536667788',
+          hiredAt: null,
+          employmentStatus: 'IN_PROCESS',
+          inProcessPositionId: 'pos-4',
+          interviewDate: yesterdayPast,
+          inProcessPosition: { title: 'פקידת תפעול', employer: { name: 'אוויס' } },
+          applications: [],
+        },
+      ])
+      .mockResolvedValueOnce([]) // monthCandidateInterviewRows
+      .mockResolvedValueOnce([]) // prevMonthCandidateInterviewRows
+
+    const res = await runCandidateStatusDigest(now)
+
+    expect(res.sent).toBe(true)
+    expect(res.pendingInterviewsCount).toBe(3)
+    expect(res.stats.pendingInterviews).toMatchObject({
+      label: 'ראיונות עבודה שממתינים',
+      today: 1,
+      thisMonth: 3,
+      prevMonthToDate: 0,
+      trend: 'up',
+    })
+    expect(res.stats.totals).toMatchObject({
+      pendingInterviewsTotal: 3,
+      interviewsAwaitingResult: 1,
+    })
+
+    const subject = mocks.sendCrmEmail.mock.calls[0][0].subject as string
+    const html = mocks.sendCrmEmail.mock.calls[0][0].html as string
+    expect(subject).toContain('ראיונות: 3')
+    expect(html).toContain('ראיונות עבודה שממתינים (3 בכללי | 1 היום | 1 ממתינים לתוצאה)')
+    expect(html).toContain('דנה שפירא')
+    expect(html).toContain('ראיון פרונטלי · אשדוד')
+    expect(html).toContain('עומר כץ')
+    expect(html).toContain('שני פרץ')
+    expect(html).not.toContain('כבר התקבל')
   })
 })

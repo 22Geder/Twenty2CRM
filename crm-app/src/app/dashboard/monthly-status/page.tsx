@@ -26,6 +26,20 @@ interface Application {
   };
 }
 
+interface CandidateInterview {
+  id: string;
+  title: string;
+  type: string;
+  scheduledAt: string;
+  status: string;
+  location?: string | null;
+  position?: {
+    id: string;
+    title: string;
+    employer?: { id: string; name: string };
+  } | null;
+}
+
 interface Candidate {
   id: string;
   name: string;
@@ -51,6 +65,7 @@ interface Candidate {
     title: string;
     employer?: { id: string; name: string };
   };
+  interviews?: CandidateInterview[];
   applications?: Application[];
   uploadedBy?: { id: string; name: string; email: string };
 }
@@ -61,7 +76,17 @@ interface Employer {
 }
 
 type StatusKey = 'hired' | 'in-process' | 'rejected' | 'ended' | 'new';
-type FilterKey = 'all' | StatusKey;
+type FilterKey = 'all' | StatusKey | 'interviews';
+
+const VALID_FILTERS = new Set<FilterKey>([
+  'all',
+  'hired',
+  'ended',
+  'in-process',
+  'interviews',
+  'rejected',
+  'new',
+]);
 
 const BULK_STATUS_LABELS: Record<CandidateQuickStatus, string> = {
   EMPLOYED: 'התקבלו',
@@ -206,6 +231,14 @@ export default function MonthlyStatusPage() {
   const periodLabel = formatPeriodLabel(selectedPeriod, periodMode);
 
   useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const urlFilter = new URLSearchParams(window.location.search).get('filter') as FilterKey | null;
+    if (urlFilter && VALID_FILTERS.has(urlFilter)) {
+      setFilter(urlFilter);
+    }
+  }, []);
+
+  useEffect(() => {
     fetchData();
   }, [selectedPeriod]);
 
@@ -275,6 +308,59 @@ export default function MonthlyStatusPage() {
     if (candidate.employmentStatus === 'REJECTED') return 'rejected';
     if (candidate.employmentStatus === 'IN_PROCESS' || candidate.inProcessPositionId) return 'in-process';
     return 'new';
+  };
+
+  const getPendingInterviewInfo = (
+    candidate: Candidate
+  ): { scheduledAt: string; state: 'today' | 'upcoming' | 'awaiting_result' } | null => {
+    const status = getStatus(candidate);
+    if (status === 'hired' || status === 'rejected' || status === 'ended') return null;
+
+    const rawDates: Date[] = [];
+    if (candidate.interviewDate) {
+      const parsed = new Date(candidate.interviewDate);
+      if (!Number.isNaN(parsed.getTime())) rawDates.push(parsed);
+    }
+    for (const iv of candidate.interviews || []) {
+      if (iv.status && iv.status !== 'SCHEDULED') continue;
+      const parsed = new Date(iv.scheduledAt);
+      if (!Number.isNaN(parsed.getTime())) rawDates.push(parsed);
+    }
+    if (rawDates.length === 0) return null;
+
+    const now = new Date();
+    const ilFmt = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Jerusalem',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    });
+    const todayKey = ilFmt.format(now);
+    const thirtyDaysAgoMs = now.getTime() - 30 * 86_400_000;
+
+    const candidatesWithState = rawDates
+      .filter((d) => d.getTime() >= thirtyDaysAgoMs)
+      .map((d) => {
+        const key = ilFmt.format(d);
+        const state: 'today' | 'upcoming' | 'awaiting_result' =
+          key === todayKey ? 'today' : key > todayKey ? 'upcoming' : 'awaiting_result';
+        return { date: d, state };
+      });
+
+    if (candidatesWithState.length === 0) return null;
+
+    const rank = { today: 0, upcoming: 1, awaiting_result: 2 } as const;
+    candidatesWithState.sort((a, b) => {
+      if (rank[a.state] !== rank[b.state]) return rank[a.state] - rank[b.state];
+      return a.state === 'awaiting_result'
+        ? b.date.getTime() - a.date.getTime()
+        : a.date.getTime() - b.date.getTime();
+    });
+
+    return {
+      scheduledAt: candidatesWithState[0].date.toISOString(),
+      state: candidatesWithState[0].state,
+    };
   };
 
   const startEdit = (candidate: Candidate) => {
@@ -482,16 +568,38 @@ export default function MonthlyStatusPage() {
     }
   };
 
-  const filteredCandidates = useMemo(() => candidates.filter(c => {
-    const status = getStatus(c);
-    const matchesFilter = filter === 'all' || status === filter;
-    const query = searchQuery.toLowerCase();
-    const matchesSearch = !searchQuery ||
-      c.name?.toLowerCase().includes(query) ||
-      c.phone?.includes(searchQuery) ||
-      c.email?.toLowerCase().includes(query);
-    return matchesFilter && matchesSearch;
-  }), [candidates, filter, searchQuery]);
+  const filteredCandidates = useMemo(() => {
+    const list = candidates.filter(c => {
+      const status = getStatus(c);
+      const matchesFilter =
+        filter === 'all'
+          ? true
+          : filter === 'interviews'
+            ? getPendingInterviewInfo(c) !== null
+            : status === filter;
+      const query = searchQuery.toLowerCase();
+      const matchesSearch = !searchQuery ||
+        c.name?.toLowerCase().includes(query) ||
+        c.phone?.includes(searchQuery) ||
+        c.email?.toLowerCase().includes(query);
+      return matchesFilter && matchesSearch;
+    });
+
+    if (filter === 'interviews') {
+      const rank = { today: 0, upcoming: 1, awaiting_result: 2 } as const;
+      return [...list].sort((a, b) => {
+        const ia = getPendingInterviewInfo(a);
+        const ib = getPendingInterviewInfo(b);
+        if (!ia || !ib) return 0;
+        if (rank[ia.state] !== rank[ib.state]) return rank[ia.state] - rank[ib.state];
+        return ia.state === 'awaiting_result'
+          ? new Date(ib.scheduledAt).getTime() - new Date(ia.scheduledAt).getTime()
+          : new Date(ia.scheduledAt).getTime() - new Date(ib.scheduledAt).getTime();
+      });
+    }
+
+    return list;
+  }, [candidates, filter, searchQuery]);
 
   const selectedCandidates = filteredCandidates.filter(candidate => selectedIds.has(candidate.id));
   const allSelected = filteredCandidates.length > 0 && selectedCandidates.length === filteredCandidates.length;
@@ -562,11 +670,17 @@ export default function MonthlyStatusPage() {
     const hiredAndEndedInPeriod = endedCandidates.filter(c =>
       Boolean(c.hiredAt && isStatusPeriodCandidate({ hiredAt: c.hiredAt }, selectedPeriod))
     ).length;
+    const pendingInterviewItems = candidates
+      .map(c => getPendingInterviewInfo(c))
+      .filter((info): info is NonNullable<typeof info> => info !== null);
 
     return {
       total: candidates.length,
       hired: candidates.filter(c => getStatus(c) === 'hired').length,
       inProcess: candidates.filter(c => getStatus(c) === 'in-process').length,
+      pendingInterviews: pendingInterviewItems.length,
+      interviewsToday: pendingInterviewItems.filter(i => i.state === 'today').length,
+      interviewsAwaiting: pendingInterviewItems.filter(i => i.state === 'awaiting_result').length,
       rejected: candidates.filter(c => getStatus(c) === 'rejected').length,
       ended: endedCandidates.length,
       hiredAndEndedInPeriod,
@@ -575,7 +689,12 @@ export default function MonthlyStatusPage() {
   }, [candidates, selectedPeriod]);
 
   const conversion = stats.total > 0 ? Math.round((stats.hired / stats.total) * 100) : null;
-  const filterLabel = filter === 'all' ? 'כל הסטטוסים' : STATUS_META[filter].short;
+  const filterLabel =
+    filter === 'all'
+      ? 'כל הסטטוסים'
+      : filter === 'interviews'
+        ? 'ראיונות עבודה שממתינים'
+        : STATUS_META[filter].short;
 
   const metricCards: Array<{
     key: FilterKey;
@@ -591,6 +710,21 @@ export default function MonthlyStatusPage() {
     { key: 'hired', label: 'התקבלו', value: stats.hired, hint: conversion === null ? 'אין בסיס להמרה' : `${conversion}% המרה`, icon: CheckCircle, accent: STATUS_META.hired.number, ring: STATUS_META.hired.ring, tint: STATUS_META.hired.tint },
     { key: 'ended', label: 'ירדו מהתקבלו', value: stats.ended, hint: `התקבלו בתקופה וירדו: ${stats.hiredAndEndedInPeriod}`, icon: XCircle, accent: STATUS_META.ended.number, ring: STATUS_META.ended.ring, tint: STATUS_META.ended.tint },
     { key: 'in-process', label: 'בתהליך', value: stats.inProcess, hint: 'ממתינים להחלטה', icon: Clock, accent: STATUS_META['in-process'].number, ring: STATUS_META['in-process'].ring, tint: STATUS_META['in-process'].tint },
+    {
+      key: 'interviews',
+      label: 'ראיונות ממתינים',
+      value: stats.pendingInterviews,
+      hint:
+        stats.interviewsToday > 0
+          ? `${stats.interviewsToday} ראיונות היום`
+          : stats.interviewsAwaiting > 0
+            ? `${stats.interviewsAwaiting} ממתינים לתוצאה`
+            : 'מתואמים בתקופה',
+      icon: Calendar,
+      accent: 'text-violet-700',
+      ring: 'ring-violet-500',
+      tint: 'bg-violet-50/80',
+    },
     { key: 'rejected', label: 'לא התקבלו', value: stats.rejected, hint: 'נסגרו בלי קבלה', icon: XCircle, accent: STATUS_META.rejected.number, ring: STATUS_META.rejected.ring, tint: STATUS_META.rejected.tint },
     { key: 'new', label: 'חדשים', value: stats.new, hint: 'עדיין בלי סטטוס', icon: Sparkles, accent: STATUS_META.new.number, ring: STATUS_META.new.ring, tint: STATUS_META.new.tint },
   ];
@@ -681,7 +815,7 @@ export default function MonthlyStatusPage() {
           </div>
         </header>
 
-        <section className="grid grid-cols-2 gap-3 lg:grid-cols-6" aria-label="סינון לפי סטטוס">
+        <section className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7" aria-label="סינון לפי סטטוס">
           {metricCards.map((metric) => {
             const Icon = metric.icon;
             const selected = filter === metric.key;
@@ -891,7 +1025,24 @@ export default function MonthlyStatusPage() {
                               />
                             )}
                             {candidate.inProcessAt && <DatePill tone="sky" icon={<Clock className="h-3 w-3" />} label={`נכנס לתהליך ${formatDateHe(candidate.inProcessAt)}`} />}
-                            {candidate.interviewDate && <DatePill tone="violet" icon={<Calendar className="h-3 w-3" />} label={`ראיון ${formatInterviewDate(candidate.interviewDate)}`} />}
+                            {(() => {
+                              const pendingIv = getPendingInterviewInfo(candidate);
+                              const displayDate = pendingIv?.scheduledAt || candidate.interviewDate;
+                              if (!displayDate) return null;
+                              const labelPrefix =
+                                pendingIv?.state === 'today'
+                                  ? 'ראיון היום'
+                                  : pendingIv?.state === 'awaiting_result'
+                                    ? 'ראיון ממתין לתוצאה'
+                                    : 'ראיון';
+                              return (
+                                <DatePill
+                                  tone={pendingIv?.state === 'awaiting_result' ? 'amber' : 'violet'}
+                                  icon={<Calendar className="h-3 w-3" />}
+                                  label={`${labelPrefix} ${formatInterviewDate(displayDate)}`}
+                                />
+                              );
+                            })()}
                             {(() => {
                               const droppedInfo = droppedProcessMap[candidate.id];
                               const wasInProcessAndDropped =

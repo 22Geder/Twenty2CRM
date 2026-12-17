@@ -45,8 +45,13 @@ export async function POST(request: NextRequest) {
     const arrayBuffer = await file.arrayBuffer()
     const buffer = Buffer.from(arrayBuffer)
 
-    const pdfParseModule = await import('pdf-parse')
-    const pdfParse = (pdfParseModule as any).default || pdfParseModule
+    // שימוש ב-pdf-parse/lib/pdf-parse מונע קריאה לקובץ הבדיקה של הספרייה בפרודקשן
+    let pdfParse: any
+    try {
+      pdfParse = require('pdf-parse/lib/pdf-parse')
+    } catch {
+      pdfParse = require('pdf-parse')
+    }
     const parsedPdf = await pdfParse(buffer)
 
     const result = parseAttendancePdfText(parsedPdf?.text || '', workWeekDays, splitMode)

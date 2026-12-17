@@ -160,17 +160,24 @@ type StatusPeriodCandidate = {
   hiredAt?: Date | string | null
   inProcessAt?: Date | string | null
   employmentEndAt?: Date | string | null
+  interviewDate?: Date | string | null
+  interviews?: Array<{ scheduledAt?: Date | string | null; status?: string | null }> | null
 }
 
 export function isMonthlyStatusCandidate(
   candidate: StatusPeriodCandidate,
   yearMonth: string
 ): boolean {
+  const hasInterviewInMonth = Boolean(
+    candidate.interviews?.some((iv) => isInYearMonth(iv.scheduledAt, yearMonth))
+  )
   return (
     isInYearMonth(candidate.createdAt, yearMonth) ||
     isInYearMonth(candidate.hiredAt, yearMonth) ||
     isInYearMonth(candidate.inProcessAt, yearMonth) ||
-    isInYearMonth(candidate.employmentEndAt, yearMonth)
+    isInYearMonth(candidate.employmentEndAt, yearMonth) ||
+    isInYearMonth(candidate.interviewDate, yearMonth) ||
+    hasInterviewInMonth
   )
 }
 
@@ -187,11 +194,16 @@ export function isStatusPeriodCandidate(
     return isMonthlyStatusCandidate(candidate, trimmed)
   }
   if (YEAR_PERIOD_RE.test(trimmed)) {
+    const hasInterviewInYear = Boolean(
+      candidate.interviews?.some((iv) => isInYear(iv.scheduledAt, trimmed))
+    )
     return (
       isInYear(candidate.createdAt, trimmed) ||
       isInYear(candidate.hiredAt, trimmed) ||
       isInYear(candidate.inProcessAt, trimmed) ||
-      isInYear(candidate.employmentEndAt, trimmed)
+      isInYear(candidate.employmentEndAt, trimmed) ||
+      isInYear(candidate.interviewDate, trimmed) ||
+      hasInterviewInYear
     )
   }
   return false

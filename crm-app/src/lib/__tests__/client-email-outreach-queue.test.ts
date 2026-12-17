@@ -4,6 +4,7 @@ import {
   buildClientOutreachEmailHtml,
   buildClientOutreachEmailSubject,
 } from "../client-outreach"
+import { emailOutreachPriority, evaluateLeadRelevance } from "../client-lead-filter"
 import {
   computeWorkBreakSchedule,
   getIsraelParts,
@@ -193,5 +194,20 @@ describe("נוסח ונושא המייל ללקוחות", () => {
       baseUrl: "https://crm.example",
     })
     expect(cleanHtml.match(/050-522-9520/g)?.length).toBe(1)
+  })
+})
+
+describe("תעדוף אנשי HR וגיוס עובדים במיילים", () => {
+  it("כל איש HR / גיוס מקבל עדיפות על פני ליד ללא HR", () => {
+    const generalHr = evaluateLeadRelevance({ name: "מנהלת משאבי אנוש – תנובה", email: "jobs@tnuva.co.il" })
+    const orgRecruitment = evaluateLeadRelevance({ name: "רכזת גיוס עובדים – שופרסל", email: "dana@shufersal.co.il" })
+    const driversNoHr = evaluateLeadRelevance({ name: "חברת הובלות – שמעון", jobType: "נהגי שטח", email: "office@movers.co.il" })
+    const logisticsNoHr = evaluateLeadRelevance({ name: "מחסני המרכז – דוד", jobType: "לוגיסטיקה", email: "info@warehouse.co.il" })
+
+    expect(generalHr.isHr).toBe(true)
+    expect(orgRecruitment.isHr).toBe(true)
+    expect(driversNoHr.isHr).toBe(false)
+    expect(emailOutreachPriority(generalHr)).toBeLessThan(emailOutreachPriority(driversNoHr))
+    expect(emailOutreachPriority(orgRecruitment)).toBeLessThan(emailOutreachPriority(logisticsNoHr))
   })
 })

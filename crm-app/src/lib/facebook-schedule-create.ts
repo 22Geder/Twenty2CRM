@@ -39,9 +39,9 @@ export async function resolveTargetGroupIds(userId: string, selection: TargetSel
   return { groupIds }
 }
 
-/** המכסה שנותרה היום לחשבון הפייסבוק שהמשתמש עובד מולו (בלי משתמש - החשבון הראשי). */
-export async function remainingQuotaToday(userId?: string | null): Promise<number> {
-  const context = userId ? await getAccountContextForUser(userId) : await getAccountContext()
+/** המכסה שנותרה היום לחשבון הפייסבוק שהמשתמש עובד מולו (או לחשבון מפורש `accountId`, ובלי שניהם - החשבון הראשי). */
+export async function remainingQuotaToday(userId?: string | null, accountId?: string | null): Promise<number> {
+  const context = accountId ? await getAccountContext(accountId) : userId ? await getAccountContextForUser(userId) : await getAccountContext()
   const [account, settings] = await Promise.all([
     prisma.facebookAccount.findFirst({
       where: context ? { id: context.accountId } : undefined,

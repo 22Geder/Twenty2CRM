@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { planBatchSchedules, planMultiPostBatches, MAX_GROUPS_PER_POST, MAX_POSTS_PER_DAY, BATCHES_PER_DAY, BATCH_STAGGER_MINUTES, DEFAULT_DELAY_MIN_SECONDS, DEFAULT_DELAY_MAX_SECONDS, CONTINUOUS_PUBLISH_MINUTES, REST_BREAK_MINUTES, PUBLISH_WINDOW_START_HOUR, PUBLISH_WINDOW_START_MINUTE, PUBLISH_WINDOW_END_HOUR, PUBLISH_WINDOW_END_MINUTE, PUBLISH_WINDOW_LABEL, BATCH_JITTER_MAX_MINUTES, START_JITTER_MIN_SECONDS, START_JITTER_MAX_SECONDS, noBatchJitter, dailyLimitForDate, DAILY_LIMIT_SPREAD, isWithinPublishWindow, nextPublishWindowStart, clampDailyLimit, clampGroupsPerRun, clampDelaySeconds, describeBatchPlan } from "../facebook-limits"
+import { planBatchSchedules, planMultiPostBatches, MAX_GROUPS_PER_POST, MAX_POSTS_PER_DAY, BATCHES_PER_DAY, BATCH_STAGGER_MINUTES, DEFAULT_DELAY_MIN_SECONDS, DEFAULT_DELAY_MAX_SECONDS, CONTINUOUS_PUBLISH_MINUTES, REST_BREAK_MINUTES, PUBLISH_WINDOW_START_HOUR, PUBLISH_WINDOW_START_MINUTE, PUBLISH_WINDOW_END_HOUR, PUBLISH_WINDOW_END_MINUTE, PUBLISH_WINDOW_LABEL, BATCH_JITTER_MAX_MINUTES, START_JITTER_MIN_SECONDS, START_JITTER_MAX_SECONDS, noBatchJitter, dailyLimitForDate, DAILY_LIMIT_SPREAD, isWithinPublishWindow, nextPublishWindowStart, clampDailyLimit, clampGroupsPerRun, clampDelaySeconds, describeBatchPlan, autopilotNextSlotAt, AUTOPILOT_MIN_GAP_MINUTES, AUTOPILOT_MAX_GAP_MINUTES } from "../facebook-limits"
 import { getIsraelParts } from "../israel-time"
 import { detectGroupCategory } from "../facebook-group-category"
 
@@ -209,5 +209,42 @@ describe("dailyLimitForDate - יעד יומי משתנה ולא עגול (הגד
     expect(dailyLimitForDate(new Date("2026-12-08T05:00:00Z"))).toBe(dailyLimitForDate(new Date("2026-12-08T19:30:00Z")))
     expect(days.every((d) => dailyLimitForDate(d, 60) <= 60)).toBe(true)
     expect(days.every((d) => dailyLimitForDate(d, 999) <= MAX_POSTS_PER_DAY)).toBe(true)
+  })
+})
+
+describe("זנב מכסה יומית + פיזור אקראי 07:30-22:30 (מניעת פקק תור ושריפת מכסה בבוקר)", () => {
+  it("כשנותרו 1-4 פרסומים היום: מתיר באצ' אחד היום (לא דוחה ב-24 שעות למחר)", () => {
+    const start = new Date("2026-01-05T14:00:00Z")
+    expect(planBatchSchedules(ids(5), start, 3, noBatchJitter)[0].dayIndex).toBe(0)
+    expect(planMultiPostBatches([{ postId: "p1", groupIds: ids(5) }, { postId: "p2", groupIds: ids(5) }], start, 3, noBatchJitter).map((b) => b.dayIndex)).toEqual([0, 1])
+    expect(planMultiPostBatches([{ postId: "p1", groupIds: ids(5) }], start, 0, noBatchJitter)[0].dayIndex).toBe(1)
+  })
+
+  it("autopilotNextSlotAt: דטרמיניסטי לאותו lastPublishAt, שומר מרווח 25-150 דק', ומפזר יום שלם על פני 07:30-22:30", () => {
+    const last = new Date("2026-12-18T06:05:12Z") // 08:05 ישראל
+    const now = new Date("2026-12-18T06:10:00Z")
+    const slot1 = autopilotNextSlotAt(now, 32, last)
+    const slot2 = autopilotNextSlotAt(new Date("2026-12-18T06:20:00Z"), 32, last)
+    expect(slot1.toISOString()).toBe(slot2.toISOString())
+    const gapMin = (slot1.getTime() - last.getTime()) / 60_000
+    expect(gapMin).toBeGreaterThanOrEqual(AUTOPILOT_MIN_GAP_MINUTES)
+    expect(gapMin).toBeLessThanOrEqual(AUTOPILOT_MAX_GAP_MINUTES)
+
+    // סימולציית יום מלא: ~37 פוסטים מתפזרים על לפחות 6 שעות שונות ומסתיימים לפני 22:30
+    let cursor = new Date("2026-12-18T05:30:00Z") // 07:30 ישראל
+    let remaining = 37
+    let lastPub: Date | null = null
+    const hours = new Set<number>()
+    while (remaining > 0) {
+      const next = autopilotNextSlotAt(cursor, remaining, lastPub)
+      cursor = next
+      expect(isWithinPublishWindow(cursor)).toBe(true)
+      hours.add(getIsraelParts(cursor).hour)
+      remaining -= Math.min(MAX_GROUPS_PER_POST, remaining)
+      lastPub = new Date(cursor.getTime() + 8 * 60_000)
+      cursor = new Date(lastPub.getTime() + 10 * 60_000)
+    }
+    expect(hours.size).toBeGreaterThanOrEqual(6)
+    expect(Math.max(...hours)).toBeGreaterThanOrEqual(17) // מגיע גם לשעות אחה"צ/ערב, לא נגמר בבוקר
   })
 })

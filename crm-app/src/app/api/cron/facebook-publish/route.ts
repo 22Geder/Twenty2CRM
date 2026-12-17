@@ -7,7 +7,7 @@ import { launchFacebookBrowser, createFacebookContext, publishPostToGroup, scrap
 import { ensureRecruiterPhoneInPost } from "@/lib/facebook-job-post"
 import { CLIENT_POST_SOURCE, ensureClientPhoneInPost } from "@/lib/facebook-client-post"
 import { clampGroupsPerRun, clampDelaySeconds, CONTINUOUS_PUBLISH_MINUTES, REST_BREAK_MINUTES, isWithinPublishWindow, nextPublishWindowStart, PUBLISH_WINDOW_LABEL, START_JITTER_MIN_SECONDS, START_JITTER_MAX_SECONDS } from "@/lib/facebook-limits"
-import { runAutopilot, isPositionActiveForFacebook, pauseFacebookPublishingForPositions } from "@/lib/facebook-publish-board"
+import { runAutopilot, isPositionActiveForFacebook, pauseFacebookPublishingForPositions, AUTOPILOT_QUEUE_CUTOVER_ISO } from "@/lib/facebook-publish-board"
 import { ACCOUNT_RESTRICTED_PREFIX, RESTRICTION_FAILURE_STREAK, PROBE_INCONCLUSIVE_PREFIX, PROBE_MAX_GROUPS, PROBE_MAX_INCONCLUSIVE_PER_SLOT, canProbeNow, isAccountLevelFailure, isInconclusiveProbe, isRestrictedFromLogs, isRestrictionError, lastProbeSlotAt, nextProbeSlotAt } from "@/lib/facebook-restriction"
 import { getIsraelParts } from "@/lib/israel-time"
 import { buildAccountContext, accountDailyLimit, type AccountContext } from "@/lib/facebook-accounts"
@@ -151,11 +151,29 @@ async function runForAccount(account: FacebookAccountRow, accountContext: Accoun
     orderBy: [{ nextRunAt: "asc" as const }, { createdAt: "asc" as const }],
     include: { post: true },
   }
+  const legacyCutoff = new Date(AUTOPILOT_QUEUE_CUTOVER_ISO)
   let schedule = await prisma.facebookSchedule.findFirst(dueScheduleQuery)
   let pausedInactiveSchedules = 0
   let guardChecks = 0
-  while (schedule && schedule.post?.positionId && guardChecks < 20) {
+  while (schedule && guardChecks < 50) {
     guardChecks++
+    const isLegacyAutoBacklog =
+      schedule.type === "ONCE" &&
+      schedule.post?.source === "AUTO_POSITION" &&
+      Boolean(schedule.createdAt) &&
+      new Date(schedule.createdAt).getTime() < legacyCutoff.getTime()
+    if (isLegacyAutoBacklog) {
+      await prisma.facebookSchedule.update({
+        where: { id: schedule.id },
+        data: { active: false, status: "PAUSED", blockedReason: "QUEUE_RESET" },
+      }).catch(() => {})
+      if (schedule.post?.status === "SCHEDULED") {
+        await prisma.facebookPost.update({ where: { id: schedule.post.id }, data: { status: "DRAFT" } }).catch(() => {})
+      }
+      schedule = await prisma.facebookSchedule.findFirst(dueScheduleQuery)
+      continue
+    }
+    if (!schedule.post?.positionId) break
     const activeForFb = await isPositionActiveForFacebook(schedule.post.positionId)
     if (activeForFb) break
     await pauseFacebookPublishingForPositions([schedule.post.positionId]).catch(() => {})

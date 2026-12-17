@@ -399,4 +399,43 @@ describe("GET /api/cron/facebook-publish", () => {
       expect(mocks.prisma.notification.create).toHaveBeenCalled()
       expect(mocks.scrapeGroupMemberCount).not.toHaveBeenCalled()
     })
-  })})
+  })
+
+  it("משהה תזמון AUTO_POSITION ישן שנערם בפקק (לפני נקודת המעבר) עם QUEUE_RESET וממשיך לתזמון טרי", async () => {
+    mocks.prisma.facebookModuleSettings.findFirst.mockResolvedValueOnce(settings)
+    mocks.prisma.facebookSchedule.findFirst
+      .mockResolvedValueOnce({
+        id: "sched-legacy-auto",
+        postId: "post-legacy",
+        groupIds: JSON.stringify(["group-1"]),
+        type: "ONCE",
+        createdAt: new Date("2026-12-15T18:00:00Z"),
+        recurrenceRule: null,
+        post: {
+          id: "post-legacy",
+          source: "AUTO_POSITION",
+          status: "SCHEDULED",
+          positionId: "pos-1",
+          originalContent: "פוסט ישן",
+          enhancedContent: null,
+          useEnhanced: false,
+          mediaUrls: null,
+        },
+      })
+      .mockResolvedValueOnce(null)
+
+    const response = await GET(makeRequest("test-cron-secret"))
+    const body = await response.json()
+
+    expect(body.skipped).toBe(true)
+    expect(mocks.prisma.facebookSchedule.update).toHaveBeenCalledWith({
+      where: { id: "sched-legacy-auto" },
+      data: { active: false, status: "PAUSED", blockedReason: "QUEUE_RESET" },
+    })
+    expect(mocks.prisma.facebookPost.update).toHaveBeenCalledWith({
+      where: { id: "post-legacy" },
+      data: { status: "DRAFT" },
+    })
+    expect(mocks.publishPostToGroup).not.toHaveBeenCalled()
+  })
+})

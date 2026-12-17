@@ -113,7 +113,9 @@ export function planBatchSchedules(groupIds: string[], startAt: Date, remainingT
   if (unique.length === 0) return []
 
   const batches: PlannedBatch[] = []
-  const batchesAllowedToday = Math.max(0, Math.floor(Math.min(remainingToday, MAX_POSTS_PER_DAY) / MAX_GROUPS_PER_POST))
+  const cappedRemaining = Math.max(0, Math.min(remainingToday, MAX_POSTS_PER_DAY))
+  // כשנותרו 1-4 פרסומים במכסה היומית (פחות מ-MAX_GROUPS_PER_POST), עדיין מתירים באצ' אחד היום - הקרון חותך ל-remainingToday
+  const batchesAllowedToday = cappedRemaining === 0 ? 0 : Math.max(1, Math.floor(cappedRemaining / MAX_GROUPS_PER_POST))
 
   let index = 0
   for (let offset = 0; offset < unique.length; offset += MAX_GROUPS_PER_POST) {
@@ -153,7 +155,8 @@ export function planMultiPostBatches(posts: MultiPostInput[], startAt: Date, rem
   }
   if (chunks.length === 0) return []
 
-  const batchesAllowedToday = Math.max(0, Math.floor(Math.min(remainingToday, MAX_POSTS_PER_DAY) / MAX_GROUPS_PER_POST))
+  const cappedRemaining = Math.max(0, Math.min(remainingToday, MAX_POSTS_PER_DAY))
+  const batchesAllowedToday = cappedRemaining === 0 ? 0 : Math.max(1, Math.floor(cappedRemaining / MAX_GROUPS_PER_POST))
   return chunks.map((chunk, index) => {
     let dayIndex: number
     let slotInDay: number
@@ -193,3 +196,65 @@ export function secondaryAccountDailyCeiling(createdAt: Date | null | undefined,
   for (const step of SECONDARY_ACCOUNT_RAMP) if (ageDays < step.untilDay) return step.limit
   return MAX_POSTS_PER_DAY
 }
+
+// פיזור אקראי של הטייס האוטומטי על פני כל חלון הפרסום 07:30-22:30 (שלא תישרף כל המכסה היומית תוך שעתיים בבוקר):
+export const AUTOPILOT_MORNING_MAX_OFFSET_MINUTES = 40
+export const AUTOPILOT_MIN_GAP_MINUTES = 25
+export const AUTOPILOT_MAX_GAP_MINUTES = 150
+
+function hashUint32(seed: number): number {
+  let h = seed >>> 0
+  h = Math.imul(h ^ (h >>> 15), 2246822519) >>> 0
+  h = Math.imul(h ^ (h >>> 13), 3266489917) >>> 0
+  return (h ^ (h >>> 16)) >>> 0
+}
+
+function isSameIsraelDay(a: Date, b: Date): boolean {
+  const pa = getIsraelParts(a)
+  const pb = getIsraelParts(b)
+  return pa.year === pb.year && pa.month === pb.month && pa.day === pb.day
+}
+
+/**
+ * מחשב את הרגע המותר הבא לסבב טייס אוטומטי כך שעד ~40 פוסטים יתפזרו בשעות אקראיות בין 07:30 ל-22:30:
+ * - בתחילת היום (לפני פרסום ראשון היום): היסט פתיחה יומי אקראי 0-39 דק' אחרי 07:30.
+ * - אחרי פרסום היום: מרווח אקראי סביב (דקות שנותרו בחלון / באצ'ים שנותרו היום), תחום ל-25..150 דק'.
+ * דטרמיניסטי עבור אותו `lastPublishAt` כדי שתקתוקי קרון עוקבים לא "יגלגלו קובייה" מחדש כל 10 דקות.
+ */
+export function autopilotNextSlotAt(
+  now: Date,
+  remainingToday: number,
+  lastPublishAt: Date | null | undefined
+): Date {
+  if (!isWithinPublishWindow(now)) return nextPublishWindowStart(now)
+  if (remainingToday <= 0) {
+    const p = getIsraelParts(now)
+    return israelWallTimeToDate(p.year, p.month, p.day + 1, PUBLISH_WINDOW_START_HOUR, PUBLISH_WINDOW_START_MINUTE)
+  }
+
+  if (!lastPublishAt || !isSameIsraelDay(lastPublishAt, now)) {
+    const p = getIsraelParts(now)
+    const offsetMin = hashUint32((p.year * 372 + p.month * 31 + p.day) ^ 0x9e3779b9) % AUTOPILOT_MORNING_MAX_OFFSET_MINUTES
+    const morningSlot = israelWallTimeToDate(
+      p.year,
+      p.month,
+      p.day,
+      PUBLISH_WINDOW_START_HOUR + Math.floor((PUBLISH_WINDOW_START_MINUTE + offsetMin) / 60),
+      (PUBLISH_WINDOW_START_MINUTE + offsetMin) % 60
+    )
+    return morningSlot.getTime() > now.getTime() ? morningSlot : now
+  }
+
+  const batchesLeft = Math.max(1, Math.ceil(Math.min(remainingToday, MAX_POSTS_PER_DAY) / MAX_GROUPS_PER_POST))
+  const lastParts = getIsraelParts(lastPublishAt)
+  const lastMinOfDay = lastParts.hour * 60 + lastParts.minute
+  const usableMinutes = Math.max(AUTOPILOT_MIN_GAP_MINUTES, WINDOW_END_MINUTES - 15 - lastMinOfDay)
+  const idealGap = usableMinutes / batchesLeft
+  const unit = (hashUint32(Math.floor(lastPublishAt.getTime() / 1000)) % 1000) / 1000
+  const factor = 0.65 + unit * 0.6
+  const upperCap = Math.min(AUTOPILOT_MAX_GAP_MINUTES, Math.max(AUTOPILOT_MIN_GAP_MINUTES, Math.floor(idealGap * 1.25)))
+  const gapMinutes = Math.min(upperCap, Math.max(AUTOPILOT_MIN_GAP_MINUTES, Math.round(idealGap * factor)))
+  const candidate = new Date(lastPublishAt.getTime() + gapMinutes * 60 * 1000)
+  return candidate.getTime() > now.getTime() ? candidate : now
+}
+

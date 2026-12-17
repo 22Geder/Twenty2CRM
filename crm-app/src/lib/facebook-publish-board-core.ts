@@ -23,6 +23,7 @@ export type BoardPositionInput = {
   description: string | null
   location: string | null
   createdAt: Date
+  updatedAt?: Date | null
   employer: { id: string; name: string }
   recruiter?: { id: string; name: string | null } | null
 }
@@ -52,6 +53,7 @@ export type BoardPosition = {
   category: GroupCategoryId
   recruiterName: string | null
   createdAt: string
+  updatedAt?: string
   content: string | null
   groups: BoardGroupRef[]
   groupsOverridden: boolean
@@ -131,6 +133,10 @@ function toRef(g: BoardGroupInput): BoardGroupRef {
   return { id: g.id, name: g.name, city: g.city, imageUrl: g.imageUrl ?? null, memberCount: g.memberCount ?? null }
 }
 
+function freshnessIso(p: Pick<BoardPosition, "createdAt" | "updatedAt">): string {
+  return p.updatedAt && p.updatedAt > p.createdAt ? p.updatedAt : p.createdAt
+}
+
 export function computeBoard(positions: BoardPositionInput[], groups: BoardGroupInput[], posts: BoardPostInput[], now: Date = new Date()): Board {
   const groupById = new Map(groups.map((g) => [g.id, g]))
   const postByPosition = new Map<string, BoardPostInput>()
@@ -188,6 +194,7 @@ export function computeBoard(positions: BoardPositionInput[], groups: BoardGroup
       category,
       recruiterName: position.recruiter?.name ?? null,
       createdAt: position.createdAt.toISOString(),
+      ...(position.updatedAt ? { updatedAt: position.updatedAt.toISOString() } : {}),
       content,
       groups: targetGroups.map(toRef),
       groupsOverridden,
@@ -224,11 +231,16 @@ export function computeBoard(positions: BoardPositionInput[], groups: BoardGroup
       const rank = stateRank[a.state] - stateRank[b.state]
       if (rank !== 0) return rank
       if (a.state === "PUBLISHED") return (a.lastPublishedAt ?? "").localeCompare(b.lastPublishedAt ?? "")
-      return b.createdAt.localeCompare(a.createdAt)
+      return freshnessIso(b).localeCompare(freshnessIso(a))
     })
   }
-  // מעסיקים: מי שיש לו משרה חדשה שטרם פורסמה - ראשון; אח"כ לפי כמות טרם-פורסם; אח"כ שם
-  const newestUnpublished = (e: BoardEmployer) => e.positions.reduce((max, p) => (p.state === "NEVER" && p.createdAt > max ? p.createdAt : max), "")
+  // מעסיקים: מי שיש לו משרה חדשה/מעודכנת שטרם פורסמה - ראשון; אח"כ לפי כמות טרם-פורסם; אח"כ שם
+  const newestUnpublished = (e: BoardEmployer) =>
+    e.positions.reduce((max, p) => {
+      if (p.state !== "NEVER") return max
+      const f = freshnessIso(p)
+      return f > max ? f : max
+    }, "")
   employers.sort((a, b) => {
     const newest = newestUnpublished(b).localeCompare(newestUnpublished(a))
     if (newest !== 0) return newest
@@ -261,12 +273,20 @@ export function pickAutopilotCandidates(board: Board, options: AutopilotOptions 
   const all = board.employers.flatMap((e) => e.positions)
   const fresh = all
     .filter((p) => p.state === "NEVER" && p.groups.length > 0 && !p.nextRunAt)
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-  const due = all
-    .filter((p) => p.state === "PUBLISHED" && p.groups.length > 0 && !p.nextRunAt && p.lastPublishedAt !== null && now.getTime() - new Date(p.lastPublishedAt).getTime() >= republishAfterMs)
+    .sort((a, b) => freshnessIso(b).localeCompare(freshnessIso(a)))
+  const eligiblePublished = all.filter(
+    (p) => p.state === "PUBLISHED" && p.groups.length > 0 && !p.nextRunAt && p.lastPublishedAt !== null && now.getTime() - new Date(p.lastPublishedAt).getTime() >= republishAfterMs
+  )
+  // משרות שעודכנו מאז הפרסום האחרון שלהן מקבלות עדיפות לפני משרות ישנות שלא השתנו
+  const updatedSincePublish = eligiblePublished
+    .filter((p) => Boolean(p.updatedAt && p.lastPublishedAt && p.updatedAt > p.lastPublishedAt))
+    .sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""))
+  const updatedIds = new Set(updatedSincePublish.map((p) => p.positionId))
+  const due = eligiblePublished
+    .filter((p) => !updatedIds.has(p.positionId))
     .sort((a, b) => (a.lastPublishedAt ?? "").localeCompare(b.lastPublishedAt ?? ""))
 
-  return [...fresh, ...due].slice(0, maxPositions)
+  return [...fresh, ...updatedSincePublish, ...due].slice(0, maxPositions)
 }
 
 export const BOARD_STATE_LABEL: Record<PositionPublishState, string> = {

@@ -10,6 +10,7 @@ const prismaMock = vi.hoisted(() => ({
     updateMany: vi.fn(),
   },
   facebookSchedule: {
+    findMany: vi.fn(),
     updateMany: vi.fn(),
   },
 }))
@@ -17,7 +18,7 @@ const prismaMock = vi.hoisted(() => ({
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }))
 
 import { computeBoard, selectGroupsForPosition, parseGroupIds, pickAutopilotCandidates, type BoardGroupInput, type BoardPositionInput, type BoardPostInput } from "../facebook-publish-board-core"
-import { isPositionActiveForFacebook, pauseFacebookPublishingForPositions, pauseStalePositionFacebookSchedules } from "../facebook-publish-board"
+import { isPositionActiveForFacebook, pauseFacebookPublishingForPositions, pauseLegacyAutopilotBacklog, pauseStalePositionFacebookSchedules } from "../facebook-publish-board"
 import { parseMemberCount } from "../facebook-playwright"
 
 const group = (id: string, city: string | null, extra: Partial<BoardGroupInput> = {}): BoardGroupInput => ({
@@ -55,22 +56,22 @@ describe("selectGroupsForPosition", () => {
     expect(selectGroupsForPosition(groups, null, "GENERAL")).toEqual([])
   })
 
-  it("בוחר רק את 10 הקבוצות עם הכי הרבה חברים של העיר", () => {
+  it("בוחר רק את 5 הקבוצות עם הכי הרבה חברים של העיר", () => {
     const many = Array.from({ length: 25 }, (_, i) => group(`lod-${i}`, "לוד", { memberCount: (i + 1) * 1000 }))
     const picked = selectGroupsForPosition(many, "לוד", "GENERAL")
-    expect(picked).toHaveLength(10)
-    expect(picked.map((g) => g.memberCount)).toEqual([25000, 24000, 23000, 22000, 21000, 20000, 19000, 18000, 17000, 16000])
+    expect(picked).toHaveLength(5)
+    expect(picked.map((g) => g.memberCount)).toEqual([25000, 24000, 23000, 22000, 21000])
   })
 
-  it("משלב עיר + תחום: גם קבוצות מכירות וגם קבוצות העיר נכנסות ל-10, גם כשקבוצות העיר גדולות יותר", () => {
+  it("משלב עיר + תחום: גם קבוצות מכירות וגם קבוצות העיר נכנסות ל-5, גם כשקבוצות העיר גדולות יותר", () => {
     const pool = [
       ...Array.from({ length: 20 }, (_, i) => group(`lod-${i}`, "לוד", { memberCount: 50_000 + i })),
       ...Array.from({ length: 6 }, (_, i) => group(`sales-${i}`, null, { category: "SALES", memberCount: 1_000 + i })),
     ]
     const picked = selectGroupsForPosition(pool, "לוד", "SALES")
-    expect(picked).toHaveLength(10)
-    expect(picked.filter((g) => g.id.startsWith("sales-")).map((g) => g.id).sort()).toEqual(["sales-3", "sales-4", "sales-5"]) // 3 הגדולות מהתחום
-    expect(picked.filter((g) => g.id.startsWith("lod-"))).toHaveLength(7)
+    expect(picked).toHaveLength(5)
+    expect(picked.filter((g) => g.id.startsWith("sales-")).map((g) => g.id).sort()).toEqual(["sales-4", "sales-5"]) // 2 הגדולות מהתחום
+    expect(picked.filter((g) => g.id.startsWith("lod-"))).toHaveLength(3)
     expect(picked[0].id).toBe("lod-19") // הגדולה ביותר ראשונה
   })
 
@@ -80,8 +81,8 @@ describe("selectGroupsForPosition", () => {
       ...Array.from({ length: 5 }, (_, i) => group(`lod-${i}`, "לוד", { memberCount: 500 + i })),
     ]
     const picked = selectGroupsForPosition(pool, "לוד", "SALES")
-    expect(picked).toHaveLength(10)
-    expect(picked.filter((g) => g.id.startsWith("lod-"))).toHaveLength(3)
+    expect(picked).toHaveLength(5)
+    expect(picked.filter((g) => g.id.startsWith("lod-"))).toHaveLength(2)
   })
 
   it("קבוצות בלי מספר חברים ידוע נכנסות רק אחרי הקבוצות שיש להן נתון", () => {
@@ -90,8 +91,8 @@ describe("selectGroupsForPosition", () => {
       ...Array.from({ length: 6 }, (_, i) => group(`known-${i}`, "לוד", { memberCount: 100 + i })),
     ]
     const picked = selectGroupsForPosition(pool, "לוד", "GENERAL").map((g) => g.id)
-    expect(picked.slice(0, 6).every((id) => id.startsWith("known-"))).toBe(true)
-    expect(picked).toHaveLength(10)
+    expect(picked.every((id) => id.startsWith("known-"))).toBe(true)
+    expect(picked).toHaveLength(5)
   })
 })
 
@@ -213,6 +214,22 @@ describe("pickAutopilotCandidates", () => {
     const quiet = computeBoard([positions[2], positions[5], positions[6]], groups, posts, now)
     expect(pickAutopilotCandidates(quiet, { now, republishAfterDays: 3 })).toEqual([])
   })
+
+  it("נותן עדיפות למשרה שעודכנה לאחרונה (updatedAt) גם מול משרה ישנה יותר שטרם פורסמה וגם בסבב פרסום חוזר", () => {
+    const posList: BoardPositionInput[] = [
+      { ...position("older-but-updated", "א", "לוד", { id: "e1", name: "סלע" }, "2026-01-05"), updatedAt: new Date("2026-01-31T12:00:00Z") },
+      { ...position("created-mid", "ב", "לוד", { id: "e1", name: "סלע" }, "2026-01-20"), updatedAt: new Date("2026-01-20T00:00:00Z") },
+      { ...position("pub-untouched", "ג", "לוד", { id: "e1", name: "סלע" }, "2026-01-01"), updatedAt: new Date("2026-01-01T00:00:00Z") },
+      { ...position("pub-updated", "ד", "לוד", { id: "e1", name: "סלע" }, "2026-01-02"), updatedAt: new Date("2026-01-29T00:00:00Z") },
+    ]
+    const postList = [
+      post("pub-untouched", { publishLogs: [{ status: "SUCCESS", completedAt: new Date("2026-01-10"), createdAt: new Date("2026-01-10"), groupId: "lod1" }] }),
+      post("pub-updated", { publishLogs: [{ status: "SUCCESS", completedAt: new Date("2026-01-20"), createdAt: new Date("2026-01-20"), groupId: "lod1" }] }),
+    ]
+    const b = computeBoard(posList, groups, postList, now)
+    const picked = pickAutopilotCandidates(b, { now, republishAfterDays: 3, maxPositions: 10 })
+    expect(picked.map((p) => p.positionId)).toEqual(["older-but-updated", "created-mid", "pub-updated", "pub-untouched"])
+  })
 })
 
 describe("חסימת משרות אופליין מפרסום בקבוצות פייסבוק", () => {
@@ -286,6 +303,22 @@ describe("חסימת משרות אופליין מפרסום בקבוצות פי�
     expect(prismaMock.facebookPost.findMany).toHaveBeenNthCalledWith(2, {
       where: { positionId: { in: ["pos-dead"] } },
       select: { id: true },
+    })
+  })
+
+  it("pauseLegacyAutopilotBacklog משהה תזמונים אוטומטיים ישנים שנערמו בפקק ומחזיר פוסטים ל-DRAFT", async () => {
+    prismaMock.facebookSchedule.findMany.mockResolvedValueOnce([
+      { id: "sched-old-1", postId: "post-1" },
+      { id: "sched-old-2", postId: "post-2" },
+    ])
+    prismaMock.facebookSchedule.updateMany.mockResolvedValueOnce({ count: 2 })
+    prismaMock.facebookPost.updateMany.mockResolvedValueOnce({ count: 2 })
+
+    const res = await pauseLegacyAutopilotBacklog(new Date("2026-12-17T16:00:00.000Z"))
+    expect(res).toEqual({ pausedSchedules: 2, revertedPosts: 2 })
+    expect(prismaMock.facebookSchedule.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["sched-old-1", "sched-old-2"] } },
+      data: { active: false, status: "PAUSED", blockedReason: "QUEUE_RESET" },
     })
   })
 })

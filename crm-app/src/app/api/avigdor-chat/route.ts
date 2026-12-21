@@ -10,6 +10,8 @@ import {
 } from "@google/generative-ai"
 import { scoreCandidateAgainstPosition } from "@/lib/avigdor-fast-match"
 import { lookupCrmHowTo } from "@/lib/avigdor-system-knowledge"
+import { buildMetaCrmIntelligenceSnapshot } from "@/lib/meta-crm-bridge"
+import { generateMuseChatTurn, isMuseModelConfigured } from "@/lib/muse-ai"
 import {
   AVIGDOR_CHAT_LIMITS,
   AvigdorChatBudget,
@@ -167,6 +169,12 @@ const functionDeclarations: FunctionDeclaration[] = [
       },
       required: ["question"],
     },
+  },
+  {
+    name: "get_meta_campaigns_alignment",
+    description:
+      "מחזיר תמונת סנכרון חיה בין המשרות והמועמדים ב-CRM לבין הקמפיינים הפעילים ב-Meta Ads (כולל אשכולות משרות ברדיוס 15 ק\"מ שאינם מכוסים בקמפיינים, הוצאה ושיחות ב-7 ימים אחרונים, והמרות אחרונות).",
+    parameters: { type: FunctionDeclarationSchemaType.OBJECT, properties: {} },
   },
 ]
 
@@ -575,6 +583,11 @@ async function runTool(call: AvigdorToolCall, budget: AvigdorChatBudget): Promis
         return await matchPositionToCandidates(call.args.positionId, budget)
       case "explain_crm":
         return { snippets: lookupCrmHowTo(call.args.question) }
+      case "get_meta_campaigns_alignment": {
+        const snapshot = await buildMetaCrmIntelligenceSnapshot()
+        const { metaError: _ignoredMetaError, ...safeSnapshot } = snapshot
+        return safeSnapshot
+      }
     }
   } catch (err) {
     if (err instanceof AvigdorChatTimeoutError) throw err
@@ -592,7 +605,9 @@ export async function POST(request: NextRequest) {
     const auth = await budget.run(() => requireApiUser())
     if ("response" in auth) return auth.response
 
-    if (!process.env.GEMINI_API_KEY) {
+    const hasMuse = isMuseModelConfigured()
+    const hasGemini = Boolean(process.env.GEMINI_API_KEY?.trim())
+    if (!hasMuse && !hasGemini) {
       return NextResponse.json({ error: "Service unavailable" }, { status: 503 })
     }
 
@@ -621,7 +636,7 @@ export async function POST(request: NextRequest) {
     }
 
     const modelParams = {
-      // 🔒 מודל חשיבה עמוקה ייעודי לאביגדור (gemini-2.5-pro).
+      // 🔒 מודל חשיבה עמוקה ייעודי לאביגדור (gemini-2.5-pro) כשמשתמשים ב-Gemini או בגיבוי מ-Muse.
       // מכוון: לא נופלים ל-GEMINI_MODEL הגלובלי, כדי שהחלפת מודל גלובלית (למשל ל-3.x
       // לניתוח קו"ח) לא תשבור את לולאת ה-function-calling הרב-שלבית של אביגדור -
       // מודלי Gemini 3.x אינם תואמים ל-SDK v0.11.5 בסבב תוצאות-כלי (role לא נתמך).
@@ -633,19 +648,53 @@ export async function POST(request: NextRequest) {
 
     const contents = buildAvigdorContents(history, message, userMessage)
 
-    // 3. לולאת סוכן: מריצים את המודל, מבצעים כלים שהוא מבקש, ומחזירים לו את התוצאות
+    // 3. לולאת סוכן: כש-META_MODEL_API_KEY מוגדר רצים על Muse Spark (עם נפילה אוטומטית ל-Gemini אם זמין)
     const usedTools: string[] = []
     let toolCalls = 0
     let reply = ""
+    let preferMuse = hasMuse
 
     for (let round = 0; round < AVIGDOR_CHAT_LIMITS.modelRounds; round++) {
-      const result = await budget.run((timeoutMs) => {
-        // SDK 0.11.5: RequestOptions הוא הארגומנט השני; ה-SDK מבטל fetch שפג זמנו.
-        const model = genAI.getGenerativeModel(modelParams, { timeout: timeoutMs })
-        return model.generateContent({ contents })
-      }, AVIGDOR_CHAT_LIMITS.modelTimeoutMs)
-      const response = result.response
-      const calls = response.functionCalls()
+      let calls: Array<{ name: string; args?: unknown }> | undefined
+      let roundText = ""
+      let resolvedWithMuse = false
+
+      if (preferMuse) {
+        try {
+          const museTurn = await budget.run(
+            (timeoutMs) =>
+              generateMuseChatTurn({
+                systemPrompt: AVIGDOR_PERSONA,
+                contents,
+                functionDeclarations,
+                maxOutputTokens: AVIGDOR_CHAT_LIMITS.maxOutputTokens,
+                timeoutMs,
+              }),
+            AVIGDOR_CHAT_LIMITS.modelTimeoutMs
+          )
+          calls = museTurn.calls
+          roundText = museTurn.text
+          resolvedWithMuse = true
+        } catch (err) {
+          if (!hasGemini || err instanceof AvigdorChatTimeoutError) {
+            throw err
+          }
+          preferMuse = false
+        }
+      }
+
+      if (!resolvedWithMuse) {
+        const result = await budget.run((timeoutMs) => {
+          // SDK 0.11.5: RequestOptions הוא הארגומנט השני; ה-SDK מבטל fetch שפג זמנו.
+          const model = genAI.getGenerativeModel(modelParams, { timeout: timeoutMs })
+          return model.generateContent({ contents })
+        }, AVIGDOR_CHAT_LIMITS.modelTimeoutMs)
+        const response = result.response
+        calls = response.functionCalls()
+        if (!calls || calls.length === 0) {
+          roundText = response.text()
+        }
+      }
 
       if (calls && calls.length > 0) {
         // אין ביצוע חלקי של אצווה, או קריאות שלא נשאר סבב מודל לעבד את תוצאותיהן.
@@ -682,7 +731,7 @@ export async function POST(request: NextRequest) {
         continue // חוזרים למודל עם תוצאות הכלים
       }
 
-      reply = response.text().trim()
+      reply = roundText.trim()
       break
     }
 

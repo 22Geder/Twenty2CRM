@@ -191,6 +191,10 @@ export const avigdorToolCallSchema = z.discriminatedUnion("name", [
     name: z.literal("explain_crm"),
     args: z.object({ question: z.string().trim().min(1).max(500) }).strict(),
   }),
+  z.object({
+    name: z.literal("get_meta_campaigns_alignment"),
+    args: z.object({}).strict(),
+  }),
 ])
 
 export type AvigdorToolCall = z.infer<typeof avigdorToolCallSchema>

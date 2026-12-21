@@ -101,9 +101,9 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const result = await runMuseBridgeSyncAction(parsed.data)
-    return NextResponse.json(result, {
-      status: result.ok ? 200 : 502,
+    const { httpStatus, ...body } = await runMuseBridgeSyncAction(parsed.data)
+    return NextResponse.json(body, {
+      status: httpStatus,
       headers: PRIVATE_HEADERS,
     })
   } catch {

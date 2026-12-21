@@ -17,6 +17,12 @@ import {
   syncQualifiedCandidatesToMetaAudience,
   syncRecentCrmSignalsToMetaCapi,
 } from './meta-crm-bridge'
+import { getCandidateMatchScan, matchingTagsFromEvidence } from './matching-api'
+import {
+  WHATSAPP_MAX_MEDIA_BYTES,
+  getWhatsAppCampaignAttributionSummary,
+  ingestWhatsAppCandidateLead,
+} from './whatsapp-cloud-ingest'
 
 export const MUSE_BRIDGE_LIMITS = {
   minApiKeyLength: 16,
@@ -90,6 +96,21 @@ export const museBridgeGetQuerySchema = z.object({
     .default(MUSE_BRIDGE_LIMITS.defaultDaysBack),
 })
 
+export const MUSE_BRIDGE_CAPABILITIES = {
+  version: '2.0',
+  getQueryFilters: ['domain', 'city', 'search', 'includePositions', 'limit', 'daysBack'],
+  postActions: [
+    'sync_recent_capi_signals',
+    'sync_custom_audience',
+    'ingest_whatsapp_lead',
+    'evaluate_candidate_matches',
+  ],
+  webhooks: {
+    metaWhatsAppCloudApi: '/api/whatsapp-cloud/webhook',
+    twilioWhatsAppBusinessApi: '/api/whatsapp-webhook',
+  },
+} as const
+
 export const museBridgePostBodySchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('sync_recent_capi_signals'),
@@ -100,6 +121,38 @@ export const museBridgePostBodySchema = z.discriminatedUnion('action', [
     action: z.literal('sync_custom_audience'),
     audienceName: z.string().trim().min(3).max(120).optional(),
     maxCandidates: z.number().int().min(20).max(5000).optional().default(1500),
+  }),
+  z.object({
+    action: z.literal('ingest_whatsapp_lead'),
+    messageId: z.string().trim().min(2).max(180).optional(),
+    phone: z.string().trim().min(9).max(32),
+    name: z.string().trim().max(100).optional(),
+    messageText: z.string().trim().max(2000).optional(),
+    adReferral: z
+      .object({
+        sourceType: z.string().trim().max(40).optional(),
+        adId: z.string().trim().max(80).optional(),
+        campaignId: z.string().trim().max(80).optional(),
+        adsetId: z.string().trim().max(80).optional(),
+        headline: z.string().trim().max(200).optional(),
+        body: z.string().trim().max(500).optional(),
+        sourceUrl: z.string().trim().max(500).optional(),
+        ctwaClid: z.string().trim().max(200).optional(),
+      })
+      .optional(),
+    resumeFile: z
+      .object({
+        fileName: z.string().trim().min(1).max(140),
+        mimeType: z.string().trim().max(120).optional(),
+        // עד ~10MB לאחר פענוח Base64
+        contentBase64: z.string().trim().min(4).max(14_000_000),
+      })
+      .optional(),
+  }),
+  z.object({
+    action: z.literal('evaluate_candidate_matches'),
+    candidateId: z.string().trim().uuid(),
+    limit: z.number().int().min(1).max(15).optional().default(5),
   }),
 ])
 
@@ -237,6 +290,10 @@ export async function buildMuseBridgeSnapshotPayload(input: {
   ])
 
   const knownBrands = crmData.knownEmployerNames
+  const whatsappAttribution = await getWhatsAppCampaignAttributionSummary({
+    daysBack: input.daysBack,
+    knownEmployerNames: knownBrands,
+  })
 
   const hasFilters = Boolean(input.search || input.city || input.domain)
   const rawFilteredPositions = hasFilters
@@ -266,10 +323,38 @@ export async function buildMuseBridgeSnapshotPayload(input: {
 
   const { metaError: _internalMetaError, ...publicSnapshot } = rawSnapshot
 
+  // משרות דחופות לחיזוק בקמפיינים: ללא מועמדים / מעט מועמדים, מדורגות לפי עדיפות ומספר תקנים
+  const urgentPositions = [...filteredPositions]
+    .sort((a, b) => {
+      const aZero = a.applicationsCount === 0 ? 1 : 0
+      const bZero = b.applicationsCount === 0 ? 1 : 0
+      if (bZero !== aZero) return bZero - aZero
+      if (b.priority !== a.priority) return b.priority - a.priority
+      return b.openings - a.openings
+    })
+    .slice(0, 10)
+    .map((pos) => ({
+      id: pos.id,
+      title: pos.sanitizedTitle,
+      primaryCity: pos.primaryCity,
+      metaAnchorCity: pos.metaAnchorCity,
+      shuttleCities: pos.shuttleCities,
+      primaryDomain: pos.primaryDomain,
+      primaryDomainLabelHe: pos.primaryDomainLabelHe,
+      recommendedRolePack: pos.recommendedRolePack,
+      salaryRange: pos.salaryRange,
+      openings: pos.openings,
+      priority: pos.priority,
+      applicationsCount: pos.applicationsCount,
+    }))
+
   return {
     ok: true,
     generatedAt: rawSnapshot.generatedAt,
+    capabilities: MUSE_BRIDGE_CAPABILITIES,
     campaignGuardrails: MUSE_CAMPAIGN_GUARDRAILS,
+    whatsappAttribution,
+    urgentPositions,
     snapshot: {
       ...publicSnapshot,
       metaStatus: rawSnapshot.metaConnected ? 'connected' : 'disconnected',
@@ -373,6 +458,7 @@ export async function runMuseBridgeSyncAction(
     })
     return {
       ok: result.ok,
+      httpStatus: result.ok ? 200 : 502,
       action: payload.action,
       sentEventsCount: result.sentEventsCount,
       eventsReceivedByMeta: result.eventsReceivedByMeta,
@@ -381,17 +467,115 @@ export async function runMuseBridgeSyncAction(
     }
   }
 
-  const audienceResult = await syncQualifiedCandidatesToMetaAudience({
-    audienceName: payload.audienceName,
-    maxCandidates: payload.maxCandidates,
-  })
+  if (payload.action === 'sync_custom_audience') {
+    const audienceResult = await syncQualifiedCandidatesToMetaAudience({
+      audienceName: payload.audienceName,
+      maxCandidates: payload.maxCandidates,
+    })
+    return {
+      ok: audienceResult.ok,
+      httpStatus: audienceResult.ok ? 200 : 502,
+      action: payload.action,
+      audienceId: audienceResult.audienceId ?? null,
+      audienceName: audienceResult.audienceName,
+      uploadedCandidatesCount: audienceResult.uploadedCandidatesCount,
+      numReceivedByMeta: audienceResult.numReceivedByMeta ?? 0,
+      ...(audienceResult.ok ? {} : { code: 'META_AUDIENCE_SYNC_FAILED' }),
+    }
+  }
+
+  if (payload.action === 'ingest_whatsapp_lead') {
+    let documentInput: { fileName: string; mimeType?: string | null; buffer: Buffer } | null = null
+    if (payload.resumeFile) {
+      const cleanBase64 = payload.resumeFile.contentBase64.replace(/^data:[^;]+;base64,/, '')
+      const buf = Buffer.from(cleanBase64, 'base64')
+      if (buf.byteLength === 0 || buf.byteLength > WHATSAPP_MAX_MEDIA_BYTES) {
+        return {
+          ok: false,
+          httpStatus: 400,
+          action: payload.action,
+          code: 'INVALID_RESUME_FILE_SIZE',
+        }
+      }
+      documentInput = {
+        fileName: payload.resumeFile.fileName,
+        mimeType: payload.resumeFile.mimeType || null,
+        buffer: buf,
+      }
+    }
+
+    const ingestRes = await ingestWhatsAppCandidateLead({
+      channel: 'muse_bridge',
+      messageId: payload.messageId || null,
+      senderPhone: payload.phone,
+      profileName: payload.name || null,
+      messageText: payload.messageText || null,
+      adReferral: payload.adReferral
+        ? {
+            sourceType: payload.adReferral.sourceType || 'ad',
+            sourceId: payload.adReferral.adId || null,
+            campaignId: payload.adReferral.campaignId || null,
+            adsetId: payload.adReferral.adsetId || null,
+            headline: payload.adReferral.headline || null,
+            body: payload.adReferral.body || null,
+            sourceUrl: payload.adReferral.sourceUrl || null,
+            ctwaClid: payload.adReferral.ctwaClid || null,
+          }
+        : null,
+      document: documentInput,
+    })
+
+    return {
+      ...ingestRes,
+      httpStatus: 200,
+      postAction: payload.action,
+    }
+  }
+
+  // action === 'evaluate_candidate_matches' — הרצת מנוע הראיות הדטרמיניסטי של המערכת ללא חשיפת PII או שמות מעסיקים
+  const [scan, crmData] = await Promise.all([
+    getCandidateMatchScan(payload.candidateId),
+    loadActiveEnrichedCrmPositions(false),
+  ])
+
+  if (!scan) {
+    return {
+      ok: false,
+      httpStatus: 404,
+      action: payload.action,
+      code: 'CANDIDATE_NOT_FOUND',
+    }
+  }
+
+  const knownBrands = crmData.knownEmployerNames
+  const pool = scan.suggested.length > 0 ? scan.suggested : scan.scored.filter((i) => i.match.score > 0)
+  const topMatches = pool.slice(0, payload.limit).map(({ position, match, isBlocked, hasApplied }) => ({
+    positionId: position.id,
+    title: sanitizeEmployerNamesFromText(position.title, [
+      ...knownBrands,
+      ...(position.employer?.name ? [position.employer.name] : []),
+    ]),
+    location: position.location,
+    salaryRange: position.salaryRange,
+    score: match.score,
+    matchStatus: match.status,
+    distanceKm: match.location.distanceKm,
+    isNationwide: match.location.isNationwide,
+    matchingTags: matchingTagsFromEvidence(position.tags ?? [], match).map((t) => t.name),
+    strengths: match.strengths.slice(0, 3),
+    weaknesses: match.weaknesses.slice(0, 2),
+    isBlocked,
+    hasApplied,
+  }))
+
   return {
-    ok: audienceResult.ok,
+    ok: true,
+    httpStatus: 200,
     action: payload.action,
-    audienceId: audienceResult.audienceId ?? null,
-    audienceName: audienceResult.audienceName,
-    uploadedCandidatesCount: audienceResult.uploadedCandidatesCount,
-    numReceivedByMeta: audienceResult.numReceivedByMeta ?? 0,
-    ...(audienceResult.ok ? {} : { code: 'META_AUDIENCE_SYNC_FAILED' }),
+    candidateId: payload.candidateId,
+    candidateCity: scan.candidate.city ?? null,
+    totalScannedPositions: scan.totalScanned,
+    totalSuggestedMatches: scan.suggested.length,
+    matches: topMatches,
   }
 }

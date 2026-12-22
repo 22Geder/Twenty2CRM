@@ -180,6 +180,10 @@ model Candidate {
   rating        Int?            // 1-5 stars
   score         Int?            // Overall candidate score 0-100
   source        String?         // Job board, referral, LinkedIn, etc.
+  sourceChannel      String?    // meta_whatsapp, facebook_group, referral, job_board, other
+  sourceCampaignCode String?    // קוד קמפיין קצר, למשל HAFATZA-MODIIN
+  sourceCampaignName String?    // שם הקמפיין
+  firstMessageText   String?    // הודעת פתיחה מהוואטסאפ, אם ידועה
   hiredAt       DateTime?
   // סימון תשלום עמלה — רק אדמין מסמן בסטטוס חודשי. null = לא סומן
   placementFeePaid Boolean?
@@ -220,6 +224,8 @@ model Candidate {
   candidateNotes Note[]
   whatsAppLogs  WhatsAppLog[]
   candidateUpdates CandidateUpdate[]
+
+  @@index([sourceCampaignCode, createdAt])
 }
 
 model Application {

@@ -298,6 +298,46 @@ describe('/api/muse/bridge security, privacy, and campaign sync', () => {
     const serialized = JSON.stringify(payload)
 
     expect(payload.ok).toBe(true)
+    expect(payload.activeJobs).toEqual([
+      {
+        id: 'pos-1',
+        title: expect.not.stringContaining('סלע לוגיסטיקה'),
+        field: 'מחסן, ליקוט, מלגזנים ולוגיסטיקה',
+        city: 'אשדוד',
+        openings: 4,
+        active: true,
+        closedAt: null,
+      },
+    ])
+    expect(payload.clusters[0]).toMatchObject({
+      city: 'אשדוד',
+      field: 'מחסן, ליקוט, מלגזנים ולוגיסטיקה',
+      openings: 4,
+      jobIds: ['pos-1'],
+    })
+    expect(payload.topUncoveredCrmClusters).toEqual([
+      {
+        city: 'אשדוד',
+        field: 'מחסן, ליקוט, מלגזנים ולוגיסטיקה',
+        openings: 6,
+        reason: 'no_active_campaign',
+      },
+    ])
+    expect(payload.outcomes).toEqual({
+      last7Days: { candidatesEntered: 0, interviews: 0, placements: 0 },
+      last30Days: { candidatesEntered: 0, interviews: 0, placements: 0 },
+    })
+    expect(payload.outcomesByCampaign).toEqual([
+      {
+        campaignCode: null,
+        campaignName: null,
+        candidatesEntered: 0,
+        qualified: 0,
+        interviews: 0,
+        placements: 0,
+        periodDays: 30,
+      },
+    ])
     expect(payload.campaignGuardrails.whatsappDestinationDisplay).toBe('050-7358667')
     expect(payload.campaignGuardrails.defaultCityRadiusKm).toBe(15)
     expect(payload.campaignGuardrails.minTargetAudienceSize).toBe(60_000)

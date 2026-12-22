@@ -1,6 +1,7 @@
 import crypto from 'node:crypto'
 import type { NextRequest } from 'next/server'
 import { z } from 'zod'
+import { prisma } from './prisma'
 import {
   CRM_CAMPAIGN_DOMAINS,
   clusterSmartCrmPositions,
@@ -29,8 +30,8 @@ export const MUSE_BRIDGE_LIMITS = {
   rateWindowMs: 60_000,
   requestsPerWindow: 30,
   maxTrackedClients: 1_000,
-  maxPositionsLimit: 100,
-  defaultPositionsLimit: 40,
+  maxPositionsLimit: 1_000,
+  defaultPositionsLimit: 500,
   maxDaysBack: 90,
   defaultDaysBack: 30,
 } as const
@@ -271,6 +272,216 @@ export function extractMuseClientIdentifier(request: NextRequest): string {
   return forwarded || realIp || 'muse-bridge-client'
 }
 
+export function extractBracketCampaignCode(text?: string | null): string | null {
+  if (!text) return null
+  const matches = text.matchAll(/\[([A-Za-z0-9][A-Za-z0-9_-]{2,47})\]/g)
+  for (const m of matches) {
+    const candidate = m[1]?.trim().toUpperCase()
+    if (candidate && (candidate.match(/[A-Z]/g) || []).length >= 2) {
+      return candidate
+    }
+  }
+  return null
+}
+
+async function computeMuseOutcomesSummary(periodDays: number) {
+  const safeDays = Math.min(Math.max(periodDays || 30, 1), 90)
+  const nowMs = Date.now()
+  const since7d = new Date(nowMs - 7 * 24 * 60 * 60 * 1000)
+  const since30d = new Date(nowMs - 30 * 24 * 60 * 60 * 1000)
+  const sincePeriod = new Date(nowMs - safeDays * 24 * 60 * 60 * 1000)
+
+  const [
+    entered7d,
+    entered30d,
+    interviewsTable7d,
+    interviewsTable30d,
+    placements7d,
+    placements30d,
+    periodCandidates,
+  ] = await Promise.all([
+    Promise.resolve()
+      .then(() => prisma.candidate?.count({ where: { createdAt: { gte: since7d } } }))
+      .then((n) => n ?? 0)
+      .catch(() => 0),
+    Promise.resolve()
+      .then(() => prisma.candidate?.count({ where: { createdAt: { gte: since30d } } }))
+      .then((n) => n ?? 0)
+      .catch(() => 0),
+    Promise.resolve()
+      .then(() =>
+        prisma.interview?.count({
+          where: { OR: [{ createdAt: { gte: since7d } }, { scheduledAt: { gte: since7d } }] },
+        })
+      )
+      .then((n) => n ?? 0)
+      .catch(() => 0),
+    Promise.resolve()
+      .then(() =>
+        prisma.interview?.count({
+          where: { OR: [{ createdAt: { gte: since30d } }, { scheduledAt: { gte: since30d } }] },
+        })
+      )
+      .then((n) => n ?? 0)
+      .catch(() => 0),
+    Promise.resolve()
+      .then(() =>
+        prisma.candidate?.count({
+          where: {
+            OR: [
+              { hiredAt: { gte: since7d } },
+              { employmentStatus: 'EMPLOYED', updatedAt: { gte: since7d } },
+            ],
+          },
+        })
+      )
+      .then((n) => n ?? 0)
+      .catch(() => 0),
+    Promise.resolve()
+      .then(() =>
+        prisma.candidate?.count({
+          where: {
+            OR: [
+              { hiredAt: { gte: since30d } },
+              { employmentStatus: 'EMPLOYED', updatedAt: { gte: since30d } },
+            ],
+          },
+        })
+      )
+      .then((n) => n ?? 0)
+      .catch(() => 0),
+    Promise.resolve()
+      .then(() =>
+        prisma.candidate?.findMany({
+          where: { createdAt: { gte: sincePeriod } },
+          select: {
+            source: true,
+            sourceCampaignCode: true,
+            sourceCampaignName: true,
+            firstMessageText: true,
+            notes: true,
+            score: true,
+            rating: true,
+            hiredAt: true,
+            employmentStatus: true,
+            inProcessPositionId: true,
+            inProcessAt: true,
+            interviewDate: true,
+            _count: { select: { interviews: true, applications: true } },
+          },
+          take: 5_000,
+        })
+      )
+      .then((rows) => rows ?? [])
+      .catch(() => []),
+  ])
+
+  const NULL_KEY = '__NULL_CAMPAIGN__'
+  const buckets = new Map<
+    string,
+    {
+      campaignCode: string | null
+      campaignName: string | null
+      candidatesEntered: number
+      qualified: number
+      interviews: number
+      placements: number
+    }
+  >()
+
+  for (const cand of periodCandidates) {
+    const explicit = cand.sourceCampaignCode?.trim().toUpperCase() || null
+    const fromText =
+      extractBracketCampaignCode(cand.firstMessageText) ||
+      extractBracketCampaignCode(cand.notes)
+    const fromAdSource = cand.source?.startsWith('WHATSAPP_CTWA_AD:')
+      ? `AD-${cand.source.slice('WHATSAPP_CTWA_AD:'.length).trim()}`
+      : null
+
+    const code = explicit || fromText || fromAdSource || null
+    const key = code ?? NULL_KEY
+
+    let bucket = buckets.get(key)
+    if (!bucket) {
+      bucket = {
+        campaignCode: code,
+        campaignName: cand.sourceCampaignName?.trim() || null,
+        candidatesEntered: 0,
+        qualified: 0,
+        interviews: 0,
+        placements: 0,
+      }
+      buckets.set(key, bucket)
+    } else if (!bucket.campaignName && cand.sourceCampaignName?.trim()) {
+      bucket.campaignName = cand.sourceCampaignName.trim()
+    }
+
+    const isPlacement = Boolean(cand.hiredAt || cand.employmentStatus === 'EMPLOYED')
+    const hasInterview = Boolean(
+      cand.interviewDate ||
+        cand.inProcessAt ||
+        cand.inProcessPositionId ||
+        cand.employmentStatus === 'IN_PROCESS' ||
+        (cand._count?.interviews ?? 0) > 0
+    )
+    const isQualified = Boolean(
+      isPlacement ||
+        hasInterview ||
+        (typeof cand.score === 'number' && cand.score >= 55) ||
+        (typeof cand.rating === 'number' && cand.rating >= 4) ||
+        (cand._count?.applications ?? 0) > 0
+    )
+
+    bucket.candidatesEntered += 1
+    if (isQualified) bucket.qualified += 1
+    if (hasInterview) bucket.interviews += 1
+    if (isPlacement) bucket.placements += 1
+  }
+
+  if (!buckets.has(NULL_KEY)) {
+    buckets.set(NULL_KEY, {
+      campaignCode: null,
+      campaignName: null,
+      candidatesEntered: 0,
+      qualified: 0,
+      interviews: 0,
+      placements: 0,
+    })
+  }
+
+  const outcomesByCampaign = Array.from(buckets.values())
+    .sort((a, b) => {
+      if (a.campaignCode === null && b.campaignCode !== null) return 1
+      if (a.campaignCode !== null && b.campaignCode === null) return -1
+      return b.placements - a.placements || b.candidatesEntered - a.candidatesEntered
+    })
+    .map((b) => ({
+      campaignCode: b.campaignCode,
+      campaignName: b.campaignName,
+      candidatesEntered: b.candidatesEntered,
+      qualified: b.qualified,
+      interviews: b.interviews,
+      placements: b.placements,
+      periodDays: safeDays,
+    }))
+
+  return {
+    outcomes: {
+      last7Days: {
+        candidatesEntered: entered7d,
+        interviews: interviewsTable7d,
+        placements: placements7d,
+      },
+      last30Days: {
+        candidatesEntered: entered30d,
+        interviews: interviewsTable30d,
+        placements: placements30d,
+      },
+    },
+    outcomesByCampaign,
+  }
+}
+
 export async function buildMuseBridgeSnapshotPayload(input: {
   domain?: CrmCampaignDomainKey
   city?: string
@@ -279,7 +490,7 @@ export async function buildMuseBridgeSnapshotPayload(input: {
   limit: number
   daysBack: number
 }) {
-  const [crmData, rawSnapshot, memory] = await Promise.all([
+  const [crmData, rawSnapshot, memory, outcomesBundle] = await Promise.all([
     loadActiveEnrichedCrmPositions(false),
     buildMetaCrmIntelligenceSnapshot(),
     getCrmRecruitmentMemoryAndCalendar({
@@ -287,6 +498,7 @@ export async function buildMuseBridgeSnapshotPayload(input: {
       upcomingDays: 14,
       limit: 50,
     }),
+    computeMuseOutcomesSummary(input.daysBack),
   ])
 
   const knownBrands = crmData.knownEmployerNames
@@ -348,18 +560,40 @@ export async function buildMuseBridgeSnapshotPayload(input: {
       applicationsCount: pos.applicationsCount,
     }))
 
+  const activeJobs = filteredPositions.slice(0, input.limit).map((pos) => ({
+    id: pos.id,
+    title: sanitizeEmployerNamesFromText(pos.sanitizedTitle || pos.title, knownBrands),
+    field: pos.primaryDomainLabelHe,
+    city: pos.primaryCity || pos.metaAnchorCity || pos.rawLocation || '',
+    openings: pos.openings,
+    active: true as const,
+    closedAt: null,
+  }))
+
+  const uncoveredSource =
+    rawSnapshot.alignment.topUncoveredCrmClusters.length > 0
+      ? rawSnapshot.alignment.topUncoveredCrmClusters.map((c) => ({
+          city: c.hubCity,
+          field: c.domainLabelHe,
+          openings: c.totalOpenings,
+          reason: 'no_active_campaign' as const,
+        }))
+      : clusterRes.clusters.slice(0, 20).map((c) => ({
+          city: c.hubCity,
+          field: c.domainLabelHe,
+          openings: c.totalOpenings,
+          reason: 'no_active_campaign' as const,
+        }))
+
   return {
     ok: true,
     generatedAt: rawSnapshot.generatedAt,
-    capabilities: MUSE_BRIDGE_CAPABILITIES,
-    campaignGuardrails: MUSE_CAMPAIGN_GUARDRAILS,
-    whatsappAttribution,
-    urgentPositions,
-    snapshot: {
-      ...publicSnapshot,
-      metaStatus: rawSnapshot.metaConnected ? 'connected' : 'disconnected',
-    },
-    clusters: clusterRes.clusters.slice(0, 15).map((cluster) => ({
+    activeJobs,
+    clusters: clusterRes.clusters.slice(0, 50).map((cluster) => ({
+      city: cluster.hubCity,
+      field: cluster.domainLabelHe,
+      openings: cluster.totalOpenings,
+      jobIds: cluster.positionIds,
       clusterId: cluster.clusterId,
       hubCity: cluster.hubCity,
       coveredCities: cluster.coveredCities,
@@ -379,6 +613,17 @@ export async function buildMuseBridgeSnapshotPayload(input: {
       synthesizedHours: cluster.synthesizedHours,
       readyPostBlueprint: cluster.readyPostBlueprint,
     })),
+    topUncoveredCrmClusters: uncoveredSource,
+    outcomes: outcomesBundle.outcomes,
+    outcomesByCampaign: outcomesBundle.outcomesByCampaign,
+    capabilities: MUSE_BRIDGE_CAPABILITIES,
+    campaignGuardrails: MUSE_CAMPAIGN_GUARDRAILS,
+    whatsappAttribution,
+    urgentPositions,
+    snapshot: {
+      ...publicSnapshot,
+      metaStatus: rawSnapshot.metaConnected ? 'connected' : 'disconnected',
+    },
     ...(input.includePositions
       ? {
           activePositionsCount: filteredPositions.length,

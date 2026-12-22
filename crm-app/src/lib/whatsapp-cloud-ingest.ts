@@ -501,6 +501,15 @@ export async function ingestWhatsAppCandidateLead(
   const ctwaClid = input.adReferral?.ctwaClid?.trim().slice(0, 180) || null
   const sourceValue = adId ? `WHATSAPP_CTWA_AD:${adId}` : 'WHATSAPP_BUSINESS_API'
 
+  const bracketCodeMatch = cleanMessage.match(/\[([A-Za-z0-9][A-Za-z0-9_-]{2,47})\]/)
+  const rawBracketCode = bracketCodeMatch?.[1]?.trim().toUpperCase() || null
+  const detectedCampaignCode =
+    rawBracketCode && (rawBracketCode.match(/[A-Z]/g) || []).length >= 2
+      ? rawBracketCode
+      : adId
+        ? `AD-${adId.replace(/[^A-Za-z0-9_-]/g, '')}`
+        : null
+
   const noteParts = [
     `📱 וואטסאפ עסקי (${new Date().toISOString().slice(0, 10)})`,
     adId ? `מודעת Meta #${adId}${adHeadline ? ` (${adHeadline})` : ''}` : null,
@@ -525,6 +534,10 @@ export async function ingestWhatsAppCandidateLead(
       resume: true,
       resumeUrl: true,
       source: true,
+      sourceChannel: true,
+      sourceCampaignCode: true,
+      sourceCampaignName: true,
+      firstMessageText: true,
     },
   })
 
@@ -545,6 +558,16 @@ export async function ingestWhatsAppCandidateLead(
         ...(extractedResumeText ? { resume: extractedResumeText } : {}),
         ...(savedResumeUrl ? { resumeUrl: savedResumeUrl } : {}),
         ...(adId && !existing.source?.startsWith('WHATSAPP_CTWA_AD:') ? { source: sourceValue } : {}),
+        ...(!existing.sourceChannel ? { sourceChannel: 'meta_whatsapp' } : {}),
+        ...(!existing.sourceCampaignCode && detectedCampaignCode
+          ? { sourceCampaignCode: detectedCampaignCode }
+          : {}),
+        ...(!existing.sourceCampaignName && adHeadline
+          ? { sourceCampaignName: adHeadline }
+          : {}),
+        ...(!existing.firstMessageText && cleanMessage
+          ? { firstMessageText: cleanMessage.slice(0, 1000) }
+          : {}),
         notes: mergedNotes,
         ...(tagIds.length > 0 ? { tags: { connect: tagIds.map((id) => ({ id })) } } : {}),
       },
@@ -566,6 +589,10 @@ export async function ingestWhatsAppCandidateLead(
               : {}),
           ...(savedResumeUrl ? { resumeUrl: savedResumeUrl } : {}),
           source: sourceValue,
+          sourceChannel: 'meta_whatsapp',
+          ...(detectedCampaignCode ? { sourceCampaignCode: detectedCampaignCode } : {}),
+          ...(adHeadline ? { sourceCampaignName: adHeadline } : {}),
+          ...(cleanMessage ? { firstMessageText: cleanMessage.slice(0, 1000) } : {}),
           notes: attributionNoteLine,
           ...(tagIds.length > 0 ? { tags: { connect: tagIds.map((id) => ({ id })) } } : {}),
         },

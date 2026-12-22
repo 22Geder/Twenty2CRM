@@ -68,6 +68,13 @@ export async function GET(request: NextRequest) {
   }
 }
 
+/**
+ * POST /api/muse/bridge
+ * מאפשר לסוכן Meta Muse להפעיל:
+ * - evaluate_candidate_matches: התאמת מאגר מועמדים קיימים למשרות פתוחות לפי עיר/תחום (או לפי candidateId), עם הגנת PII קשיחה.
+ * - ingest_whatsapp_lead: קליטת ליד וואטסאפ חדש ל-CRM.
+ * - sync_recent_capi_signals / sync_custom_audience: סנכרון SHA-256 ל-Meta CAPI או Custom Audience.
+ */
 export async function POST(request: NextRequest) {
   try {
     const auth = authenticateMuseBridgeRequest(request)

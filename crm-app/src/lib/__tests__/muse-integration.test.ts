@@ -19,6 +19,8 @@ const mocks = vi.hoisted(() => ({
     tag: { findMany: vi.fn() },
     interview: { findMany: vi.fn(), count: vi.fn() },
     application: { groupBy: vi.fn() },
+    employerEmailHistory: { findMany: vi.fn() },
+    activityLog: { create: vi.fn() },
   },
 }))
 
@@ -411,6 +413,698 @@ describe('/api/muse/bridge security, privacy, and campaign sync', () => {
       body: JSON.stringify({ action: 'delete_everything' }),
     })
     expect((await postMuseBridge(badReq)).status).toBe(400)
+  })
+
+  it('documents evaluate_candidate_matches schema in GET capabilities and rejects unscoped pool requests', async () => {
+    const getReq = new NextRequest('https://crm.example.test/api/muse/bridge', {
+      headers: { Authorization: `Bearer ${VALID_MUSE_KEY}` },
+    })
+    const getRes = await getMuseBridge(getReq)
+    expect(getRes.status).toBe(200)
+    const getBody = await getRes.json()
+    expect(getBody.capabilities.postActions).toContain('evaluate_candidate_matches')
+    expect(getBody.capabilities.postActionSchemas.evaluate_candidate_matches).toMatchObject({
+      privacyGuardrails: {
+        defaultNameFormat: 'first_name_plus_last_initial',
+        includeContactDefault: false,
+        requireExplicitOwnerApprovalForContact: true,
+        neverReturnsResumeOrDocuments: true,
+      },
+      poolModeRequest: {
+        example: {
+          action: 'evaluate_candidate_matches',
+          city: 'אשדוד',
+          domain: 'warehouse_logistics',
+          limit: 50,
+          includeContact: false,
+        },
+      },
+    })
+
+    const unscopedReq = new NextRequest('https://crm.example.test/api/muse/bridge', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${VALID_MUSE_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ action: 'evaluate_candidate_matches' }),
+    })
+    expect((await postMuseBridge(unscopedReq)).status).toBe(400)
+  })
+
+  it('evaluates Ashdod warehouse candidate pool with strict PII masking, flags, forklift/driving licenses, and score+freshness ranking', async () => {
+    mocks.loadActiveEnrichedCrmPositions.mockResolvedValueOnce({
+      totalActivePositions: 2,
+      knownEmployerNames: [SECRET_CLIENT_BRAND, 'סלע לוגיסטיקה'],
+      domainSummary: [],
+      positions: [
+        {
+          id: 'job-forklift-ashdod',
+          title: 'מחסנאי/ת רישיון מלגזה חובה לסלע לוגיסטיקה',
+          sanitizedTitle: 'מחסנאי/ת רישיון מלגזה חובה לסלע לוגיסטיקה',
+          rawLocation: 'אשדוד',
+          siteCities: ['אשדוד'],
+          primaryCity: 'אשדוד',
+          metaAnchorCity: 'אשדוד',
+          shuttleCities: ['אשקלון'],
+          macroRegion: 'שפלה ודרום-מרכז',
+          nationwide: false,
+          remote: false,
+          locationSource: 'location_field',
+          primaryDomain: 'warehouse_logistics',
+          primaryDomainLabelHe: 'מחסן, ליקוט, מלגזנים ולוגיסטיקה',
+          matchedDomains: ['warehouse_logistics'],
+          recommendedRolePack: 'warehouse_forklift_logistics',
+          detectedRolesHe: ['מחסנאי', 'מלגזן'],
+          detectedSkillsHe: ['רישיון מלגזה'],
+          salaryRange: '50 ש"ח לשעה',
+          hourlyMinIls: 50,
+          hourlyMaxIls: 50,
+          monthlyMinIls: null,
+          monthlyMaxIls: null,
+          workHours: 'משרה מלאה',
+          employmentType: 'Full-time',
+          benefits: null,
+          transportation: 'הסעות מאשקלון',
+          description: 'עבודה במחסן ממוחשב באשדוד',
+          requirements: 'חובה: ניסיון במחסן; חובה: רישיון מלגזה',
+          openings: 2,
+          priority: 5,
+          applicationsCount: 0,
+          hasRussianTranslation: false,
+          internalEmployerDoNotPublish: SECRET_CLIENT_BRAND,
+          searchFields: {
+            title: 'מחסנאי רישיון מלגזה',
+            description: 'עבודה במחסן',
+            requirements: 'רישיון מלגזה',
+            location: 'אשדוד',
+            keywords: 'מחסנאי, מלגזה',
+            employerName: '',
+            tagNames: ['מחסנאי'],
+          },
+        },
+        {
+          id: 'job-picker-ashdod',
+          title: 'מלקט/ת ומחסנאי/ת באשדוד',
+          sanitizedTitle: 'מלקט/ת ומחסנאי/ת באשדוד',
+          rawLocation: 'אשדוד',
+          siteCities: ['אשדוד'],
+          primaryCity: 'אשדוד',
+          metaAnchorCity: 'אשדוד',
+          shuttleCities: [],
+          macroRegion: 'שפלה ודרום-מרכז',
+          nationwide: false,
+          remote: false,
+          locationSource: 'location_field',
+          primaryDomain: 'warehouse_logistics',
+          primaryDomainLabelHe: 'מחסן, ליקוט, מלגזנים ולוגיסטיקה',
+          matchedDomains: ['warehouse_logistics'],
+          recommendedRolePack: 'warehouse_forklift_logistics',
+          detectedRolesHe: ['מלקט', 'מחסנאי'],
+          detectedSkillsHe: ['מסופון'],
+          salaryRange: '46 ש"ח לשעה',
+          hourlyMinIls: 46,
+          hourlyMaxIls: 46,
+          monthlyMinIls: null,
+          monthlyMaxIls: null,
+          workHours: 'משרה מלאה',
+          employmentType: 'Full-time',
+          benefits: null,
+          transportation: null,
+          description: 'ליקוט הזמנות עם מסופון במחסן באשדוד',
+          requirements: 'חובה: ניסיון בליקוט או מחסן',
+          openings: 3,
+          priority: 4,
+          applicationsCount: 0,
+          hasRussianTranslation: false,
+          internalEmployerDoNotPublish: SECRET_CLIENT_BRAND,
+          searchFields: {
+            title: 'מלקט ומחסנאי',
+            description: 'ליקוט הזמנות',
+            requirements: 'ניסיון בליקוט',
+            location: 'אשדוד',
+            keywords: 'ליקוט',
+            employerName: '',
+            tagNames: ['מלקט'],
+          },
+        },
+      ],
+    })
+
+    const sharedPositionsDb = [
+      {
+        id: 'job-forklift-ashdod',
+        title: 'מחסנאי/ת רישיון מלגזה חובה לסלע לוגיסטיקה',
+        location: 'אשדוד',
+        description: 'עבודה במחסן ממוחשב באשדוד',
+        requirements: 'חובה: ניסיון במחסן\nחובה: רישיון מלגזה',
+        salaryRange: '50 ש"ח לשעה',
+        employmentType: 'Full-time',
+        workHours: 'משרה מלאה',
+        benefits: null,
+        transportation: 'הסעות מאשקלון',
+        keywords: '["מסופון"]',
+        openings: 2,
+        priority: 5,
+        contactName: null,
+        active: true,
+        closedAt: null,
+        createdAt: new Date('2026-12-01T00:00:00.000Z'),
+        employerId: 'emp-sela',
+        employer: { id: 'emp-sela', name: SECRET_CLIENT_BRAND, email: 'hr@sela.invalid' },
+        tags: [{ id: 't1', name: 'מחסנאי', color: '#000' }],
+      },
+      {
+        id: 'job-picker-ashdod',
+        title: 'מלקט/ת ומחסנאי/ת באשדוד',
+        location: 'אשדוד',
+        description: 'ליקוט הזמנות עם מסופון במחסן באשדוד',
+        requirements: 'חובה: ניסיון בליקוט או מחסנאות',
+        salaryRange: '46 ש"ח לשעה',
+        employmentType: 'Full-time',
+        workHours: 'משרה מלאה',
+        benefits: null,
+        transportation: null,
+        keywords: '["מסופון"]',
+        openings: 3,
+        priority: 4,
+        contactName: null,
+        active: true,
+        closedAt: null,
+        createdAt: new Date('2026-12-05T00:00:00.000Z'),
+        employerId: 'emp-other',
+        employer: { id: 'emp-other', name: 'לוגיסטיקה דרום בע"מ', email: 'hr@south.invalid' },
+        tags: [{ id: 't2', name: 'ליקוט', color: '#000' }],
+      },
+    ]
+
+    const candidateRowsDb = [
+      {
+        id: 'cand-ashdod-top',
+        name: 'דוד אלמוג',
+        city: 'אשדוד',
+        phone: '052-1112233',
+        alternatePhone: null,
+        currentTitle: 'מחסנאי ומלגזן',
+        currentCompany: null,
+        yearsOfExperience: 4,
+        skills: 'מסופון, מלגזת היגש, ליקוט',
+        resume:
+          'מגורים: אשדוד\n2022 - 2026: מחסנאי ומלגזן במחסן לוגיסטי, 4 שנות ניסיון במחסן וליקוט עם מסופון.\nבעל רישיון מלגזה בתוקף + מלגזת היגש, רישיון נהיגה B. SECRET_RAW_CV_MARKER_1',
+        notes: null,
+        manualSummary: null,
+        unsubscribed: false,
+        unsubscribedAt: null,
+        hiredAt: null,
+        employmentStatus: null,
+        inProcessPositionId: null,
+        inProcessAt: null,
+        interviewDate: null,
+        source: 'WHATSAPP',
+        createdAt: new Date('2026-12-20T09:00:00.000Z'),
+        lastWhatsAppSentAt: new Date('2026-12-21T16:00:00.000Z'),
+        tags: [{ id: 't1', name: 'מחסנאי', color: '#000' }],
+        applications: [],
+        interviews: [],
+        whatsAppLogs: [],
+        communications: [],
+        candidateNotes: [],
+      },
+      {
+        id: 'cand-ganyavne-dropped',
+        name: 'אבי ביטון',
+        city: 'גן יבנה',
+        phone: '054-3334455',
+        alternatePhone: null,
+        currentTitle: 'מלקט ומחסנאי',
+        currentCompany: null,
+        yearsOfExperience: 2,
+        skills: 'ליקוט, מסופון',
+        resume:
+          'עיר: גן יבנה\nשנתיים ניסיון כמלקט ומחסנאי עם מסופון. אין רישיון מלגזה. רישיון C1 עד 12 טון. SECRET_RAW_CV_MARKER_2',
+        notes: 'ניסינו לחייג פעמיים - לא ענה',
+        manualSummary: null,
+        unsubscribed: false,
+        unsubscribedAt: null,
+        hiredAt: null,
+        employmentStatus: 'REJECTED',
+        inProcessPositionId: null,
+        inProcessAt: new Date('2026-10-01T10:00:00.000Z'),
+        interviewDate: null,
+        source: null,
+        createdAt: new Date('2026-10-01T08:00:00.000Z'),
+        lastWhatsAppSentAt: new Date('2026-11-15T12:00:00.000Z'),
+        tags: [],
+        applications: [
+          {
+            id: 'app-old-1',
+            positionId: 'job-Old',
+            status: 'REJECTED',
+            appliedAt: new Date('2026-10-02T00:00:00.000Z'),
+            updatedAt: new Date('2026-10-10T00:00:00.000Z'),
+            position: { employerId: 'emp-unrelated' },
+          },
+        ],
+        interviews: [],
+        whatsAppLogs: [],
+        communications: [],
+        candidateNotes: [],
+      },
+      {
+        id: 'cand-ashkelon-unsub',
+        name: 'שמעון חדד',
+        city: 'אשקלון',
+        phone: '050-6667788',
+        alternatePhone: null,
+        currentTitle: 'מחסנאי',
+        currentCompany: null,
+        yearsOfExperience: 5,
+        skills: 'מחסנאות, רישיון מלגזה, מסופון',
+        resume:
+          'מגורים: אשקלון\n5 שנות ניסיון כמחסנאי וליקוט עם מסופון, בעל רישיון מלגזה.',
+        notes: null,
+        manualSummary: null,
+        unsubscribed: true,
+        unsubscribedAt: new Date('2026-12-10T00:00:00.000Z'),
+        hiredAt: null,
+        employmentStatus: null,
+        inProcessPositionId: null,
+        inProcessAt: null,
+        interviewDate: null,
+        source: null,
+        createdAt: new Date('2026-12-01T08:00:00.000Z'),
+        lastWhatsAppSentAt: null,
+        tags: [],
+        applications: [],
+        interviews: [],
+        whatsAppLogs: [],
+        communications: [],
+        candidateNotes: [],
+      },
+      {
+        id: 'cand-hired-excluded',
+        name: 'משה לוי',
+        city: 'אשדוד',
+        phone: '053-9990001',
+        alternatePhone: null,
+        currentTitle: 'מחסנאי',
+        currentCompany: null,
+        yearsOfExperience: 6,
+        skills: 'מחסנאות, רישיון מלגזה',
+        resume: 'מחסנאי באשדוד 6 שנות ניסיון רישיון מלגזה',
+        notes: null,
+        manualSummary: null,
+        unsubscribed: false,
+        unsubscribedAt: null,
+        hiredAt: new Date('2026-12-15T00:00:00.000Z'),
+        employmentStatus: 'EMPLOYED',
+        inProcessPositionId: null,
+        inProcessAt: null,
+        interviewDate: null,
+        source: null,
+        createdAt: new Date('2026-12-01T00:00:00.000Z'),
+        lastWhatsAppSentAt: null,
+        tags: [],
+        applications: [],
+        interviews: [],
+        whatsAppLogs: [],
+        communications: [],
+        candidateNotes: [],
+      },
+      {
+        id: 'cand-inprocess-excluded',
+        name: 'רועי כהן',
+        city: 'בני דרום',
+        phone: '053-9990002',
+        alternatePhone: null,
+        currentTitle: 'מלגזן',
+        currentCompany: null,
+        yearsOfExperience: 3,
+        skills: 'מלגזן, רישיון מלגזה',
+        resume: 'מגורים: בני דרום. מלגזן עם רישיון מלגזה.',
+        notes: null,
+        manualSummary: null,
+        unsubscribed: false,
+        unsubscribedAt: null,
+        hiredAt: null,
+        employmentStatus: 'IN_PROCESS',
+        inProcessPositionId: 'other-active-pos',
+        inProcessAt: new Date('2026-12-19T00:00:00.000Z'),
+        interviewDate: null,
+        source: null,
+        createdAt: new Date('2026-12-18T00:00:00.000Z'),
+        lastWhatsAppSentAt: null,
+        tags: [],
+        applications: [],
+        interviews: [],
+        whatsAppLogs: [],
+        communications: [],
+        candidateNotes: [],
+      },
+    ]
+
+    mocks.prisma.position.findMany.mockResolvedValue(sharedPositionsDb)
+    mocks.prisma.candidate.findMany.mockResolvedValue(candidateRowsDb)
+    mocks.prisma.employerEmailHistory.findMany.mockResolvedValue([
+      {
+        candidateId: 'cand-ganyavne-dropped',
+        positionId: 'job-picker-ashdod',
+        employerId: 'emp-other',
+        sentAt: new Date('2026-11-20T10:00:00.000Z'),
+      },
+    ])
+    mocks.prisma.activityLog.create.mockResolvedValue({ id: 'audit-1' })
+
+    const defaultReq = new NextRequest('https://crm.example.test/api/muse/bridge', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${VALID_MUSE_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        action: 'evaluate_candidate_matches',
+        city: 'אשדוד',
+        domain: 'warehouse_logistics',
+        limit: 50,
+        includeContact: false,
+      }),
+    })
+
+    const defaultRes = await postMuseBridge(defaultReq)
+    expect(defaultRes.status).toBe(200)
+    const defaultBody = await defaultRes.json()
+    const rawJson = JSON.stringify(defaultBody)
+
+    expect(defaultBody.ok).toBe(true)
+    expect(defaultBody.mode).toBe('pool')
+    expect(defaultBody.openJobsCount).toBe(2)
+    expect(defaultBody.totalOpenings).toBe(5)
+    expect(defaultBody.excludedCounts).toEqual({
+      placed: 1,
+      inActiveProcess: 1,
+      unsubscribed: 0,
+    })
+
+    expect(rawJson).not.toContain('אלמוג')
+    expect(rawJson).not.toContain('ביטון')
+    expect(rawJson).not.toContain('חדד')
+    expect(rawJson).not.toContain('052-1112233')
+    expect(rawJson).not.toContain('0521112233')
+    expect(rawJson).not.toContain('054-3334455')
+    expect(rawJson).not.toContain('050-6667788')
+    expect(rawJson).not.toContain('SECRET_RAW_CV_MARKER')
+    expect(rawJson).not.toContain('סלע לוגיסטיקה')
+    expect(rawJson).not.toContain('לוגיסטיקה דרום')
+
+    expect(defaultBody.candidates).toHaveLength(3)
+    const [first, second, third] = defaultBody.candidates
+
+    expect(first).toMatchObject({
+      candidateId: 'cand-ashdod-top',
+      name: 'דוד א.',
+      maskedName: 'דוד א.',
+      city: 'אשדוד',
+      distanceToTargetCityKm: 0,
+      inPriorityBelt: true,
+      domain: 'warehouse_logistics',
+      lastRole: 'מחסנאי ומלגזן',
+      warehouseExperienceYears: 4,
+      forkliftLicense: {
+        status: 'yes',
+        hasLicense: true,
+        types: ['היגש'],
+        summaryHe: 'כן (היגש)',
+      },
+      drivingLicense: {
+        status: 'yes',
+        hasLicense: true,
+        categories: ['B'],
+        summaryHe: 'כן (B)',
+      },
+      crmStatus: 'חדש',
+      crmStatusCode: 'new',
+      phoneMasked: '****2233',
+      phone: null,
+      whatsappPhone972: null,
+      flags: {
+        alreadySentToJob: false,
+        alreadyInProcessWithEmployer: false,
+        didNotAnswerPreviously: false,
+        requestedUnsubscribe: false,
+      },
+    })
+    expect(first.matchingJobs.length).toBeGreaterThanOrEqual(2)
+    expect(first.matchingJobs[0].reasons.length).toBeGreaterThan(0)
+
+    expect(second).toMatchObject({
+      candidateId: 'cand-ganyavne-dropped',
+      name: 'אבי ב.',
+      city: 'גן יבנה',
+      inPriorityBelt: true,
+      warehouseExperienceYears: 2,
+      forkliftLicense: {
+        status: 'no',
+        hasLicense: false,
+      },
+      drivingLicense: {
+        status: 'yes',
+        categories: ['C1'],
+      },
+      crmStatus: 'נפל',
+      crmStatusCode: 'dropped',
+      lastContactAt: '2026-11-20T10:00:00.000Z',
+      flags: {
+        alreadySentToJob: true,
+        sentJobIds: ['job-picker-ashdod'],
+        alreadyInProcessWithEmployer: true,
+        didNotAnswerPreviously: true,
+        requestedUnsubscribe: false,
+      },
+    })
+    expect(second.distanceToTargetCityKm).toBeGreaterThan(0)
+    expect(second.distanceToTargetCityKm).toBeLessThan(12)
+    expect(second.matchingJobs.map((j: { jobId: string }) => j.jobId)).toEqual(['job-picker-ashdod'])
+
+    expect(third).toMatchObject({
+      candidateId: 'cand-ashkelon-unsub',
+      name: 'שמעון ח.',
+      city: 'אשקלון',
+      inPriorityBelt: true,
+      flags: {
+        requestedUnsubscribe: true,
+      },
+      phone: null,
+    })
+
+    mocks.loadActiveEnrichedCrmPositions.mockResolvedValueOnce({
+      totalActivePositions: 1,
+      knownEmployerNames: [SECRET_CLIENT_BRAND],
+      domainSummary: [],
+      positions: [
+        {
+          id: 'job-picker-ashdod',
+          title: 'מלקט/ת ומחסנאי/ת באשדוד',
+          sanitizedTitle: 'מלקט/ת ומחסנאי/ת באשדוד',
+          rawLocation: 'אשדוד',
+          siteCities: ['אשדוד'],
+          primaryCity: 'אשדוד',
+          metaAnchorCity: 'אשדוד',
+          shuttleCities: [],
+          macroRegion: 'שפלה ודרום-מרכז',
+          nationwide: false,
+          remote: false,
+          locationSource: 'location_field',
+          primaryDomain: 'warehouse_logistics',
+          primaryDomainLabelHe: 'מחסן, ליקוט, מלגזנים ולוגיסטיקה',
+          matchedDomains: ['warehouse_logistics'],
+          recommendedRolePack: 'warehouse_forklift_logistics',
+          detectedRolesHe: ['מלקט', 'מחסנאי'],
+          detectedSkillsHe: ['מסופון'],
+          salaryRange: '46 ש"ח לשעה',
+          hourlyMinIls: 46,
+          hourlyMaxIls: 46,
+          monthlyMinIls: null,
+          monthlyMaxIls: null,
+          workHours: 'משרה מלאה',
+          employmentType: 'Full-time',
+          benefits: null,
+          transportation: null,
+          description: 'ליקוט הזמנות עם מסופון במחסן באשדוד',
+          requirements: 'חובה: ניסיון בליקוט או מחסן',
+          openings: 3,
+          priority: 4,
+          applicationsCount: 0,
+          hasRussianTranslation: false,
+          internalEmployerDoNotPublish: SECRET_CLIENT_BRAND,
+          searchFields: {
+            title: 'מלקט ומחסנאי',
+            description: 'ליקוט הזמנות',
+            requirements: 'ניסיון בליקוט',
+            location: 'אשדוד',
+            keywords: 'ליקוט',
+            employerName: '',
+            tagNames: ['מלקט'],
+          },
+        },
+      ],
+    })
+
+    const contactReq = new NextRequest('https://crm.example.test/api/muse/bridge', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${VALID_MUSE_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        action: 'evaluate_candidate_matches',
+        city: 'אשדוד',
+        domain: 'warehouse_logistics',
+        limit: 50,
+        includeContact: true,
+      }),
+    })
+
+    const contactRes = await postMuseBridge(contactReq)
+    expect(contactRes.status).toBe(200)
+    const contactBody = await contactRes.json()
+
+    const davidContact = contactBody.candidates.find(
+      (c: { candidateId: string }) => c.candidateId === 'cand-ashdod-top'
+    )
+    expect(davidContact).toMatchObject({
+      phone: '052-1112233',
+      whatsappPhone972: '972521112233',
+    })
+
+    const unsubContact = contactBody.candidates.find(
+      (c: { candidateId: string }) => c.candidateId === 'cand-ashkelon-unsub'
+    )
+    expect(unsubContact.phone).toBeNull()
+    expect(unsubContact.whatsappPhone972).toBeNull()
+    expect(JSON.stringify(contactBody)).not.toContain('050-6667788')
+    expect(JSON.stringify(contactBody)).not.toContain('SECRET_RAW_CV_MARKER')
+    expect(mocks.prisma.activityLog.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          type: 'MUSE_BRIDGE_CONTACT_REVEAL',
+        }),
+      })
+    )
+  })
+
+  it('sorts equal-score candidates by last-contact freshness, excludes distant cities, and honors includeActiveOrHired override', async () => {
+    mocks.prisma.position.findMany.mockResolvedValue([
+      {
+        id: 'pos-1',
+        title: 'מחסנאי ממוחשב באשדוד',
+        location: 'אשדוד',
+        description: 'עבודה במחסן לוגיסטי מתקדם',
+        requirements: 'חובה: ניסיון במחסנאות',
+        salaryRange: '48 ש"ח לשעה',
+        employmentType: 'משרה מלאה',
+        workHours: '07:00-16:30',
+        benefits: null,
+        transportation: null,
+        keywords: null,
+        openings: 4,
+        priority: 3,
+        contactName: null,
+        active: true,
+        closedAt: null,
+        createdAt: new Date('2026-12-01T00:00:00.000Z'),
+        employerId: 'emp-1',
+        employer: { id: 'emp-1', name: SECRET_CLIENT_BRAND, email: 'hr@secret.invalid' },
+        tags: [],
+      },
+    ])
+    mocks.prisma.employerEmailHistory.findMany.mockResolvedValue([])
+
+    const makeWarehouseCandidate = (overrides: Record<string, unknown>) => ({
+      id: 'cand-base',
+      name: 'ירון סויסה',
+      city: 'אשדוד',
+      phone: '050-1234567',
+      alternatePhone: null,
+      currentTitle: 'מחסנאי',
+      currentCompany: null,
+      yearsOfExperience: 3,
+      skills: 'מחסנאות',
+      resume: 'מגורים: אשדוד. 3 שנות ניסיון כמחסנאי.',
+      notes: null,
+      manualSummary: null,
+      unsubscribed: false,
+      unsubscribedAt: null,
+      hiredAt: null,
+      employmentStatus: null,
+      inProcessPositionId: null,
+      inProcessAt: null,
+      interviewDate: null,
+      source: null,
+      createdAt: new Date('2026-11-01T00:00:00.000Z'),
+      lastWhatsAppSentAt: null,
+      tags: [],
+      applications: [],
+      interviews: [],
+      whatsAppLogs: [],
+      communications: [],
+      candidateNotes: [],
+      ...overrides,
+    })
+
+    mocks.prisma.candidate.findMany.mockResolvedValue([
+      makeWarehouseCandidate({
+        id: 'cand-older-contact',
+        name: 'אורי זגורי',
+        lastWhatsAppSentAt: new Date('2026-11-10T10:00:00.000Z'),
+      }),
+      makeWarehouseCandidate({
+        id: 'cand-fresher-contact',
+        name: 'בנימין פרץ',
+        lastWhatsAppSentAt: new Date('2026-12-21T10:00:00.000Z'),
+      }),
+      makeWarehouseCandidate({
+        id: 'cand-kiryat-malachi',
+        name: 'גדי אוחיון',
+        city: 'קריית מלאכי',
+        resume: 'מגורים: קריית מלאכי. 3 שנות ניסיון כמחסנאי.',
+      }),
+      makeWarehouseCandidate({
+        id: 'cand-haifa-far',
+        name: 'דני מחיפה',
+        city: 'חיפה',
+        resume: 'מגורים: חיפה. 5 שנות ניסיון כמחסנאי.',
+      }),
+      makeWarehouseCandidate({
+        id: 'cand-in-process-override',
+        name: 'הראל מזרחי',
+        employmentStatus: 'IN_PROCESS',
+        inProcessPositionId: 'other-job',
+      }),
+    ])
+
+    const res = await postMuseBridge(
+      new NextRequest('https://crm.example.test/api/muse/bridge', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${VALID_MUSE_KEY}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          action: 'evaluate_candidate_matches',
+          city: 'אשדוד',
+          domain: 'warehouse_logistics',
+          includeActiveOrHired: true,
+        }),
+      })
+    )
+    expect(res.status).toBe(200)
+    const body = await res.json()
+    const ids = body.candidates.map((c: { candidateId: string }) => c.candidateId)
+
+    expect(ids).not.toContain('cand-haifa-far')
+    expect(ids).toContain('cand-kiryat-malachi')
+    expect(ids).toContain('cand-in-process-override')
+    expect(ids.indexOf('cand-fresher-contact')).toBeLessThan(ids.indexOf('cand-older-contact'))
   })
 })
 

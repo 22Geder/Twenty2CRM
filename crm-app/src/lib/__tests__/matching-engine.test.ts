@@ -239,3 +239,58 @@ describe('מוכנות משרה להתאמה (בעת העלאה/עריכה)', ()
     expect(assessMatchingReadiness({ ...job, location: 'בני דרום - שמעון גרינבוים 1' }).geography).toMatchObject({ ok: true, measurableCities: ['בני דרום'] })
   })
 })
+describe('משקל story מוגבל (±5)', () => {
+  const warehouseJob: MatchingPosition = { title: 'מחסנאי', location: 'תל אביב', description: 'ליקוט ואריזה במחסן', active: true }
+  const base: MatchingCandidate = { city: 'תל אביב', currentTitle: 'מחסנאי', resume: 'מחסנאי, ליקוט הזמנות במחסן', tags: [] }
+
+  it('story תואם מעלה עד 5, עם נימוקים, וסכום הפירוט שווה לציון', () => {
+    const without = evaluateCandidatePosition(base, warehouseJob)
+    const withStory = evaluateCandidatePosition({
+      ...base,
+      story: {
+        version: 'story-v2',
+        mainRole: { value: 'מחסנאי', quote: 'מחסנאי, ליקוט הזמנות במחסן' },
+        domains: [{ name: 'מחסן ולוגיסטיקה', years: 3, quote: 'מחסנאי, ליקוט הזמנות במחסן' }],
+        physicalWork: { value: 'yes', quote: 'ליקוט הזמנות במחסן' },
+      },
+    }, warehouseJob)
+    expect(withStory.storyAdjustment.points).toBeGreaterThan(0)
+    expect(withStory.storyAdjustment.points).toBeLessThanOrEqual(5)
+    expect(withStory.score - without.score).toBe(withStory.storyAdjustment.points)
+    expect(withStory.storyAdjustment.reasons.length).toBeGreaterThan(0)
+    expect(Object.values(withStory.breakdown).reduce((sum, value) => sum + value, 0)).toBe(withStory.score)
+  })
+
+  it('תפקיד עיקרי אחר (אדמין) מוריד, אבל לא פוסל ולא משנה דרישת סף', () => {
+    const admin: MatchingCandidate = {
+      city: 'תל אביב', currentTitle: 'אדמיניסטרציה', resume: 'אדמיניסטרציה ורכש, תיאום מול מחסן החברה', tags: [],
+      story: {
+        version: 'story-v2',
+        mainRole: { value: 'אדמיניסטרציה ורכש', quote: 'אדמיניסטרציה ורכש' },
+        domains: [{ name: 'רכש', years: null, quote: 'אדמיניסטרציה ורכש' }],
+        physicalWork: { value: 'no', quote: 'אדמיניסטרציה ורכש' },
+      },
+    }
+    const result = evaluateCandidatePosition(admin, { ...warehouseJob, requirements: 'רישיון מלגזה - חובה' })
+    expect(result.storyAdjustment.points).toBeLessThan(0)
+    expect(result.storyAdjustment.points).toBeGreaterThanOrEqual(-5)
+    // רישיון לא אומת נשאר לבדיקה; ה־story לא מאשר ולא פוסל אותו.
+    expect(result.requirements[0].status).toBe('unknown')
+    expect(result.eligible).toBeNull()
+  })
+
+  it('story ישן (v1) או בלי ציטוטים לא משפיע על הציון', () => {
+    const without = evaluateCandidatePosition(base, warehouseJob)
+    const legacy = evaluateCandidatePosition({
+      ...base,
+      story: { version: 'story-v1', mainRole: { value: 'מחסנאי', quote: 'מחסנאי' }, domains: [], physicalWork: { value: 'yes', quote: 'ליקוט' } },
+    }, warehouseJob)
+    const noQuotes = evaluateCandidatePosition({
+      ...base,
+      story: { version: 'story-v2', mainRole: { value: 'מחסנאי', quote: '' }, domains: [{ name: 'מחסן', years: 9, quote: '' }], physicalWork: { value: 'yes', quote: '' } },
+    }, warehouseJob)
+    expect(legacy.score).toBe(without.score)
+    expect(noQuotes.score).toBe(without.score)
+    expect(legacy.storyAdjustment.points).toBe(0)
+  })
+})

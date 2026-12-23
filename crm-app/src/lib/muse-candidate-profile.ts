@@ -472,6 +472,10 @@ export function buildShortMuseMatchReasons(
     reasons.push(`יתרונות מזוהים: ${metCredentialsAndSkills.slice(0, 3).join(', ')}`)
   }
 
+  if (match.storyAdjustment?.points) {
+    reasons.push(...match.storyAdjustment.reasons)
+  }
+
   if (match.location.eligible === true) {
     if (match.location.matchType === 'exact' && match.location.matchedCity) {
       reasons.push(`מגורים ב${match.location.matchedCity}`)
@@ -503,7 +507,7 @@ export function buildShortMuseMatchReasons(
     reasons.push(`לבירור: ${shortReq}`)
   }
 
-  return reasons.slice(0, 4)
+  return reasons.slice(0, 5)
 }
 
 export function isCityInTargetPriorityBelt(

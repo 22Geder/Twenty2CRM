@@ -39,12 +39,14 @@ function storyForAvigdor(aiProfile?: string | null) {
   const story = parseStoredStory(aiProfile)
   if (!story) return null
   return {
+    version: story.version,
     mainRole: story.mainRole?.value ?? null,
     domains: story.domains.map((d) => ({ name: d.name, years: d.years })),
     physicalWork: story.physicalWork.value,
     licenses: story.licenses.map((l) => l.name),
     shifts: story.shifts?.value ?? null,
     summaryHe: story.summaryHe,
+    needsReview: story.needsReview ?? [],
   }
 }
 

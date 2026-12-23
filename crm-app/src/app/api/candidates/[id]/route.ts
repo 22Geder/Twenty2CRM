@@ -10,6 +10,7 @@ import { syncCandidateInterviewToTeamCalendars } from "@/lib/candidate-interview
 import { syncCandidateStatusToTeamCalendars } from "@/lib/candidate-status-calendar"
 import { z } from "zod"
 import type { Prisma } from "@prisma/client"
+import { ensureCandidateStory } from "@/lib/candidate-story"
 
 const explicitStatusSchema = z.object({
   statusPositionId: z.string().trim().min(1).max(200),
@@ -354,6 +355,11 @@ export async function PUT(
         : await updateCandidate(prisma)
     if (!candidate) {
       return NextResponse.json({ error: "המשרה אינה קיימת או אינה פעילה" }, { status: 400 })
+    }
+
+    // קורות חיים השתנו: הבנת סיפור מחדש (קריאה אחת לפי hash), אחרי התשובה.
+    if (resume !== undefined && resume && resume !== existingCandidate.resume) {
+      runAfterResponse(() => ensureCandidateStory(id).catch(() => null))
     }
 
     // הסטטוס כבר נשמר. סנכרון הפניות, יומן, מייל ו-Meta CAPI רצים אחרי התשובה

@@ -6,6 +6,13 @@ import { compareEvidenceMatches, evaluatePreparedMatch, isSuggestedMatch, prepar
 import { normalizeMatchingText } from './matching-text'
 import { DEFAULT_RADIUS_KM } from './matching-location'
 import { applySemanticReview, reviewMatchingSemantics } from './matching-semantic'
+import { isCurrentStory, parseStoredStory } from './candidate-story'
+
+/** story v2 בלבד עובר למנוע; aiProfile עצמו לא יוצא בתשובות. */
+function withStory<T extends { aiProfile?: string | null }>(candidate: T) {
+  const story = parseStoredStory(candidate.aiProfile)
+  return { ...candidate, story: isCurrentStory(story) ? story : null }
+}
 
 export const matchingIdSchema = z.string().trim().min(1).max(128).regex(/^[a-zA-Z0-9_-]+$/)
 const limits = new Map<string, { startsAt: number; count: number }>()
@@ -55,7 +62,7 @@ export const matchingPositionSelect = {
 export function matchScoreBreakdown(match: EvidenceMatch) {
   return {
     ...match.breakdown, roleMaxPossible: MATCHING_WEIGHTS.role, skillsMaxPossible: MATCHING_WEIGHTS.skills,
-    requirementsMaxPossible: MATCHING_WEIGHTS.requirements, locationMaxPossible: MATCHING_WEIGHTS.location,
+    requirementsMaxPossible: MATCHING_WEIGHTS.requirements, locationMaxPossible: MATCHING_WEIGHTS.location, storyMaxPossible: 5,
     // שדות תאימות לא מציגים ניקוד מקומי כ-Gemini או דירוג אנושי.
     tags: 0, partial: 0, experience: 0, rating: 0, title: match.breakdown.role,
     freshness: 0, contact: 0, resume: 0, linkedin: 0, tagsMaxPossible: 0,
@@ -79,7 +86,7 @@ export function evidenceResponse(match: EvidenceMatch) {
     locationMatch: match.location.eligible === true, locationMatchType: match.location.matchType,
     locationDetails: match.location, isExactCity: match.location.isExactCity,
     isNationwide: match.location.isNationwide, distanceKm: match.location.distanceKm,
-    scoreBreakdown: matchScoreBreakdown(match), requirementChecks: match.requirements,
+    scoreBreakdown: matchScoreBreakdown(match), storyAdjustment: match.storyAdjustment, requirementChecks: match.requirements,
     evidence: match.evidence, confidence: match.confidence, coverage: match.coverage,
     semanticReview: match.semanticReview,
     engineVersion: MATCHING_ENGINE_VERSION, aiAnalyzed: !!match.semanticReview && match.semanticReview.status !== 'unavailable',
@@ -87,20 +94,21 @@ export function evidenceResponse(match: EvidenceMatch) {
 }
 
 export async function getCandidateMatchScan(candidateId: string, positionId?: string) {
-  const candidate = await prisma.candidate.findUnique({
+  const candidateRow = await prisma.candidate.findUnique({
     where: { id: candidateId },
     select: {
-      ...matchingCandidateSelect,
+      ...matchingCandidateSelect, aiProfile: true,
       applications: { select: { positionId: true, position: { select: { employerId: true } } } },
     },
   })
-  if (!candidate) return null
+  if (!candidateRow) return null
+  const { aiProfile: _aiProfile, ...candidate } = candidateRow
   const positions = await prisma.position.findMany({
     where: { active: true, closedAt: null, ...(positionId ? { id: positionId } : {}) },
     select: matchingPositionSelect,
     orderBy: { id: 'asc' },
   })
-  const prepared = prepareMatchingCandidate(candidate)
+  const prepared = prepareMatchingCandidate(withStory(candidateRow))
   const company = normalizeMatchingText(candidate.currentCompany ?? '')
   const scored = positions.map(position => {
     const match = evaluatePreparedMatch(prepared, prepareMatchingPosition(position))
@@ -173,7 +181,7 @@ export async function scanMatchingCandidates(position: MatchingPosition, positio
     for (const candidate of page) {
       if (!passesScanFilter(candidate, filter)) continue
       totalScanned++
-      const match = evaluatePreparedMatch(prepareMatchingCandidate(candidate), job)
+      const match = evaluatePreparedMatch(prepareMatchingCandidate(withStory(candidate)), job)
       if (isSuggestedMatch(match)) { totalSuggested++; ranked.push({ candidate, match }) }
     }
     ranked.sort((a, b) => compareEvidenceMatches(a.match, b.match) || a.candidate.id.localeCompare(b.candidate.id))
@@ -184,7 +192,7 @@ export async function scanMatchingCandidates(position: MatchingPosition, positio
   }
   return {
     candidates: ranked.slice(offset, offset + limit).map(({ candidate, match }) => {
-      const { resume: _resume, skills: _skills, ...summary } = candidate
+      const { resume: _resume, skills: _skills, aiProfile: _aiProfile, ...summary } = candidate
       return {
         ...summary, ...evidenceResponse(match),
         hasApplied: candidate.applications.length > 0,
@@ -199,7 +207,7 @@ export async function scanMatchingCandidates(position: MatchingPosition, positio
     offset, limit, hasMore: offset + limit < totalSuggested,
     scanComplete: true, daysBack: null, aiPowered: false, geminiAnalyzed: 0,
     engineVersion: MATCHING_ENGINE_VERSION, radiusKm: DEFAULT_RADIUS_KM,
-    algorithm: `תפקיד 35 / כישורים 25 / דרישות 25 / מיקום 15 (עד ${DEFAULT_RADIUS_KM} ק"מ אווירי); ציון עזר ולא הסתברות`,
+    algorithm: `תפקיד 35 / כישורים 25 / דרישות 25 / מיקום 15 / story עד ±5 (עד ${DEFAULT_RADIUS_KM} ק"מ אווירי); ציון עזר ולא הסתברות`,
   }
 }
 
@@ -207,7 +215,7 @@ async function readCandidatePage(positionId: string, cursor?: string) {
   return prisma.candidate.findMany({
     take: 50, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}), orderBy: { id: 'asc' },
     select: {
-      ...matchingCandidateSelect, hiredAt: true,
+      ...matchingCandidateSelect, aiProfile: true, hiredAt: true,
       _count: { select: { applications: true, interviews: true } },
       applications: { where: { positionId: positionId || '__none__' }, select: { id: true, status: true } },
     },

@@ -11,6 +11,7 @@ import { findMatchingTags, getUniqueCategories, RECRUITMENT_TAGS, type MatchedTa
 import { sendCandidateUploadEmail } from '@/lib/process-notifications';
 import { createCandidateUpdate } from '@/lib/candidate-updates';
 import { extractCandidateCity } from '@/lib/matching-location';
+import { ensureCandidateStory } from '@/lib/candidate-story';
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || "");
 const WordExtractor = require('word-extractor') as new () => {
@@ -1718,6 +1719,9 @@ export async function POST(request: NextRequest) {
       id: candidateId
     };
     
+    // הבנת סיפור v2 אחרי כל כתיבות aiProfile של ההעלאה, כדי שלא תידרס. לא חוסם תשובה.
+    if (candidateId) void ensureCandidateStory(candidateId);
+
     await sendCandidateUploadEmail({
       candidateName: name,
       phone,

@@ -22,6 +22,7 @@ import {
   type PreparedMatchingPosition,
 } from './matching-engine'
 import { evaluateMatchingLocation } from './matching-location'
+import { isCurrentStory, parseStoredStory } from './candidate-story'
 import { normalizeMatchingText } from './matching-text'
 import { maskPhone, normalizeMobileForWhatsApp } from './recontact-whatsapp'
 import {
@@ -191,7 +192,7 @@ export async function loadScopedPositions(scope: { city?: string; domain?: CrmCa
 export const candidateProfileSelect = {
   id: true, name: true, city: true, phone: true, alternatePhone: true, email: true,
   currentTitle: true, currentCompany: true, yearsOfExperience: true, skills: true,
-  resume: true, notes: true, manualSummary: true, unsubscribed: true, unsubscribedAt: true,
+  resume: true, aiProfile: true, notes: true, manualSummary: true, unsubscribed: true, unsubscribedAt: true,
   hiredAt: true, employmentStatus: true, inProcessPositionId: true, inProcessAt: true,
   interviewDate: true, source: true, createdAt: true, lastWhatsAppSentAt: true,
   tags: { select: { id: true, name: true, color: true } },
@@ -263,7 +264,9 @@ export function buildCandidateProfile(cand: ProfileRow, scrub: Scrubber, extraCo
     ...extraContactMs,
   ].filter((value): value is number => value !== null)
 
-  const prepared = prepareMatchingCandidate(cand)
+  // story v2 מאומת־ציטוטים בלבד רשאי להשפיע על הציון (±5 במנוע).
+  const story = parseStoredStory(cand.aiProfile)
+  const prepared = prepareMatchingCandidate({ ...cand, story: isCurrentStory(story) ? story : null })
   const { domain, domainLabelHe, detectedRolesHe } = inferCandidateDomainAndRoles(prepared)
   const rawTitle = cand.currentTitle?.trim()
   const company = cand.currentCompany?.trim()
@@ -614,6 +617,7 @@ function evaluateCandidate(
         score: item.match.score,
         matchStatus: item.match.status === 'matched' ? ('matched' as const) : ('review' as const),
         reasons: buildShortMuseMatchReasons(item.match, []).map(reason => scrub(reason)),
+        storyAdjustment: item.match.storyAdjustment,
         alreadySentToJob: item.alreadySentToJob,
         sameEmployerHistory: item.sameEmployerHistory,
       })),

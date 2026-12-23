@@ -10,6 +10,7 @@ import {
   type DeepPositionAnalysis,
   type HumanReadingResult
 } from "@/lib/advanced-matching"
+import { ensureCandidateStory } from "@/lib/candidate-story"
 
 /**
  * 🧠 ULTRA AI Analyzer API
@@ -58,6 +59,8 @@ export async function POST(request: NextRequest) {
             }
           })
           console.log("✅ Updated candidate:", candidateId)
+          // aiProfile נדרס בניתוח העמוק; הבנת סיפור v2 נבנית מחדש מה־CV שנשמר.
+          void ensureCandidateStory(candidateId)
         }
       } catch (error) {
         console.error("Error saving to candidate:", error)

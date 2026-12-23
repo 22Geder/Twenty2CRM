@@ -11,6 +11,7 @@ import { sendCrmConversionSignalToMeta } from './meta-crm-bridge'
 import { findMatchingTags } from './recruitment-tags'
 import { ensureDirectoryExists, filePathToUrl, getResumesPath } from './storage-config'
 import { sanitizeEmployerNamesFromText } from './crm-campaign-intelligence'
+import { ensureCandidateStory } from './candidate-story'
 
 export const WHATSAPP_MAX_MEDIA_BYTES = 10 * 1024 * 1024 // 10MB max per safety rules
 const META_GRAPH_BASE = 'https://graph.facebook.com/v22.0'
@@ -675,6 +676,9 @@ export async function ingestWhatsAppCandidateLead(
       },
     })
     .catch(() => {})
+
+  // הבנת סיפור v2 רק כשחולץ טקסט CV אמיתי, לא מהודעת צ'אט בלבד. לא חוסם קליטה.
+  if (extractedResumeText) void ensureCandidateStory(candidateId)
 
   // שידור מיידי של אות Lead מוצפן SHA-256 לפיקסל Meta CAPI
   await sendCrmConversionSignalToMeta({

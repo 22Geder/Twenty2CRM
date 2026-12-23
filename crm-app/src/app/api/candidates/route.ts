@@ -417,7 +417,7 @@ export async function POST(request: NextRequest) {
       }
     })
 
-    // הבנת סיפור, שלב 1: רק חדשים מאשדוד, לא חוסם קליטה
+    // הבנת סיפור v2: כל מועמד עם CV, בכל עיר. קריאה אחת לפי hash, לא חוסם קליטה
     void ensureCandidateStory(candidate.id)
 
     await sendCandidateUploadEmail({

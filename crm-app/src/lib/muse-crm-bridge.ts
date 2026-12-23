@@ -141,7 +141,9 @@ const evaluateCandidateMatchesSchema = z.object({
 const backfillCandidateStoriesSchema = z.object({
   action: z.literal('backfill_candidate_stories'),
   // מילוי אחורה מוגבל בלבד: ברירת מחדל 20, מקסימום 50 למנה.
+  // scope=recent90 (ברירת מחדל, גם בלי scope): כל הארץ, נכנסו ב־90 יום. scope=all: כל המאגר עם CV.
   limit: z.number().int().min(1).max(STORY_BACKFILL_MAX_LIMIT).optional().default(STORY_BACKFILL_DEFAULT_LIMIT),
+  scope: z.enum(['recent90', 'all']).optional().default('recent90'),
 })
 
 const toDocSchema = (schema: z.ZodType) => z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any' })
@@ -194,9 +196,9 @@ export const MUSE_BRIDGE_CAPABILITIES = {
     },
     backfill_candidate_stories: {
       descriptionHe:
-        'מילוי אחורה מוגבל של הבנת story: רק אשדוד, נכנסו ב־90 הימים האחרונים, יש CV, אין story תקין או שה־hash שונה. ברירת מחדל 20, מקסימום 50, עיבוד סדרתי. מחזיר eligible/processed/filled/skipped/failed. לא משנה ציון או סדר.',
+        'מילוי אחורה מוגבל של הבנת story v2: scope=recent90 כל הארץ נכנסו ב־90 יום (ברירת מחדל), scope=all כל המאגר עם CV. אין story תקין מהגרסה הנוכחית או שה־hash שונה. ברירת מחדל 20, מקסימום 50, עיבוד סדרתי, עצירה בכשלונות רצופים. מחזיר scope/totalInScope/eligible/processed/filled/skipped/failed/remainingEligible/coverage/stoppedEarly.',
       required: ['action'],
-      example: { action: 'backfill_candidate_stories', limit: 20 },
+      example: { action: 'backfill_candidate_stories', limit: 20, scope: 'recent90' },
       jsonSchema: toDocSchema(backfillCandidateStoriesSchema),
     },
     evaluate_candidate_matches: {
@@ -926,7 +928,7 @@ export async function runMuseBridgeSyncAction(
   if (payload.action === 'job_pipeline') return jobPipeline(payload)
   if (payload.action === 'recruiter_report_data') return recruiterReportData(payload)
   if (payload.action === 'backfill_candidate_stories') {
-    const result = await backfillCandidateStories(payload.limit)
+    const result = await backfillCandidateStories({ limit: payload.limit, scope: payload.scope })
     return { ok: true, httpStatus: 200, action: payload.action, ...result }
   }
 

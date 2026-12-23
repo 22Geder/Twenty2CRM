@@ -8,6 +8,13 @@ import {
 export const MATCHING_ENGINE_VERSION = 'evidence-v1'
 export const MATCHING_WEIGHTS = { role: 35, skills: 25, requirements: 25, location: 15 } as const
 export type MatchTag = { id?: string; name: string; color?: string | null }
+/** הבנת סיפור מאומתת־ציטוטים (candidate-story v2). משקל מוגבל בלבד, ראו storyAdjustment. */
+export type MatchingStorySignal = {
+  version?: string
+  mainRole?: { value: string; quote: string } | null
+  domains?: ReadonlyArray<{ name: string; years: number | null; quote: string }>
+  physicalWork?: { value: 'yes' | 'no' | 'unknown'; quote: string }
+}
 export type MatchingCandidate = {
   id?: string
   name?: string | null
@@ -17,6 +24,7 @@ export type MatchingCandidate = {
   skills?: string | readonly string[] | null
   tags?: readonly MatchTag[]
   yearsOfExperience?: number | null
+  story?: MatchingStorySignal | null
 }
 export type MatchingPosition = {
   id?: string
@@ -52,7 +60,9 @@ export type EvidenceMatch = {
   professionalEvidence: boolean
   roleMatch: 'direct' | 'related' | 'metadata' | 'none'
   location: MatchingLocationResult
-  breakdown: { role: number; skills: number; requirements: number; location: number }
+  breakdown: { role: number; skills: number; requirements: number; location: number; story: number }
+  /** תיקון story מוגבל: ‎-5 עד ‎+5 נקודות. לא משנה רישיון/דרישת סף/זכאות. */
+  storyAdjustment: { points: number; reasons: string[] }
   requirements: RequirementCheck[]
   evidence: SourcedEvidence[]
   matchingTerms: string[]
@@ -350,6 +360,58 @@ export function evaluatePreparedLocation(candidateCity: string | null, job: Prep
   return location
 }
 
+export const STORY_SCORE_MAX_POINTS = 5
+const STORY_GENERIC_TOKENS = new Set(['עובד', 'עובדת', 'עובדים', 'דרוש', 'דרושה', 'מנהל', 'מנהלת', 'אחראי', 'אחראית', 'ניסיון', 'תחום', 'עבודה', 'כללי', 'כללית', 'worker', 'manager', 'experience'])
+const PHYSICAL_JOB = /מחסנ|מלגז|ליקוט|מלקט|אריז|פריקה|טעינה|הרמה|ייצור|מפעל|נהג|שליח|הפצה|שינוע|warehouse|forklift|picker|packer|driver|production/i
+
+function storyTokens(text: string): Set<string> {
+  return new Set(normalizeMatchingText(text).split(' ').filter(token => token.length >= 3 && !STORY_GENERIC_TOKENS.has(token)))
+}
+
+/**
+ * משקל story קטן ומוגבל (±5): תפקיד עיקרי/תחומים שתואמים למשרה מעלים,
+ * תפקיד עיקרי אחר (למשל אדמין/פארמה מול מחסן) ועבודה לא־פיזית מול משרה פיזית מורידים.
+ * רק קביעות עם ציטוט נספרות. רישיון ודרישות סף לא משתנים מה־story לבדו.
+ */
+export function storyScoreAdjustment(
+  story: MatchingStorySignal | null | undefined,
+  job: PreparedMatchingPosition,
+  roleMatch: EvidenceMatch['roleMatch'],
+): { points: number; reasons: string[] } {
+  if (!story || (story.version && story.version !== 'story-v2')) return { points: 0, reasons: [] }
+  const mainRole = story.mainRole?.quote?.trim() ? story.mainRole : null
+  const domains = (story.domains ?? []).filter(domain => domain.quote?.trim())
+  const physical = story.physicalWork?.quote?.trim() ? story.physicalWork : null
+  if (!mainRole && !domains.length && !physical) return { points: 0, reasons: [] }
+
+  const titleTokens = storyTokens(job.input.title)
+  const jobTokens = storyTokens(job.text)
+  const overlaps = (text: string, tokens: Set<string>) => [...storyTokens(text)].some(token => tokens.has(token))
+  const mainRoleMatches = Boolean(mainRole && overlaps(mainRole.value, titleTokens))
+  const domainMatches = domains.some(domain => overlaps(domain.name, titleTokens) || overlaps(domain.name, jobTokens))
+  const physicalJob = PHYSICAL_JOB.test(job.text)
+
+  let points = 0
+  const reasons: string[] = []
+  if (mainRoleMatches || domainMatches) {
+    points += 3
+    reasons.push(`story: התפקיד העיקרי/תחום הניסיון תואם למשרה (+3)`)
+  } else if (mainRole && domains.length && (roleMatch === 'related' || roleMatch === 'metadata' || roleMatch === 'none')) {
+    // מילת מפתח בלבד, אבל הסיפור אומר שהתפקיד העיקרי אחר.
+    points -= 3
+    reasons.push(`story: התפקיד העיקרי אינו בתחום המשרה (-3)`)
+  }
+  if (physicalJob && physical?.value === 'yes') {
+    points += 2
+    reasons.push('story: עבודה פיזית מתועדת למשרה פיזית (+2)')
+  } else if (physicalJob && physical?.value === 'no') {
+    points -= 2
+    reasons.push('story: רקע לא־פיזי מול משרה פיזית (-2)')
+  }
+  points = Math.max(-STORY_SCORE_MAX_POINTS, Math.min(STORY_SCORE_MAX_POINTS, points))
+  return { points, reasons }
+}
+
 export function evaluatePreparedMatch(candidate: PreparedMatchingCandidate, job: PreparedMatchingPosition, options: { maxDistanceKm?: number; asOf?: Date } = {}): EvidenceMatch {
   const titleRoles = [...job.titleIndex.byConcept.keys()].filter(term => getMatchingConcept(term)?.kind === 'role')
   const roleConcepts = [...new Set(candidate.sources.filter(source => source.field !== 'tags').flatMap(source => [...source.index.byConcept.keys()]))]
@@ -388,8 +450,12 @@ export function evaluatePreparedMatch(candidate: PreparedMatchingCandidate, job:
   const professionalEvidence = roleMatch === 'direct' || roleMatch === 'related' || (specializedSkills.length >= 2) || (job.entryLevel && candidate.sources.some(source => source.field !== 'tags' && source.index.evidence.some(item => item.assertion === 'aspiration' && titleRoles.includes(item.concept))))
   const unavailable = job.input.active === false || !!job.input.closedAt
   const eligible = unavailable || location.eligible === false || hardContradiction ? false : location.eligible === null || unknownRequired ? null : true
-  const breakdown = { role, skills, requirements: requirementsScore, location: location.score }
-  const score = Math.min(100, role + skills + requirementsScore + location.score)
+  const storyRaw = storyScoreAdjustment(candidate.input.story, job, roleMatch)
+  const baseScore = role + skills + requirementsScore + location.score
+  const score = Math.max(0, Math.min(100, baseScore + storyRaw.points))
+  // הנקודות האפקטיביות אחרי תקרה/רצפה, כדי שסכום הפירוט תמיד שווה לציון.
+  const storyAdjustment = { points: score - baseScore, reasons: storyRaw.reasons }
+  const breakdown = { role, skills, requirements: requirementsScore, location: location.score, story: storyAdjustment.points }
   const status: EvidenceMatch['status'] = eligible === false ? 'ineligible' : !professionalEvidence ? 'insufficient_evidence'
     : unknownRequired || location.eligible === null || roleMatch !== 'direct' ? 'review' : 'matched'
   const evidence = uniqueEvidence([...roleEvidence, ...matchedSkills.flatMap(check => check.evidence), ...requirements.flatMap(check => check.evidence)])
@@ -399,7 +465,9 @@ export function evaluatePreparedMatch(candidate: PreparedMatchingCandidate, job:
   if (roleMatch === 'related') strengths.push('תועד רקע בתחום קרוב; אין בכך הוכחה לניסיון בתפקיד המדויק.')
   if (matchedSkills.length) strengths.push(`כישורים מתועדים: ${matchedSkills.map(item => getMatchingConcept(item.term)?.label ?? item.term).join(', ')}`)
   if (location.eligible === true) strengths.push(location.reason)
+  if (storyAdjustment.points > 0) strengths.push(...storyAdjustment.reasons)
   const weaknesses = requirements.filter(check => check.status === 'unknown' || check.status === 'contradicted').map(check => `${check.status === 'contradicted' ? 'סתירה לדרישה' : 'לא אומת'}: ${check.text}`)
+  if (storyAdjustment.points < 0) weaknesses.push(...storyAdjustment.reasons)
   if (!professionalEvidence) weaknesses.push('לא נמצאה עדות מספקת להתאמה מקצועית; התאמת עיר בלבד אינה המלצה.')
   if (location.eligible !== true) weaknesses.push(location.reason)
   if (candidate.quality === 'unreadable') weaknesses.push('טקסט קורות החיים חשוד כלא קריא; נדרש חילוץ מחדש או OCR. המידע המובנה עדיין נבדק.')
@@ -411,7 +479,7 @@ export function evaluatePreparedMatch(candidate: PreparedMatchingCandidate, job:
         : 'חסר בסיס מקצועי להמלצה; יש להשלים מידע, לא להסיק חוסר יכולת.'
   return {
     version: MATCHING_ENGINE_VERSION, score, status, eligible, shouldProceed: status === 'matched', professionalEvidence,
-    roleMatch, location, breakdown, requirements, evidence, matchingTerms, strengths, weaknesses, recommendation,
+    roleMatch, location, breakdown, storyAdjustment, requirements, evidence, matchingTerms, strengths, weaknesses, recommendation,
     confidence: status === 'matched' && candidate.quality === 'readable' && scored.length > 0 ? 'high' : professionalEvidence ? 'medium' : 'low',
     coverage: {
       candidateCharacters: candidate.sources.filter(source => source.field !== 'tags').reduce((sum, source) => sum + source.original.length, 0),

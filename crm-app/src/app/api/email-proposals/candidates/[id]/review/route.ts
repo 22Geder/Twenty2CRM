@@ -8,6 +8,7 @@ import { createGmailClient } from "@/lib/gmail-mailboxes"
 import { collectResumeAttachments } from "@/lib/gmail-email-proposals-scan"
 import { EMAIL_ATTACHMENT_MAX_BYTES, extractTextFromJobFile } from "@/lib/document-text-extraction"
 import { deserializeParsedCandidate, normalizeIsraeliPhone, safeResumeFileName } from "@/lib/email-proposals"
+import { ensureCandidateStory } from "@/lib/candidate-story"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -111,6 +112,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       where: { id },
       data: { status: "APPROVED", candidateId: candidate.id, reviewedById: authorization.user.id, reviewedAt: new Date() },
     })
+    // הבנת סיפור v2 למועמד החדש (יש טקסט CV), לא חוסם תשובה.
+    void ensureCandidateStory(candidate.id)
     return NextResponse.json({ success: true, status: "APPROVED", candidateId: candidate.id })
   } catch {
     console.error("[email-proposals-candidate-review] Error")

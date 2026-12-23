@@ -9,6 +9,7 @@ import {
   type Part,
 } from "@google/generative-ai"
 import { scoreCandidateAgainstPosition } from "@/lib/avigdor-fast-match"
+import { parseStoredStory } from "@/lib/candidate-story"
 import { lookupCrmHowTo } from "@/lib/avigdor-system-knowledge"
 import { buildMetaCrmIntelligenceSnapshot } from "@/lib/meta-crm-bridge"
 import { generateMuseChatTurn, isMuseModelConfigured } from "@/lib/muse-ai"
@@ -34,6 +35,19 @@ const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || "")
 // לכל משתמש: 10 בקשות בדקה ואחת במקביל, בזיכרון המופע בלבד (לא מגבלה מבוזרת).
 const chatRequestLimiter = new AvigdorChatRequestLimiter()
 
+function storyForAvigdor(aiProfile?: string | null) {
+  const story = parseStoredStory(aiProfile)
+  if (!story) return null
+  return {
+    mainRole: story.mainRole?.value ?? null,
+    domains: story.domains.map((d) => ({ name: d.name, years: d.years })),
+    physicalWork: story.physicalWork.value,
+    licenses: story.licenses.map((l) => l.name),
+    shifts: story.shifts?.value ?? null,
+    summaryHe: story.summaryHe,
+  }
+}
+
 const AVIGDOR_PERSONA = `
 אתה אביגדור, העוזר הדיגיטלי הפנימי של חברת ההשמה "22JOBS" (חברת כוח אדם והשמה בישראל בע"מ).
 אתה עוזר לצוות המגייסים הפנימי של החברה בתוך מערכת ה-CRM - לא מדבר עם מועמדים או מעסיקים חיצוניים.
@@ -56,6 +70,10 @@ const AVIGDOR_PERSONA = `
 - אל תחשוף מיילים/טלפונים של מועמדים אלא אם המגייס ביקש זאת במפורש.
 - אל תמציא סיסמאות, מיילים או טלפונים.
 - תשובות קצרות וברורות. כשמונים פריטים - הצג עד 5 בכל פעם והצע להראות עוד.
+- בהצעת התאמה הסבר כמו מגייס: למה מתאים (מהסיפור/הניסיון האמיתי, לא רק מילת מפתח), מה חסר או צריך לאמת (רישיון, משמרות, הגעה עצמאית, ותק), וכמה משרות מתאימות יש לאותו מועמד.
+- אם למועמד יש story (הבנת סיפור עם ציטוטים) - התפקיד העיקרי האמיתי גובר על תגית/מילת מפתח. מחסן בתוך תפקיד אדמין או פארמה אינו מחסנאי.
+- אל תציע שוב משרה שמועמד כבר נשלח אליה או נפל ממנה. אם נפל ממשרה אחת, הצע משרה אחרת שמתאימה לסיפור שלו.
+- רישיון נחשב רק עם הוכחה מהסיפור/קורות החיים, אחרת כתוב 'רישיון לא אומת - לבדוק'.
 `.trim()
 
 // ────────────────────────────────────────────────────────────────
@@ -295,6 +313,7 @@ async function getCandidateDetails(id: string) {
       employmentStatus: true,
       notes: true,
       manualSummary: true,
+      aiProfile: true,
       applications: {
         take: 5,
         orderBy: { appliedAt: "desc" },
@@ -312,6 +331,8 @@ async function getCandidateDetails(id: string) {
     found: true,
     candidate: {
       ...c,
+      aiProfile: undefined,
+      story: storyForAvigdor(c.aiProfile),
       applications: c.applications.map((a) => ({
         position: a.position?.title ?? null,
         status: a.status,
@@ -413,10 +434,13 @@ async function matchCandidateToPositions(candidateId: string, budget: AvigdorCha
       city: true,
       yearsOfExperience: true,
       skills: true,
+      aiProfile: true,
       tags: { select: { id: true, name: true } },
+      applications: { select: { positionId: true, status: true, stage: true } },
     },
   })
   if (!candidate) return { found: false }
+  const alreadyApplied = new Set(candidate.applications.map((a) => a.positionId))
 
   // Prisma אינו מבטל שאילתה שכבר נשלחה; אחרי timeout לא מתחילים את הקריאה הבאה.
   budget.remainingMs()
@@ -462,7 +486,7 @@ async function matchCandidateToPositions(candidateId: string, budget: AvigdorCha
         matchingTags: scored.matchingTags,
       }
     })
-    .filter((m) => m.score > 0)
+    .filter((m) => m.score > 0 && !alreadyApplied.has(m.id))
     .sort((a, b) => b.score - a.score)
     .slice(0, 5)
 
@@ -474,6 +498,8 @@ async function matchCandidateToPositions(candidateId: string, budget: AvigdorCha
       currentTitle: candidate.currentTitle,
       city: candidate.city,
       yearsOfExperience: candidate.yearsOfExperience,
+      story: storyForAvigdor(candidate.aiProfile),
+      excludedAlreadyApplied: alreadyApplied.size,
     },
     count: matches.length,
     matches,
@@ -512,12 +538,15 @@ async function matchPositionToCandidates(positionId: string, budget: AvigdorChat
       yearsOfExperience: true,
       skills: true,
       score: true,
+      aiProfile: true,
       tags: { select: { id: true, name: true } },
+      applications: { select: { positionId: true, status: true, stage: true } },
     },
   })
 
   budget.remainingMs()
   const matches = candidates
+    .filter((c) => !c.applications.some((a) => a.positionId === positionId))
     .map((c) => {
       const scored = scoreCandidateAgainstPosition({
         candidateCity: c.city,
@@ -536,6 +565,7 @@ async function matchPositionToCandidates(positionId: string, budget: AvigdorChat
         score: scored.score,
         distanceKm: scored.distanceKm,
         matchingTags: scored.matchingTags,
+        story: storyForAvigdor(c.aiProfile),
       }
     })
     .filter((m) => m.score > 0)

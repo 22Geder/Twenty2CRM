@@ -29,6 +29,16 @@ import {
   scopeShape,
 } from './muse-candidate-pool'
 import {
+  candidateHistory,
+  candidateHistorySchema,
+  jobPipeline,
+  jobPipelineSchema,
+  listCandidates,
+  listCandidatesSchema,
+  listJobs,
+  listJobsSchema,
+} from './muse-read-api'
+import {
   WHATSAPP_MAX_MEDIA_BYTES,
   getWhatsAppCampaignAttributionSummary,
   ingestWhatsAppCandidateLead,
@@ -127,8 +137,34 @@ export const MUSE_BRIDGE_CAPABILITIES = {
     'sync_custom_audience',
     'ingest_whatsapp_lead',
     'evaluate_candidate_matches',
+    'list_candidates',
+    'list_jobs',
+    'candidate_history',
+    'job_pipeline',
   ],
+  readOnlyActions: ['evaluate_candidate_matches', 'list_candidates', 'list_jobs', 'candidate_history', 'job_pipeline'],
   postActionSchemas: {
+    list_candidates: {
+      descriptionHe:
+        'כל המועמדים בעימוד, עם סינון לפי עיר/רדיוס/תחום/סטטוס/מלגזה/תאריך כניסה. טלפון מלא רק ל-contactCandidateIds שאבירן אישר.',
+      example: { action: 'list_candidates', city: 'אשדוד', onlyNew: true, limit: 200, offset: 0 },
+      jsonSchema: toDocSchema(listCandidatesSchema),
+    },
+    list_jobs: {
+      descriptionHe: 'משרות פתוחות עם תקנים, שכר, דרישות, הסעות ומזהה מעסיק אנונימי (employerRef).',
+      example: { action: 'list_jobs', city: 'אשדוד', domain: 'warehouse_logistics' },
+      jsonSchema: toDocSchema(listJobsSchema),
+    },
+    candidate_history: {
+      descriptionHe: 'היסטוריית תהליכים לכל מועמד (משרה, תאריך, סטטוס) בלי שם מעסיק.',
+      example: { action: 'candidate_history', candidateIds: ['<candidateId>'] },
+      jsonSchema: toDocSchema(candidateHistorySchema),
+    },
+    job_pipeline: {
+      descriptionHe: 'לכל משרה פתוחה: מי בתהליך, מי נשלח למעסיק, מי הושם ומי נדחה.',
+      example: { action: 'job_pipeline', city: 'אשדוד' },
+      jsonSchema: toDocSchema(jobPipelineSchema),
+    },
     evaluate_candidate_matches: {
       descriptionHe:
         'התאמת מועמדים מהמאגר למשרות פתוחות לפי עיר/תחום/משרות (או מועמד בודד לפי candidateId), עם עימוד offset/limit, מיון וסינון. ללא קו"ח/מסמכים/שמות מעסיקים.',
@@ -206,6 +242,10 @@ export const museBridgePostBodySchema = z
         .optional(),
     }),
     evaluateCandidateMatchesSchema,
+    listCandidatesSchema,
+    listJobsSchema,
+    candidateHistorySchema,
+    jobPipelineSchema,
   ])
   .superRefine((val, ctx) => {
     const issue = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message })
@@ -838,6 +878,11 @@ export async function runMuseBridgeSyncAction(
       postAction: payload.action,
     }
   }
+
+  if (payload.action === 'list_candidates') return listCandidates(payload)
+  if (payload.action === 'list_jobs') return listJobs(payload)
+  if (payload.action === 'candidate_history') return candidateHistory(payload)
+  if (payload.action === 'job_pipeline') return jobPipeline(payload)
 
   // תאימות לאחור: כשמועבר candidateId בודד ללא פילטרים של מאגר
   const hasPoolScope = Boolean(

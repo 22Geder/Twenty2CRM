@@ -5,6 +5,7 @@
 import { detectIsraeliCityInText, matchGroupsToCity } from "./facebook-city-match"
 import { detectGroupCategory, type GroupCategoryId } from "./facebook-group-category"
 import { MAX_GROUPS_PER_POST } from "./facebook-limits"
+import { groupIneligibleReason, scoreGroup, type PolicyLog } from "./facebook-policy"
 
 export type BoardGroupInput = {
   id: string
@@ -289,6 +290,19 @@ export function pickAutopilotCandidates(board: Board, options: AutopilotOptions 
   return [...fresh, ...updatedSincePublish, ...due].slice(0, maxPositions)
 }
 
+/**
+ * זוגות (משרה, קבוצה) לטייס האוטומטי, לפי עדיפות המשרות: לכל משרה הקבוצה המותרת עם הניקוד הגבוה.
+ * קבוצות אסורות (פוסט היום / 72 שעות / מחיקה / חסימה / איסור) מסוננות - ראה facebook-policy.ts.
+ */
+export function listAutopilotPairs(board: Board, logs: PolicyLog[], options: AutopilotOptions = {}): { position: BoardPosition; groupId: string }[] {
+  const now = options.now ?? new Date()
+  return pickAutopilotCandidates(board, { ...options, now, maxPositions: options.maxPositions ?? 30 }).flatMap((position) => {
+    const best = position.groups
+      .filter((g) => !groupIneligibleReason(g.id, position.positionId, logs, now))
+      .sort((a, b) => scoreGroup(b, logs) - scoreGroup(a, logs))[0]
+    return best ? [{ position, groupId: best.id }] : []
+  })
+}
 export const BOARD_STATE_LABEL: Record<PositionPublishState, string> = {
   NEVER: "טרם פורסם",
   IN_PROGRESS: "בתהליך פרסום",

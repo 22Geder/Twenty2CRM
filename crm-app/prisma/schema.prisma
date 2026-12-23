@@ -806,6 +806,9 @@ model FacebookPublishLog {
   attemptedAt   DateTime?
   completedAt   DateTime?
   errorMessage  String?
+  content       String?           @db.Text // הטקסט שפורסם בפועל (לבדיקת דמיון ולדוח)
+  variant       String?           // נוסח (t2-b1-c0)
+  imageRef      String?           // תבנית התמונה שצורפה
   createdAt     DateTime  @default(now())
 
   @@index([postId, groupId, runId])

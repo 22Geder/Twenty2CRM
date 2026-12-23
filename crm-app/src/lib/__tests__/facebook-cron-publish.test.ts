@@ -2,87 +2,88 @@ import { NextRequest } from "next/server"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => {
-  const model = () => ({
-    findFirst: vi.fn(),
-    findUnique: vi.fn(),
-    findUniqueOrThrow: vi.fn(),
-    findMany: vi.fn(),
-    count: vi.fn(),
-    create: vi.fn(),
-    createMany: vi.fn(),
-    update: vi.fn(),
-    updateMany: vi.fn(),
-  })
+  const model = () => ({ findFirst: vi.fn(), findUnique: vi.fn(), findMany: vi.fn(), count: vi.fn(), create: vi.fn(), update: vi.fn(), updateMany: vi.fn() })
   return {
     prisma: {
-      facebookModuleSettings: model(),
-      facebookAccount: model(),
-      facebookSchedule: model(),
-      facebookPublishLog: model(),
-      facebookPost: model(),
-      facebookGroup: model(),
-      position: model(),
-      user: model(),
-      notification: model(),
+      facebookModuleSettings: model(), facebookAccount: model(), facebookSchedule: model(), facebookPublishLog: model(),
+      facebookPost: model(), facebookGroup: model(), position: model(), user: model(), notification: model(),
     },
-    decryptFacebookSession: vi.fn(() => "{}"),
-    launchFacebookBrowser: vi.fn(),
-    createFacebookContext: vi.fn(),
     publishPostToGroup: vi.fn(),
-    scrapeGroupMemberCount: vi.fn(),
-    randomDelayMs: vi.fn(() => 0),
-    sleep: vi.fn().mockResolvedValue(undefined),
+    renderPostImage: vi.fn(),
+    sendCrmEmail: vi.fn(),
+    listCandidates: vi.fn(),
+    ensureReadyPostById: vi.fn(),
+    isPositionActive: vi.fn(),
+    pausePositions: vi.fn(),
   }
 })
 
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }))
-vi.mock("@/lib/facebook-session-crypto", () => ({ decryptFacebookSession: mocks.decryptFacebookSession }))
+vi.mock("@/lib/facebook-session-crypto", () => ({ decryptFacebookSession: () => "{}" }))
+vi.mock("@/lib/email-sender", () => ({ sendCrmEmail: mocks.sendCrmEmail }))
 vi.mock("@/lib/facebook-playwright", () => ({
-  launchFacebookBrowser: mocks.launchFacebookBrowser,
-  createFacebookContext: mocks.createFacebookContext,
+  launchFacebookBrowser: vi.fn(async () => ({ close: vi.fn().mockResolvedValue(undefined) })),
+  createFacebookContext: vi.fn(async () => ({})),
   publishPostToGroup: mocks.publishPostToGroup,
-  scrapeGroupMemberCount: mocks.scrapeGroupMemberCount,
-  randomDelayMs: mocks.randomDelayMs,
-  sleep: mocks.sleep,
+  randomDelayMs: () => 0,
+  sleep: vi.fn().mockResolvedValue(undefined),
+}))
+vi.mock("@/lib/facebook-post-image", () => ({ pickImageTemplate: () => "blue", renderPostImage: mocks.renderPostImage }))
+vi.mock("@/lib/facebook-publish-board", () => ({
+  listAutopilotPostCandidates: mocks.listCandidates,
+  ensureReadyPostById: mocks.ensureReadyPostById,
+  isPositionActiveForFacebook: mocks.isPositionActive,
+  pauseFacebookPublishingForPositions: mocks.pausePositions,
+  AUTOPILOT_QUEUE_CUTOVER_ISO: "2026-12-01T00:00:00.000Z",
 }))
 
 import { GET } from "@/app/api/cron/facebook-publish/route"
 
-function makeRequest(secretHeader?: string) {
-  return new NextRequest("http://localhost/api/cron/facebook-publish", {
-    headers: secretHeader !== undefined ? { "X-Cron-Secret": secretHeader } : {},
-  })
-}
+const request = (secret = "s") => new NextRequest("http://localhost/api/cron/facebook-publish", { headers: { "X-Cron-Secret": secret } })
+const settings = { id: "set", active: true, dailyPublishLimit: 120, autopilotEnabled: true, autopilotRepublishAfterDays: 3, maxRunDurationMinutes: 20 }
+const account = { id: "acc-1", status: "CONNECTED", encryptedSession: "v1.a.b.c", isPublishing: false, publishingLockedAt: null, connectedById: "user-1", publishesToday: 0, lastUsedAt: null }
+const manualPost = { id: "post-1", source: "MANUAL", positionId: null, originalContent: "מחפשים נהג חלוקה לאזור המרכז", enhancedContent: null, useEnhanced: false, mediaUrls: null, status: "SCHEDULED", createdById: "user-1" }
+const scheduleRow = (groupIds: string[], post: Record<string, unknown> = manualPost) => ({
+  id: "sched-1", postId: post.id, post, groupIds: JSON.stringify(groupIds), type: "ONCE", recurrenceRule: null, nextRunAt: new Date("2026-12-23T07:00:00Z"), createdAt: new Date("2026-12-23T07:00:00Z"),
+})
+const entry = (createdAt: string, extra: Record<string, unknown> = {}) => ({
+  status: "SUCCESS", errorMessage: null, createdAt: new Date(createdAt), groupId: "gx", content: null, imageRef: null, postId: "other", post: { positionId: null }, ...extra,
+})
 
-const settings = { active: true, dailyPublishLimit: 45, delayMinSeconds: 45, delayMaxSeconds: 180, maxGroupsPerRun: 15, maxRunDurationMinutes: 20 }
-const connectedAccount = {
-  id: "acc-1", status: "CONNECTED", encryptedSession: "v1.a.b.c", isPublishing: false, publishingLockedAt: null,
-  publishesToday: 0, publishCounterDate: new Date("2026-12-08T09:00:00Z"),
-}
+let history: ReturnType<typeof entry>[] = []
+
+const run = async () => (await GET(request())).json()
 
 beforeEach(() => {
   vi.resetAllMocks()
-  // שעון קבוע בתוך חלון הפרסום (12:00 שעון ישראל) - הבדיקות לא תלויות בשעה שבה הן רצות
   vi.useFakeTimers({ toFake: ["Date"] })
-  vi.setSystemTime(new Date("2026-12-08T10:00:00Z"))
-  process.env.CRON_SECRET = "test-cron-secret"
-  mocks.decryptFacebookSession.mockReturnValue("{}")
-  mocks.scrapeGroupMemberCount.mockResolvedValue({ memberCount: null })
-  mocks.prisma.facebookPublishLog.findMany.mockResolvedValue([])
-  mocks.prisma.facebookGroup.findMany.mockResolvedValue([])
-  mocks.prisma.facebookGroup.update.mockResolvedValue({})
-  // ריבוי חשבונות: הקרון טוען את כל החשבונות (findMany); ברירת מחדל - חשבון מחובר אחד
-  mocks.prisma.facebookAccount.findMany.mockResolvedValue([connectedAccount])
+  vi.setSystemTime(new Date("2026-12-23T10:00:00Z")) // יום רביעי 12:00 בישראל
+  process.env.CRON_SECRET = "s"
+  history = []
+  mocks.prisma.facebookModuleSettings.findFirst.mockResolvedValue(settings)
+  mocks.prisma.facebookModuleSettings.update.mockResolvedValue({})
+  mocks.prisma.facebookAccount.findMany.mockResolvedValue([account])
   mocks.prisma.facebookAccount.update.mockResolvedValue({})
+  mocks.prisma.facebookPublishLog.findMany.mockImplementation(async (args: { where: { scheduleId?: string } }) => (args.where.scheduleId ? [] : history))
+  mocks.prisma.facebookPublishLog.create.mockResolvedValue({ id: "log-1" })
+  mocks.prisma.facebookPublishLog.update.mockResolvedValue({})
+  mocks.prisma.facebookSchedule.findMany.mockResolvedValue([scheduleRow(["g1", "g2", "g3"])])
   mocks.prisma.facebookSchedule.update.mockResolvedValue({})
-  mocks.prisma.facebookPublishLog.create.mockResolvedValue({})
-  mocks.prisma.facebookPublishLog.updateMany.mockResolvedValue({})
+  mocks.prisma.facebookSchedule.updateMany.mockResolvedValue({})
+  mocks.prisma.facebookSchedule.create.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({ id: "auto-1", ...data, recurrenceRule: null, createdAt: new Date() }))
   mocks.prisma.facebookPost.update.mockResolvedValue({})
-  mocks.prisma.user.findMany.mockResolvedValue([])
-  mocks.sleep.mockResolvedValue(undefined)
-  mocks.randomDelayMs.mockReturnValue(0)
-  mocks.scrapeGroupMemberCount.mockResolvedValue({ memberCount: 0, blocked: false })
-  mocks.prisma.facebookGroup.findMany.mockResolvedValue([])
+  mocks.prisma.facebookGroup.findMany.mockImplementation(async ({ where }: { where: { id: { in: string[] } } }) => where.id.in.map((id) => ({ id })))
+  mocks.prisma.facebookGroup.findUnique.mockImplementation(async ({ where }: { where: { id: string } }) => ({ id: where.id, name: `קבוצה ${where.id}`, url: `https://www.facebook.com/groups/${where.id}/`, memberCount: 10 }))
+  mocks.prisma.facebookGroup.update.mockResolvedValue({})
+  mocks.prisma.user.findMany.mockResolvedValue([{ id: "admin-1" }])
+  mocks.prisma.notification.create.mockResolvedValue({})
+  mocks.prisma.notification.findFirst.mockResolvedValue(null)
+  mocks.publishPostToGroup.mockResolvedValue({ success: true, mediaAttached: true })
+  mocks.renderPostImage.mockResolvedValue("/tmp/does-not-exist.png")
+  mocks.listCandidates.mockResolvedValue([])
+  mocks.isPositionActive.mockResolvedValue(true)
+  mocks.pausePositions.mockResolvedValue({})
+  mocks.sendCrmEmail.mockResolvedValue({ method: "resend" })
 })
 
 afterEach(() => {
@@ -90,352 +91,121 @@ afterEach(() => {
   delete process.env.CRON_SECRET
 })
 
-describe("GET /api/cron/facebook-publish", () => {
-  it("401 כאשר X-Cron-Secret חסר/שגוי ו-CRON_SECRET מוגדר", async () => {
-    const response = await GET(makeRequest("wrong-secret"))
-    expect(response.status).toBe(401)
+describe("cron facebook-publish - שערים", () => {
+  it("401 בלי סוד נכון", async () => {
+    expect((await GET(request("x"))).status).toBe(401)
   })
 
-  it("MODULE_DISABLED - מדלג אם settings.active=false", async () => {
+  it("MODULE_DISABLED / NOT_CONNECTED / ALREADY_RUNNING", async () => {
     mocks.prisma.facebookModuleSettings.findFirst.mockResolvedValueOnce({ ...settings, active: false })
-    const response = await GET(makeRequest("test-cron-secret"))
-    const body = await response.json()
-    expect(body.skipped).toBe(true)
-    expect(body.reason).toBe("MODULE_DISABLED")
+    expect((await run()).reason).toBe("MODULE_DISABLED")
+    mocks.prisma.facebookAccount.findMany.mockResolvedValueOnce([])
+    expect((await run()).reason).toBe("NOT_CONNECTED")
+    mocks.prisma.facebookAccount.findMany.mockResolvedValueOnce([{ ...account, isPublishing: true, publishingLockedAt: new Date() }])
+    expect((await run()).reason).toBe("ALREADY_RUNNING")
   })
 
-  it("NOT_CONNECTED - מדלג אם אין חשבון מחובר", async () => {
-    mocks.prisma.facebookModuleSettings.findFirst.mockResolvedValueOnce(settings)
-    mocks.prisma.facebookAccount.findMany.mockResolvedValue([])
-    const response = await GET(makeRequest("test-cron-secret"))
-    const body = await response.json()
-    expect(body.reason).toBe("NOT_CONNECTED")
-  })
-
-  it("ALREADY_RUNNING - מדלג אם isPublishing=true ועדיין בתוך חלון הזמן", async () => {
-    mocks.prisma.facebookModuleSettings.findFirst.mockResolvedValueOnce(settings)
-    mocks.prisma.facebookAccount.findMany.mockResolvedValue([{ ...connectedAccount, isPublishing: true, publishingLockedAt: new Date() }])
-    const response = await GET(makeRequest("test-cron-secret"))
-    const body = await response.json()
-    expect(body.reason).toBe("ALREADY_RUNNING")
-  })
-
-  it("DAILY_LIMIT_REACHED - מדלג אם publishesToday >= dailyPublishLimit", async () => {
-    mocks.prisma.facebookModuleSettings.findFirst.mockResolvedValueOnce(settings)
-    mocks.prisma.facebookAccount.findMany.mockResolvedValue([{ ...connectedAccount, publishesToday: 45 }])
-    mocks.prisma.facebookAccount.update.mockResolvedValueOnce({})
-    const response = await GET(makeRequest("test-cron-secret"))
-    const body = await response.json()
-    expect(body.reason).toBe("DAILY_LIMIT_REACHED")
-  })
-
-  it("NO_SCHEDULE_DUE - מדלג אם אין schedule שממתין", async () => {
-    mocks.prisma.facebookModuleSettings.findFirst.mockResolvedValueOnce(settings)
-    mocks.prisma.facebookAccount.findFirst.mockResolvedValueOnce(connectedAccount)
-    mocks.prisma.facebookSchedule.findFirst.mockResolvedValueOnce(null)
-    const response = await GET(makeRequest("test-cron-secret"))
-    const body = await response.json()
-    expect(body.reason).toBe("NO_SCHEDULE_DUE")
-  })
-
-  it("מצליח לפרסם לקבוצה אחת, מעדכן מכסה ומסמן ONCE כ-COMPLETED", async () => {
-    mocks.prisma.facebookModuleSettings.findFirst.mockResolvedValueOnce(settings)
-    mocks.prisma.facebookAccount.findFirst.mockResolvedValueOnce(connectedAccount)
-    mocks.prisma.facebookSchedule.findFirst.mockResolvedValueOnce({
-      id: "sched-1", postId: "post-1", groupIds: JSON.stringify(["group-1"]), type: "ONCE",
-      recurrenceRule: null,
-      post: { id: "post-1", originalContent: "תוכן מקורי", enhancedContent: null, useEnhanced: false, mediaUrls: null },
-    })
-    mocks.prisma.facebookAccount.update.mockResolvedValue({})
-    mocks.prisma.facebookSchedule.update.mockResolvedValue({})
-    mocks.prisma.facebookGroup.findMany.mockResolvedValue([{ id: "group-1", url: "https://www.facebook.com/groups/group-1/" }])
-    mocks.prisma.facebookPublishLog.create.mockResolvedValue({})
-    mocks.prisma.facebookPublishLog.updateMany.mockResolvedValue({})
-    mocks.prisma.facebookPost.update.mockResolvedValue({})
-
-    const context = {}
-    mocks.launchFacebookBrowser.mockResolvedValueOnce({ close: vi.fn().mockResolvedValue(undefined) })
-    mocks.createFacebookContext.mockResolvedValueOnce(context)
-    mocks.publishPostToGroup.mockResolvedValueOnce({ success: true })
-
-    const response = await GET(makeRequest("test-cron-secret"))
-    const body = await response.json()
-
-    expect(body.successCount).toBe(1)
-    expect(body.allDone).toBe(true)
-    expect(mocks.prisma.facebookSchedule.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ status: "COMPLETED" }) })
-    )
-  })
-
-  it("עוצר מיידית ומשבית הכל כאשר מתגלה סימן חסימה", async () => {
-    mocks.prisma.facebookModuleSettings.findFirst.mockResolvedValueOnce(settings)
-    mocks.prisma.facebookAccount.findFirst.mockResolvedValueOnce(connectedAccount)
-    mocks.prisma.facebookSchedule.findFirst.mockResolvedValueOnce({
-      id: "sched-2", postId: "post-2", groupIds: JSON.stringify(["group-1", "group-2"]), type: "ONCE",
-      recurrenceRule: null,
-      post: { id: "post-2", originalContent: "תוכן", enhancedContent: null, useEnhanced: false, mediaUrls: null },
-    })
-    mocks.prisma.facebookAccount.update.mockResolvedValue({})
-    mocks.prisma.facebookSchedule.update.mockResolvedValue({})
-    mocks.prisma.facebookSchedule.updateMany.mockResolvedValue({})
-    mocks.prisma.facebookGroup.findMany.mockResolvedValue([
-      { id: "group-1", url: "https://www.facebook.com/groups/group-1/" },
-      { id: "group-2", url: "https://www.facebook.com/groups/group-2/" },
-    ])
-    mocks.prisma.facebookPublishLog.create.mockResolvedValue({})
-    mocks.prisma.facebookPublishLog.updateMany.mockResolvedValue({})
-    mocks.prisma.user.findMany.mockResolvedValueOnce([{ id: "admin-1" }])
-    mocks.prisma.notification.create.mockResolvedValue({})
-
-    mocks.launchFacebookBrowser.mockResolvedValueOnce({ close: vi.fn().mockResolvedValue(undefined) })
-    mocks.createFacebookContext.mockResolvedValueOnce({})
-    mocks.publishPostToGroup.mockResolvedValueOnce({ success: false, blocked: true, error: "BLOCKED_INDICATOR" })
-
-    const response = await GET(makeRequest("test-cron-secret"))
-    const body = await response.json()
-
-    expect(body.blocked).toBe(true)
-    expect(mocks.publishPostToGroup).toHaveBeenCalledTimes(1) // לא ממשיך לקבוצה השנייה
-    expect(mocks.prisma.facebookAccount.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ status: "SUSPECTED_BLOCKED" }) })
-    )
-    expect(mocks.prisma.notification.create).toHaveBeenCalled()
-  })
-
-  it("כשלתזמון יש positionId של משרה באופליין: לא מפרסם לפייסבוק, משהה עם POSITION_INACTIVE וממשיך הלאה", async () => {
-    mocks.prisma.facebookModuleSettings.findFirst.mockResolvedValueOnce(settings)
-    mocks.prisma.facebookAccount.findFirst.mockResolvedValueOnce(connectedAccount)
-    mocks.prisma.facebookSchedule.findFirst
-      .mockResolvedValueOnce({
-        id: "sched-offline",
-        postId: "post-offline",
-        groupIds: JSON.stringify(["group-1"]),
-        type: "ONCE",
-        recurrenceRule: null,
-        post: {
-          id: "post-offline",
-          positionId: "pos-offline-1",
-          originalContent: "משרה ישנה",
-          enhancedContent: null,
-          useEnhanced: false,
-          mediaUrls: null,
-        },
-      })
-      .mockResolvedValueOnce(null)
-
-    mocks.prisma.position.findUnique.mockResolvedValueOnce({ active: false, closedAt: new Date("2026-12-05") })
-    mocks.prisma.facebookPost.findMany.mockResolvedValueOnce([{ id: "post-offline" }])
-    mocks.prisma.facebookSchedule.updateMany.mockResolvedValueOnce({ count: 1 })
-    mocks.prisma.facebookPost.updateMany.mockResolvedValueOnce({ count: 1 })
-    mocks.prisma.facebookSchedule.update.mockResolvedValueOnce({})
-
-    const response = await GET(makeRequest("test-cron-secret"))
-    const body = await response.json()
-
-    expect(body.skipped).toBe(true)
-    expect(body.reason).toBe("POSITION_INACTIVE")
-    expect(body.pausedInactiveSchedules).toBe(1)
-    expect(mocks.launchFacebookBrowser).not.toHaveBeenCalled()
+  it("48 שעות אחרי חסימה - לא נוגעים בפייסבוק", async () => {
+    history = [entry("2026-12-23T00:01:00Z", { status: "FAILED", errorMessage: "ACCOUNT_RESTRICTED: DIALOG_STILL_OPEN" })]
+    const body = await run()
+    expect(body.reason).toBe("ACCOUNT_RESTRICTED")
+    expect(body.resumesAt).toBe("2026-12-25T00:01:00.000Z")
     expect(mocks.publishPostToGroup).not.toHaveBeenCalled()
-    expect(mocks.prisma.facebookSchedule.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: { active: false, status: "PAUSED", blockedReason: "POSITION_INACTIVE" },
-      })
-    )
   })
 
-  it("משהה תזמון של משרה באופליין וממשיך באותה ריצה לתזמון הבא של משרה פעילה", async () => {
-    mocks.prisma.facebookModuleSettings.findFirst.mockResolvedValueOnce(settings)
-    mocks.prisma.facebookAccount.findFirst.mockResolvedValueOnce(connectedAccount)
-    mocks.prisma.facebookSchedule.findFirst
-      .mockResolvedValueOnce({
-        id: "sched-offline",
-        postId: "post-offline",
-        groupIds: JSON.stringify(["group-1"]),
-        type: "ONCE",
-        recurrenceRule: null,
-        post: {
-          id: "post-offline",
-          positionId: "pos-offline-1",
-          originalContent: "משרה באופליין",
-          enhancedContent: null,
-          useEnhanced: false,
-          mediaUrls: null,
-        },
-      })
-      .mockResolvedValueOnce({
-        id: "sched-active",
-        postId: "post-active",
-        groupIds: JSON.stringify(["group-2"]),
-        type: "ONCE",
-        recurrenceRule: null,
-        post: {
-          id: "post-active",
-          positionId: "pos-active-2",
-          originalContent: "משרה פעילה",
-          enhancedContent: null,
-          useEnhanced: false,
-          mediaUrls: null,
-        },
-      })
+  it("שבת - רק באישור", async () => {
+    vi.setSystemTime(new Date("2026-12-26T10:00:00Z"))
+    expect((await run()).reason).toBe("SHABBAT_OR_HOLIDAY")
+    mocks.prisma.notification.findFirst.mockResolvedValue({ data: JSON.stringify({ until: "2026-12-27T00:00:00Z" }) })
+    expect((await run()).successCount).toBe(1)
+  })
 
-    mocks.prisma.position.findUnique
-      .mockResolvedValueOnce({ active: false, closedAt: new Date("2026-12-05") })
-      .mockResolvedValueOnce({ active: true, closedAt: null })
-    mocks.prisma.position.findUniqueOrThrow.mockResolvedValueOnce({ employer: { name: "Acme Ltd" } })
-    mocks.prisma.facebookPost.findMany.mockResolvedValueOnce([{ id: "post-offline" }])
-    mocks.prisma.facebookSchedule.updateMany.mockResolvedValueOnce({ count: 1 })
-    mocks.prisma.facebookPost.updateMany.mockResolvedValueOnce({ count: 1 })
-    mocks.prisma.facebookAccount.update.mockResolvedValue({})
-    mocks.prisma.facebookSchedule.update.mockResolvedValue({})
-    mocks.prisma.facebookPublishLog.findMany.mockResolvedValueOnce([])
-    mocks.prisma.facebookGroup.findMany.mockResolvedValue({ id: "group-2", url: "https://www.facebook.com/groups/group-2/" } as never)
-    mocks.prisma.facebookGroup.findMany
-      .mockReset()
-      .mockResolvedValueOnce([{ id: "group-2", url: "https://www.facebook.com/groups/group-2/" }])
-      .mockResolvedValueOnce([{ id: "group-2", url: "https://www.facebook.com/groups/group-2/" }])
-      .mockResolvedValueOnce([])
-    mocks.prisma.facebookPublishLog.create.mockResolvedValue({})
-    mocks.prisma.facebookPublishLog.updateMany.mockResolvedValue({})
-    mocks.prisma.facebookPost.update.mockResolvedValue({})
+  it("מחוץ ל-07:00-21:00", async () => {
+    vi.setSystemTime(new Date("2026-12-23T04:00:00Z"))
+    expect((await run()).reason).toBe("OUTSIDE_PUBLISH_WINDOW")
+  })
 
-    mocks.launchFacebookBrowser.mockResolvedValueOnce({ close: vi.fn().mockResolvedValue(undefined) })
-    mocks.createFacebookContext.mockResolvedValueOnce({})
-    mocks.publishPostToGroup.mockResolvedValueOnce({ success: true })
+  it("12 ביום - גם אם בהגדרות נשמר 120", async () => {
+    history = Array.from({ length: 12 }, () => entry("2026-12-23T06:00:00Z"))
+    const body = await run()
+    expect(body.reason).toBe("DAILY_LIMIT_REACHED")
+    expect(body.dailyLimit).toBe(12)
+  })
 
-    const response = await GET(makeRequest("test-cron-secret"))
-    const body = await response.json()
+  it("מרווח: לפני 45 דקות מהפוסט האחרון לא מפרסמים", async () => {
+    history = [entry("2026-12-23T09:40:00Z")]
+    expect((await run()).reason).toBe("PACING")
+    expect(mocks.publishPostToGroup).not.toHaveBeenCalled()
+  })
+})
 
-    expect(body.scheduleId).toBe("sched-active")
+describe("cron facebook-publish - פרסום", () => {
+  it("פוסט אחד לריצה, נשמר ביומן עם הטקסט, הנוסח, והתזמון נשאר ממתין", async () => {
+    const body = await run()
     expect(body.successCount).toBe(1)
     expect(mocks.publishPostToGroup).toHaveBeenCalledTimes(1)
+    expect(mocks.prisma.facebookPublishLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ groupId: "g1", variant: "manual", content: expect.stringContaining("נהג חלוקה") }) })
+    expect(mocks.prisma.facebookSchedule.update).toHaveBeenLastCalledWith({ where: { id: "sched-1" }, data: { status: "PENDING" } })
+    expect(mocks.prisma.notification.create).toHaveBeenCalledWith({ data: expect.objectContaining({ userId: "user-1", title: "להגיב לתגובות בפוסט" }) })
   })
 
-  describe("הגבלת פרסום של פייסבוק (הדיאלוג נשאר פתוח)", () => {
-    const dialogFail = (createdAt: string) => ({ status: "FAILED", errorMessage: "DIALOG_STILL_OPEN: x", createdAt: new Date(createdAt) })
-    const schedule = (groupIds: string[]) => ({
-      id: "sched-3", postId: "post-3", groupIds: JSON.stringify(groupIds), type: "ONCE", recurrenceRule: null,
-      post: { id: "post-3", originalContent: "תוכן", enhancedContent: null, useEnhanced: false, mediaUrls: null },
-    })
-    const groupRows = (ids: string[]) => ids.map((id) => ({ id, url: `https://www.facebook.com/groups/${id}/` }))
-
-    it("ACCOUNT_RESTRICTED - בזמן הגבלה לא מפרסמים עד שעת הבדיקה הבאה (14:00)", async () => {
-      mocks.prisma.facebookModuleSettings.findFirst.mockResolvedValueOnce(settings)
-      mocks.prisma.facebookPublishLog.findMany.mockResolvedValueOnce([dialogFail("2026-12-08T09:20:00Z"), dialogFail("2026-12-08T09:19:00Z"), dialogFail("2026-12-08T09:18:00Z")])
-      const body = await (await GET(makeRequest("test-cron-secret"))).json()
-      expect(body.reason).toBe("ACCOUNT_RESTRICTED")
-      expect(body.nextProbeAt).toBe("2026-12-08T12:00:00.000Z") // 14:00 שעון ישראל
-      expect(mocks.publishPostToGroup).not.toHaveBeenCalled()
-    })
-
-    it("בשעת הבדיקה - ניסיון של קבוצה אחת בלבד; כישלון משאיר את התזמון ממתין", async () => {
-      vi.setSystemTime(new Date("2026-12-08T12:00:30Z")) // 14:00 שעון ישראל
-      mocks.prisma.facebookModuleSettings.findFirst.mockResolvedValueOnce(settings)
-      mocks.prisma.facebookPublishLog.findMany.mockResolvedValueOnce([dialogFail("2026-12-08T09:20:00Z"), dialogFail("2026-12-08T09:19:00Z"), dialogFail("2026-12-08T09:18:00Z")])
-      mocks.prisma.facebookAccount.findFirst.mockResolvedValueOnce(connectedAccount)
-      mocks.prisma.facebookSchedule.findFirst.mockResolvedValueOnce(schedule(["g1", "g2", "g3"]))
-      mocks.prisma.facebookGroup.findMany.mockResolvedValue(groupRows(["g1", "g2", "g3"]))
-      mocks.launchFacebookBrowser.mockResolvedValueOnce({ close: vi.fn().mockResolvedValue(undefined) })
-      mocks.publishPostToGroup.mockResolvedValue({ success: false, error: "DIALOG_STILL_OPEN: x" })
-
-      const body = await (await GET(makeRequest("test-cron-secret"))).json()
-
-      expect(mocks.publishPostToGroup).toHaveBeenCalledTimes(1)
-      expect(body.allDone).toBe(false)
-      expect(mocks.prisma.facebookSchedule.update).toHaveBeenLastCalledWith(expect.objectContaining({ data: { status: "PENDING" } }))
-      expect(mocks.prisma.facebookPublishLog.updateMany).toHaveBeenLastCalledWith(
-        expect.objectContaining({ data: expect.objectContaining({ errorMessage: expect.stringMatching(/^ACCOUNT_RESTRICTED/) }) })
-      )
-    })
-
-    it("ניסיון בדיקה לא מכריע (NOT_MEMBER) - לא משחרר את ההגבלה, מסומן, וממשיך לקבוצה הבאה עד פוסט אחד שהצליח", async () => {
-      vi.setSystemTime(new Date("2026-12-08T12:00:30Z")) // 14:00 שעון ישראל
-      mocks.prisma.facebookModuleSettings.findFirst.mockResolvedValueOnce(settings)
-      mocks.prisma.facebookPublishLog.findMany.mockResolvedValueOnce([dialogFail("2026-12-08T09:20:00Z"), dialogFail("2026-12-08T09:19:00Z"), dialogFail("2026-12-08T09:18:00Z")])
-      mocks.prisma.facebookSchedule.findFirst.mockResolvedValueOnce(schedule(["g1", "g2", "g3", "g4"]))
-      mocks.prisma.facebookGroup.findMany.mockResolvedValue(groupRows(["g1", "g2", "g3", "g4"]))
-      mocks.prisma.user.findMany.mockResolvedValue([{ id: "admin-1" }])
-      mocks.prisma.notification.create.mockResolvedValue({})
-      mocks.launchFacebookBrowser.mockResolvedValueOnce({ close: vi.fn().mockResolvedValue(undefined) })
-      mocks.publishPostToGroup
-        .mockResolvedValueOnce({ success: false, error: "NOT_MEMBER: x" })
-        .mockResolvedValueOnce({ success: true })
-        .mockResolvedValue({ success: true })
-
-      const body = await (await GET(makeRequest("test-cron-secret"))).json()
-
-      expect(mocks.publishPostToGroup).toHaveBeenCalledTimes(2) // g1 לא מכריע, g2 הצליח - ועוצרים (פוסט אחד בלבד)
-      expect(body.successCount).toBe(1)
-      expect(mocks.prisma.facebookPublishLog.updateMany).toHaveBeenCalledWith(
-        expect.objectContaining({ data: expect.objectContaining({ errorMessage: expect.stringMatching(/^PROBE_INCONCLUSIVE: NOT_MEMBER/) }) })
-      )
-    })
-
-    it("ניסיון לא-מכריע ביומן לא נחשב 'ההגבלה הוסרה' - החשבון נשאר במצב הגבלה", async () => {
-      mocks.prisma.facebookModuleSettings.findFirst.mockResolvedValueOnce(settings)
-      mocks.prisma.facebookPublishLog.findMany.mockResolvedValueOnce([
-        { status: "FAILED", errorMessage: "PROBE_INCONCLUSIVE: NOT_MEMBER: x", createdAt: new Date("2026-12-08T09:30:00Z") },
-        dialogFail("2026-12-08T09:20:00Z"), dialogFail("2026-12-08T09:19:00Z"), dialogFail("2026-12-08T09:18:00Z"),
-      ])
-      const body = await (await GET(makeRequest("test-cron-secret"))).json()
-      expect(body.reason).toBe("ACCOUNT_RESTRICTED")
-      expect(mocks.publishPostToGroup).not.toHaveBeenCalled()
-    })
-    it("3 כישלונות ברצף בריצה רגילה - עוצר מיד, לא ממשיך לשאר הקבוצות ומתריע", async () => {
-      mocks.prisma.facebookModuleSettings.findFirst.mockResolvedValueOnce(settings)
-      mocks.prisma.facebookAccount.findFirst.mockResolvedValueOnce(connectedAccount)
-      mocks.prisma.facebookSchedule.findFirst.mockResolvedValueOnce(schedule(["g1", "g2", "g3", "g4", "g5"]))
-      mocks.prisma.facebookGroup.findMany.mockResolvedValue(groupRows(["g1", "g2", "g3", "g4", "g5"]))
-      mocks.prisma.user.findMany.mockResolvedValue([{ id: "admin-1" }])
-      mocks.prisma.notification.create.mockResolvedValue({})
-      mocks.launchFacebookBrowser.mockResolvedValueOnce({ close: vi.fn().mockResolvedValue(undefined) })
-      mocks.publishPostToGroup.mockResolvedValue({ success: false, error: "DIALOG_STILL_OPEN: x" })
-
-      const body = await (await GET(makeRequest("test-cron-secret"))).json()
-
-      expect(mocks.publishPostToGroup).toHaveBeenCalledTimes(3)
-      expect(body.allDone).toBe(false)
-      expect(mocks.prisma.notification.create).toHaveBeenCalled()
-      expect(mocks.scrapeGroupMemberCount).not.toHaveBeenCalled()
-    })
+  it("קבוצה שכבר קיבלה היום פוסט - עוברים לקבוצה הבאה", async () => {
+    history = [entry("2026-12-23T06:00:00Z", { groupId: "g1" })]
+    await run()
+    expect(mocks.publishPostToGroup.mock.calls[0][1]).toBe("https://www.facebook.com/groups/g2/")
   })
 
-  it("משהה תזמון AUTO_POSITION ישן שנערם בפקק (לפני נקודת המעבר) עם QUEUE_RESET וממשיך לתזמון טרי", async () => {
-    mocks.prisma.facebookModuleSettings.findFirst.mockResolvedValueOnce(settings)
-    mocks.prisma.facebookSchedule.findFirst
-      .mockResolvedValueOnce({
-        id: "sched-legacy-auto",
-        postId: "post-legacy",
-        groupIds: JSON.stringify(["group-1"]),
-        type: "ONCE",
-        createdAt: new Date("2026-12-15T18:00:00Z"),
-        recurrenceRule: null,
-        post: {
-          id: "post-legacy",
-          source: "AUTO_POSITION",
-          status: "SCHEDULED",
-          positionId: "pos-1",
-          originalContent: "פוסט ישן",
-          enhancedContent: null,
-          useEnhanced: false,
-          mediaUrls: null,
-        },
-      })
-      .mockResolvedValueOnce(null)
-
-    const response = await GET(makeRequest("test-cron-secret"))
-    const body = await response.json()
-
-    expect(body.skipped).toBe(true)
-    expect(mocks.prisma.facebookSchedule.update).toHaveBeenCalledWith({
-      where: { id: "sched-legacy-auto" },
-      data: { active: false, status: "PAUSED", blockedReason: "QUEUE_RESET" },
-    })
-    expect(mocks.prisma.facebookPost.update).toHaveBeenCalledWith({
-      where: { id: "post-legacy" },
-      data: { status: "DRAFT" },
-    })
+  it("טקסט דומה מדי לפוסט מהיום - לא מפרסמים", async () => {
+    history = [entry("2026-12-23T06:00:00Z", { content: manualPost.originalContent })]
+    expect((await run()).reason).toBe("NO_ELIGIBLE_POST")
     expect(mocks.publishPostToGroup).not.toHaveBeenCalled()
+  })
+
+  it("משרה באופליין - משהים", async () => {
+    mocks.prisma.facebookSchedule.findMany.mockResolvedValue([scheduleRow(["g1"], { ...manualPost, positionId: "pos-1" })])
+    mocks.isPositionActive.mockResolvedValue(false)
+    await run()
+    expect(mocks.pausePositions).toHaveBeenCalledWith(["pos-1"])
+    expect(mocks.publishPostToGroup).not.toHaveBeenCalled()
+  })
+
+  it("טייס אוטומטי: מתזמן (משרה, קבוצה אחת) עם נוסח אקראי ותמונה", async () => {
+    mocks.prisma.facebookSchedule.findMany.mockResolvedValue([])
+    mocks.listCandidates.mockResolvedValue([{ kind: "job", positionId: "pos-1", groupId: "g7", title: "מלגזן" }])
+    mocks.ensureReadyPostById.mockResolvedValue({ id: "post-a" })
+    mocks.prisma.facebookPost.findUnique.mockResolvedValue({ ...manualPost, id: "post-a", source: "AUTO_POSITION", positionId: "pos-1", originalContent: "🚨 דרושים/ות בלוד – מלגזן", status: "DRAFT" })
+    mocks.prisma.position.findUnique.mockResolvedValue({ title: "מלגזן", description: "רישיון מלגזה", location: "לוד", salaryRange: null, employmentType: null, workHours: null, benefits: null, transportation: null, recruiterId: "rec-1", employer: { name: "סלע" } })
+    const body = await run()
+    expect(body.successCount).toBe(1)
+    expect(mocks.prisma.facebookSchedule.create).toHaveBeenCalledWith({ data: expect.objectContaining({ groupIds: JSON.stringify(["g7"]) }) })
+    const data = mocks.prisma.facebookPublishLog.create.mock.calls[0][0].data
+    expect(data.variant).toMatch(/^t\d-b\d-c\d$/)
+    expect(data.imageRef).toBe("blue")
+    expect(data.content).not.toContain("סלע")
+    expect(mocks.prisma.facebookSchedule.update).toHaveBeenLastCalledWith({ where: { id: "auto-1" }, data: { status: "COMPLETED" } })
+    expect(mocks.prisma.notification.create).toHaveBeenCalledWith({ data: expect.objectContaining({ userId: "rec-1" }) })
+  })
+})
+
+describe("cron facebook-publish - חסימות", () => {
+  it("אזהרה של פייסבוק - עצירה והתראה מיידית לאבירן במייל", async () => {
+    mocks.publishPostToGroup.mockResolvedValue({ success: false, error: "FACEBOOK_WARNING: מהר מדי" })
+    const body = await run()
+    expect(body.blocked).toBe(true)
+    expect(mocks.sendCrmEmail).toHaveBeenCalledWith(expect.objectContaining({ to: ["office@hr22group.com"] }))
+  })
+
+  it("שני 'הדיאלוג נשאר פתוח' רצופים = חסימה של החשבון", async () => {
+    history = [entry("2026-12-23T07:00:00Z", { status: "FAILED", errorMessage: "DIALOG_STILL_OPEN: x" })]
+    mocks.publishPostToGroup.mockResolvedValue({ success: false, error: "DIALOG_STILL_OPEN: y" })
+    await run()
+    expect(mocks.prisma.facebookPublishLog.update).toHaveBeenCalledWith({ where: { id: "log-1" }, data: expect.objectContaining({ errorMessage: "ACCOUNT_RESTRICTED: DIALOG_STILL_OPEN: y" }) })
+  })
+
+  it("checkpoint - מנתקים את החשבון ומשהים תזמונים", async () => {
+    mocks.publishPostToGroup.mockResolvedValue({ success: false, blocked: true, error: "BLOCKED_INDICATOR: /checkpoint/" })
+    await run()
+    expect(mocks.prisma.facebookAccount.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "SUSPECTED_BLOCKED" }) }))
+    expect(mocks.prisma.facebookSchedule.updateMany).toHaveBeenCalled()
   })
 })

@@ -1,17 +1,18 @@
 // לוח פרסום לפי מעסיק/משרה - שכבת השרת (Prisma): טעינת הלוח, הכנת פוסט מוכן לכל משרה, ופרסום/תזמון של כמה
-// משרות יחד בתכנון גלובלי אחד (עד 10 קבוצות לפוסט, עד 120 פרסומים ביום על פני *כל* המשרות - facebook-limits.ts).
+// משרות יחד בתכנון גלובלי אחד. כללי הקצב והחסימה נאכפים בקרון (facebook-policy.ts).
 // הליבה הטהורה (מיון, בחירת קבוצות, מצב פרסום) נמצאת ב-facebook-publish-board-core.ts.
 
 import { prisma } from "@/lib/prisma"
 import { computeNextRunAt, type RecurrenceRule } from "@/lib/facebook-schedule"
-import { planMultiPostBatches, BATCH_STAGGER_MINUTES, isWithinPublishWindow, autopilotNextSlotAt, type PlannedMultiBatch } from "@/lib/facebook-limits"
+import { planMultiPostBatches, BATCH_STAGGER_MINUTES, type PlannedMultiBatch } from "@/lib/facebook-limits"
 import { remainingQuotaToday, shiftTime } from "@/lib/facebook-schedule-create"
 import { generateJobPostContent } from "@/lib/facebook-job-post"
 import { CLIENT_POST_SOURCE, CLIENT_POST_LABEL, CLIENT_POST_EARLIEST_HOUR, CLIENT_POST_GROUP_COOLDOWN_DAYS, generateClientPostContent, selectGroupsForClientPost } from "@/lib/facebook-client-post"
 import { getIsraelParts, startOfIsraelDay } from "@/lib/israel-time"
 import { getAccountContext, getAccountContextForUser, publishGroupWhere } from "@/lib/facebook-accounts"
 import { detectIsraeliCityInText } from "@/lib/facebook-city-match"
-import { computeBoard, pickAutopilotCandidates, type Board, type BoardGroupInput, type BoardPostInput, type BoardPositionInput } from "@/lib/facebook-publish-board-core"
+import { groupIneligibleReason, type PolicyLog } from "@/lib/facebook-policy"
+import { computeBoard, listAutopilotPairs, type Board, type BoardGroupInput, type BoardPostInput, type BoardPositionInput } from "@/lib/facebook-publish-board-core"
 
 const positionSelect = {
   id: true, title: true, description: true, location: true, createdAt: true, updatedAt: true,
@@ -317,8 +318,10 @@ export async function updateReadyPost(
     data.enhancedContent = null
     data.useEnhanced = false
   } else if (typeof patch.content === "string") {
+    // עריכה ידנית נשמרת גם כ"גרסה נבחרת" - כדי שהקרון לא יחליף אותה בנוסחים אוטומטיים
     data.originalContent = patch.content
-    data.useEnhanced = false
+    data.enhancedContent = patch.content
+    data.useEnhanced = true
   }
   if (patch.groupIds !== undefined) {
     if (!patch.groupIds || patch.groupIds.length === 0) data.suggestedGroupIds = null
@@ -349,8 +352,8 @@ export type PublishPositionsResult = {
 }
 
 /**
- * מפרסם/מתזמן כמה משרות בבת אחת. כל המשרות נכנסות לתכנון גלובלי אחד (planMultiPostBatches) כך שתקרת
- * 120 פרסומים/יום נשמרת גם כשמאשרים 30 משרות יחד - העודף נדחה אוטומטית לימים הבאים.
+ * מפרסם/מתזמן כמה משרות בבת אחת. כל המשרות נכנסות לתכנון גלובלי אחד (planMultiPostBatches) כך שהתקרה
+ * היומית נשמרת גם כשמאשרים 30 משרות יחד; הקרון מוציא אותן אחת-אחת לפי כללי הקצב.
  */
 export async function publishPositions(
   userId: string,
@@ -431,40 +434,56 @@ export async function ensureClientPost(userId: string): Promise<{ id: string }> 
   })
 }
 
-/**
- * פוסט גיוס הלקוחות בסבב: פעם ביום (לא לפני CLIENT_POST_EARLIEST_HOUR), ל-10 קבוצות הדרושים הגדולות ביותר
- * שלא קיבלו אותו ב-CLIENT_POST_GROUP_COOLDOWN_DAYS הימים האחרונים. מחזיר null כשלא הגיע הזמן / כבר יצא היום.
- */
-export async function enqueueClientPostIfDue(userId: string, now: Date = new Date(), explicitAccountId?: string): Promise<{ postId: string; groupCount: number } | null> {
+/** פוסט גיוס הלקוחות: פעם ביום (מ-09:00), לקבוצה אחת שלא קיבלה אותו בשבוע האחרון ומותרת לפי הכללים. */
+async function clientPostPairIfDue(userId: string, accountId: string, logs: PolicyLog[], now: Date): Promise<{ postId: string; groupId: string } | null> {
   if (getIsraelParts(now).hour < CLIENT_POST_EARLIEST_HOUR) return null
   const post = await ensureClientPost(userId)
   const dayStart = startOfIsraelDay(now)
-  const [live, attemptedToday] = await Promise.all([
-    prisma.facebookSchedule.count({ where: { postId: post.id, active: true, status: { in: ["PENDING", "RUNNING"] } } }),
-    prisma.facebookPublishLog.count({ where: { postId: post.id, createdAt: { gte: dayStart } } }),
-  ])
-  if (live > 0 || attemptedToday > 0) return null
+  if (logs.some((l) => l.jobKey === post.id && l.createdAt >= dayStart && l.status !== "SKIPPED")) return null
 
-  const cooldownStart = new Date(now.getTime() - CLIENT_POST_GROUP_COOLDOWN_DAYS * 24 * 60 * 60 * 1000)
-  const account = explicitAccountId ? await getAccountContext(explicitAccountId) : await getAccountContextForUser(userId)
+  const account = await getAccountContext(accountId)
   const groupScope = account ? await publishGroupWhere(account) : {}
-  const [groups, recentLogs] = await Promise.all([
-    prisma.facebookGroup.findMany({ where: { active: true, isJobRelated: true, ...groupScope }, select: { id: true, active: true, isJobRelated: true, memberCount: true } }),
-    prisma.facebookPublishLog.findMany({ where: { postId: post.id, status: "SUCCESS", createdAt: { gte: cooldownStart } }, select: { groupId: true } }),
-  ])
-  const targets = selectGroupsForClientPost(groups, recentLogs.map((l) => l.groupId))
-  if (targets.length === 0) return null
-
-  await prisma.$transaction([
-    prisma.facebookSchedule.create({ data: { postId: post.id, groupIds: JSON.stringify(targets.map((g) => g.id)), type: "ONCE", scheduledAt: now, nextRunAt: now } }),
-    prisma.facebookPost.update({ where: { id: post.id }, data: { status: "SCHEDULED" } }),
-  ])
-  return { postId: post.id, groupCount: targets.length }
+  const cooldownStart = now.getTime() - CLIENT_POST_GROUP_COOLDOWN_DAYS * 24 * 60 * 60 * 1000
+  const recent = logs.filter((l) => l.jobKey === post.id && l.status === "SUCCESS" && l.createdAt.getTime() >= cooldownStart).map((l) => l.groupId)
+  const groups = await prisma.facebookGroup.findMany({ where: { active: true, isJobRelated: true, ...groupScope }, select: { id: true, active: true, isJobRelated: true, memberCount: true } })
+  const target = selectGroupsForClientPost(groups, recent, groups.length).find((g) => !groupIneligibleReason(g.id, post.id, logs, now))
+  return target ? { postId: post.id, groupId: target.id } : null
 }
 
+export type AutopilotPair =
+  | { kind: "client"; postId: string; groupId: string; title: string }
+  | { kind: "job"; positionId: string; groupId: string; title: string }
+
+/**
+ * מועמדים לטייס האוטומטי, לפי סדר עדיפות: פוסט הלקוחות (אם הגיע זמנו), ואז (משרה, קבוצה) - משרות חדשות/מעודכנות קודם.
+ * הקרון בוחר את הראשון שיש לו נוסח שונה מספיק מכל מה שפורסם היום.
+ */
+export async function listAutopilotPostCandidates(
+  userId: string,
+  accountId: string,
+  logs: PolicyLog[],
+  now: Date,
+  republishAfterDays: number
+): Promise<AutopilotPair[]> {
+  await pauseLegacyAutopilotBacklog().catch(() => ({ pausedSchedules: 0, revertedPosts: 0 }))
+  await pauseStalePositionFacebookSchedules().catch(() => ({ pausedSchedules: 0 }))
+
+  const client = await clientPostPairIfDue(userId, accountId, logs, now)
+  const board = await buildBoard(userId, accountId)
+  const jobs: AutopilotPair[] = listAutopilotPairs(board, logs, { now, republishAfterDays }).map(({ position, groupId }) => ({
+    kind: "job", positionId: position.positionId, groupId, title: position.title,
+  }))
+  return client ? [{ kind: "client", title: CLIENT_POST_LABEL, ...client }, ...jobs] : jobs
+}
+
+/** פוסט מוכן של משרה פעילה (נוצר אם אין) - לשימוש הקרון. */
+export async function ensureReadyPostById(userId: string, positionId: string): Promise<{ id: string } | null> {
+  const position = await prisma.position.findFirst({ where: { id: positionId, active: true, closedAt: null }, select: positionSelect })
+  return position ? ensureReadyPost(userId, position as PositionRow) : null
+}
 // נקודת מעבר למדיניות הפרסום המעודכנת: תזמונים אוטומטיים חד-פעמיים ישנים שנערמו בפקק לפני מועד זה מושהים
 // אוטומטית (QUEUE_RESET) כדי שהמשרות החדשות/המעודכנות יפורסמו ראשונות. תזמונים ידניים ומחזוריים לא מושפעים.
-export const AUTOPILOT_QUEUE_CUTOVER_ISO = "2026-12-17T16:00:00.000Z"
+export const AUTOPILOT_QUEUE_CUTOVER_ISO = "2026-12-23T11:00:00.000Z"
 
 export async function pauseLegacyAutopilotBacklog(
   cutoff: Date = new Date(AUTOPILOT_QUEUE_CUTOVER_ISO)
@@ -495,95 +514,3 @@ export async function pauseLegacyAutopilotBacklog(
   return { pausedSchedules: paused.count, revertedPosts: reverted.count }
 }
 
-export type AutopilotRunResult =
-  | { enqueued: true; positionId: string; title: string; groupCount: number; scheduleCount: number }
-  | {
-      enqueued: false
-      reason:
-        | "DISABLED"
-        | "NOT_CONNECTED"
-        | "NO_OWNER"
-        | "QUEUE_BUSY"
-        | "NO_QUOTA"
-        | "PACING_COOLDOWN"
-        | "NOTHING_TO_PUBLISH"
-        | "OUTSIDE_PUBLISH_WINDOW"
-      nextSlotAt?: string
-    }
-
-/**
- * טייס אוטומטי - נקרא מהקרון כשאין תזמון שממתין לריצה.
- * לוקח משרה אחת מהלוח (חדשה/מעודכנת קודם, אחרת זו שפורסמה הכי מזמן ועברו לפחות X ימים) ויוצר לה תזמון "עכשיו"
- * לקבוצות הרלוונטיות בלבד, במרווחים אקראיים לאורך 07:30-22:30 עד 40 פרסומים ביום (עד 5 קבוצות לפוסט).
- * עבודה ידנית תמיד קודמת: אם יש תזמון חי שממתין - הטייס לא נוגע. מחוץ לחלון 07:30-22:30 הטייס לא מתזמן כלום.
- */
-export async function runAutopilot(now: Date = new Date(), options: { ignorePublishWindow?: boolean; accountId?: string } = {}): Promise<AutopilotRunResult> {
-  // ignorePublishWindow: רק ל"ניסיון בדיקה" בזמן הגבלת פייסבוק (facebook-restriction.ts) - פוסט בודד גם ב-02:00
-  if (!options.ignorePublishWindow && !isWithinPublishWindow(now)) return { enqueued: false, reason: "OUTSIDE_PUBLISH_WINDOW" }
-  const settings = await prisma.facebookModuleSettings.findFirst()
-  if (!settings || !settings.active || !settings.autopilotEnabled) return { enqueued: false, reason: "DISABLED" }
-
-  // ריבוי חשבונות: הטייס רץ עבור חשבון מסוים (accountId מהקרון); בלי מזהה - החשבון הראשי (הוותיק ביותר).
-  const account = await prisma.facebookAccount.findFirst({
-    where: options.accountId ? { id: options.accountId } : undefined,
-    select: { id: true, status: true, connectedById: true },
-    orderBy: { createdAt: "asc" },
-  })
-  if (!account || account.status !== "CONNECTED") return { enqueued: false, reason: "NOT_CONNECTED" }
-  const accountContext = await getAccountContext(account.id)
-
-  const ownerId =
-    account.connectedById ??
-    (await prisma.user.findFirst({ where: { role: "ADMIN", active: true }, select: { id: true }, orderBy: { createdAt: "asc" } }))?.id ?? null
-  if (!ownerId) return { enqueued: false, reason: "NO_OWNER" }
-
-  await pauseLegacyAutopilotBacklog().catch(() => ({ pausedSchedules: 0, revertedPosts: 0 }))
-  await pauseStalePositionFacebookSchedules().catch(() => ({ pausedSchedules: 0 }))
-
-  // תור ידני לשעה הקרובה או תזמון אוטומטי חד-פעמי שטרם הושלם - לא מוסיפים עליו (מונע הצפת תור לימים הבאים)
-  const busy = await prisma.facebookSchedule.count({
-    where: {
-      active: true,
-      status: { in: ["PENDING", "RUNNING"] },
-      post: accountContext?.postFilter ?? {},
-      OR: [
-        { nextRunAt: { lte: new Date(now.getTime() + 60 * 60 * 1000) } },
-        { type: "ONCE", post: { source: { in: ["AUTO_POSITION", CLIENT_POST_SOURCE] } } },
-      ],
-    },
-  })
-  if (busy > 0) return { enqueued: false, reason: "QUEUE_BUSY" }
-
-  const remaining = await remainingQuotaToday(ownerId, account.id)
-  if (remaining <= 0) return { enqueued: false, reason: "NO_QUOTA" }
-
-  // פיזור אקראי בין 07:30 ל-22:30: לא מתזמנים סבב חדש לפני שחלף המרווח האקראי מהפרסום האחרון היום
-  if (!options.ignorePublishWindow) {
-    const lastSuccess = await prisma.facebookPublishLog.findFirst({
-      where: { status: "SUCCESS", group: { accountId: account.id } },
-      orderBy: [{ completedAt: "desc" }, { createdAt: "desc" }],
-      select: { completedAt: true, createdAt: true },
-    })
-    const lastPublishAt = lastSuccess?.completedAt ?? lastSuccess?.createdAt ?? null
-    const nextSlot = autopilotNextSlotAt(now, remaining, lastPublishAt)
-    if (now.getTime() < nextSlot.getTime()) {
-      return { enqueued: false, reason: "PACING_COOLDOWN", nextSlotAt: nextSlot.toISOString() }
-    }
-  }
-
-  // פוסט גיוס לקוחות - פעם ביום נכנס לסבב לפני המשרה הבאה
-  const clientPost = await enqueueClientPostIfDue(ownerId, now, account.id)
-  if (clientPost) {
-    await prisma.facebookModuleSettings.update({ where: { id: settings.id }, data: { autopilotLastRunAt: now } })
-    return { enqueued: true, positionId: CLIENT_POST_SOURCE, title: CLIENT_POST_LABEL, groupCount: clientPost.groupCount, scheduleCount: 1 }
-  }
-
-  const board = await buildBoard(ownerId, account.id)
-  const [candidate] = pickAutopilotCandidates(board, { now, republishAfterDays: settings.autopilotRepublishAfterDays, maxPositions: 1 })
-  await prisma.facebookModuleSettings.update({ where: { id: settings.id }, data: { autopilotLastRunAt: now } })
-  if (!candidate) return { enqueued: false, reason: "NOTHING_TO_PUBLISH" }
-
-  const result = await publishPositions(ownerId, { positionIds: [candidate.positionId], mode: "NOW" }, account.id)
-  if ("error" in result) return { enqueued: false, reason: "NOTHING_TO_PUBLISH" }
-  return { enqueued: true, positionId: candidate.positionId, title: candidate.title, groupCount: result.groupCount, scheduleCount: result.scheduleCount }
-}

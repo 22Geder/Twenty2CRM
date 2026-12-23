@@ -19,6 +19,8 @@ interface LogRow {
   id: string
   status: LogStatus
   errorMessage: string | null
+  variant: string | null
+  imageRef: string | null
   completedAt: string | null
   createdAt: string
   post: { id: string; label: string | null; positionId: string | null; targetCity: string | null }
@@ -35,6 +37,12 @@ const STATUS_META: Record<LogStatus, { label: string; icon: React.ElementType; c
 }
 
 const TAKE_OPTIONS = [100, 200, 500] as const
+
+const MARK_LABEL: Record<string, string> = {
+  GROUP_REMOVED: "הפוסט נמחק (14 יום בלי פרסום בקבוצה)",
+  GROUP_BLOCKED: "הקבוצה חסמה (14 יום)",
+  GROUP_BANNED: "הקבוצה אוסרת פרסום (לתמיד)",
+}
 
 function formatDateTime(value: string | null) {
   if (!value) return "—"
@@ -111,8 +119,14 @@ export default function FacebookPublishLogPage() {
     [summary],
   )
 
+  const mark = async (logId: string, value: string) => {
+    const res = await fetch("/api/facebook/publish-log/mark", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ logId, mark: value }) })
+    if (!res.ok) setError((await res.json())?.error || "הסימון נכשל")
+    else void load()
+  }
+
   const exportCsv = () => {
-    const header = ["סטטוס", "קבוצה", "עיר קבוצה", "פוסט", "עיר יעד", "נוצר", "הושלם", "שגיאה", "קישור קבוצה"]
+    const header = ["סטטוס", "קבוצה", "עיר קבוצה", "פוסט", "עיר יעד", "נוצר", "הושלם", "שגיאה", "נוסח", "תמונה", "קישור קבוצה"]
     const rows = logs.map((row) => [
       STATUS_META[row.status].label,
       row.group.name,
@@ -121,7 +135,9 @@ export default function FacebookPublishLogPage() {
       row.post.targetCity ?? "",
       formatDateTime(row.createdAt),
       formatDateTime(row.completedAt),
-      row.errorMessage ?? "",
+      MARK_LABEL[row.errorMessage ?? ""] ?? row.errorMessage ?? "",
+      row.variant ?? "",
+      row.imageRef ?? "",
       row.group.url ?? "",
     ])
     const csv = [header, ...rows].map((r) => r.map(csvEscape).join(",")).join("\n")
@@ -264,13 +280,25 @@ export default function FacebookPublishLogPage() {
                         </td>
                         <td className="whitespace-nowrap px-4 py-3">
                           <div>{formatDateTime(row.completedAt ?? row.createdAt)}</div>
+                          {row.variant && <div className="text-xs text-[var(--text-muted)]">נוסח {row.variant}{row.imageRef ? ` · תמונה ${row.imageRef.split("/").pop()}` : ""}</div>}
+                          {row.status === "SUCCESS" && (
+                            <select
+                              value=""
+                              onChange={(e) => e.target.value && void mark(row.id, e.target.value)}
+                              className="mt-1 h-8 rounded-lg border border-[var(--border)] bg-white px-2 text-xs"
+                              aria-label="דיווח על הפוסט"
+                            >
+                              <option value="">דיווח…</option>
+                              {Object.entries(MARK_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                            </select>
+                          )}
                           {row.completedAt && row.completedAt !== row.createdAt && (
                             <div className="text-xs text-[var(--text-muted)]">נוצר {formatDateTime(row.createdAt)}</div>
                           )}
                         </td>
                         <td className="max-w-[320px] px-4 py-3">
                           {row.errorMessage ? (
-                            <span className="line-clamp-2 text-xs text-rose-700" title={row.errorMessage}>{row.errorMessage}</span>
+                            <span className="line-clamp-2 text-xs text-rose-700" title={row.errorMessage}>{MARK_LABEL[row.errorMessage] ?? row.errorMessage}</span>
                           ) : (
                             <span className="text-xs text-[var(--text-muted)]">—</span>
                           )}

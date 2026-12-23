@@ -141,7 +141,50 @@ export async function scrapeJoinedGroups(context: BrowserContext): Promise<Scrap
   }
 }
 
-export type PublishResult = { success: boolean; blocked?: boolean; error?: string; memberCount?: number }
+export type PublishResult = { success: boolean; blocked?: boolean; error?: string; memberCount?: number; mediaAttached?: boolean }
+
+// הודעות שפייסבוק מפנה למשתמש על הגבלה/אזהרה/אימות. ביטויים כלליים ("ספאם") לא נכללים - הם מופיעים בכללי קבוצות.
+const FACEBOOK_WARNING_PATTERN =
+  /מהר מדי|מגבילים את (?:התדירות|מספר)|החשבון שלך הוגבל|נחסמת|נחסמה לך|חסום זמנית|אינך יכול.{0,3} לפרסם|לאמת את הזהות|אמת את זהותך|נוגד את (?:כללי|תקנוני) הקהילה שלנו|temporarily blocked|temporarily restricted|we limit how often|going too fast|you(?:'|’)re restricted|confirm your identity|against our community standards/i
+
+export function findFacebookWarning(text: string | null | undefined): string | null {
+  const match = (text ?? "").match(FACEBOOK_WARNING_PATTERN)
+  return match ? match[0] : null
+}
+
+async function readWarning(page: import("playwright").Page): Promise<string | null> {
+  // טקסט הפוסט עצמו (העורך) לא נבדק - רק מה שפייסבוק כותב
+  const texts = await page
+    .locator('[role="dialog"], [role="alert"]')
+    .evaluateAll((els) =>
+      els.map((el) => {
+        const copy = el.cloneNode(true) as HTMLElement
+        copy.querySelectorAll('[role="textbox"], [contenteditable="true"]').forEach((n) => n.remove())
+        return (copy.textContent ?? "").slice(0, 800)
+      })
+    )
+    .catch(() => [] as string[])
+  for (const text of texts) {
+    const warning = findFacebookWarning(text)
+    if (warning) return warning
+  }
+  return null
+}
+
+const PHOTO_BUTTON_PATTERN = /תמונה\/סרטון|תמונה או סרטון|photo\/video|photo or video/i
+
+/** מצרף תמונה לקומפוזר. אם אין שדה קובץ - לוחץ קודם על "תמונה/סרטון". כשלון = פרסום טקסט בלבד. */
+async function attachMedia(page: import("playwright").Page, composerDialog: import("playwright").Locator, files: string[]): Promise<boolean> {
+  try {
+    const fileInput = composerDialog.locator('input[type="file"]').first()
+    if ((await fileInput.count()) === 0) await composerDialog.getByRole("button", { name: PHOTO_BUTTON_PATTERN }).first().click({ timeout: 5_000 })
+    await fileInput.setInputFiles(files, { timeout: 10_000 })
+    await page.waitForTimeout(5_000)
+    return true
+  } catch {
+    return false
+  }
+}
 
 const MEMBER_COUNT_PATTERN = /(\d[\d.,]*)[ \t]*(K|M|אלף|מיליון|thousand|million)?[ \t]*(?:חברים|חברות|חברי|members?)/i
 
@@ -269,6 +312,7 @@ export async function publishPostToGroup(
   mediaFilePaths: string[] = []
 ): Promise<PublishResult> {
   const page = await context.newPage()
+  let mediaAttached = false
   try {
     await page.goto(groupUrl, { waitUntil: "domcontentloaded" })
     if (isBlockedIndicatorUrl(page.url())) return { success: false, blocked: true, error: describeBlockedIndicator(page.url()) }
@@ -278,6 +322,8 @@ export async function publishPostToGroup(
     await page.waitForTimeout(1_200)
     await page.mouse.wheel(0, -300)
 
+    const entryWarning = await readWarning(page)
+    if (entryWarning) return { success: false, error: `FACEBOOK_WARNING: ${entryWarning}` }
     await dismissOverlays(page)
     const memberCount = await readGroupMemberCount(page)
 
@@ -319,23 +365,21 @@ export async function publishPostToGroup(
     await page.keyboard.insertText(content)
     await page.waitForTimeout(800)
 
-    if (mediaFilePaths.length > 0) {
-      const fileInput = composerDialog.locator('input[type="file"]').first()
-      await fileInput.setInputFiles(mediaFilePaths)
-      await page.waitForTimeout(2_000)
-    }
+    if (mediaFilePaths.length > 0) mediaAttached = await attachMedia(page, composerDialog, mediaFilePaths)
 
     const postButton = composerDialog.getByRole("button", { name: POST_BUTTON_PATTERN }).last()
     await postButton.waitFor({ state: "visible", timeout: 10_000 })
-    await postButton.click({ timeout: 15_000 })
+    await postButton.click({ timeout: 30_000 })
     // הצלחה = דיאלוג הקומפוזר נסגר; אם נשאר פתוח אחרי 15 שנ' - כנראה שגיאת פייסבוק (אישור מנהל/חסימה/שדה חובה).
     const closed = await composerDialog.waitFor({ state: "hidden", timeout: 15_000 }).then(() => true).catch(() => false)
     await page.waitForTimeout(2_000)
 
     if (isBlockedIndicatorUrl(page.url())) return { success: false, blocked: true, error: describeBlockedIndicator(page.url()) }
+    const warning = await readWarning(page)
+    if (warning) return { success: false, memberCount, error: `FACEBOOK_WARNING: ${warning}` }
     if (!closed) return { success: false, memberCount, error: `DIALOG_STILL_OPEN: הדיאלוג לא נסגר אחרי לחיצה על פרסם. ${await describePageState(page)}` }
 
-    return { success: true, memberCount }
+    return { success: true, memberCount, mediaAttached }
   } catch (error) {
     const reason = error instanceof Error ? error.message.split("\n")[0] : "UNKNOWN_ERROR"
     return { success: false, error: `${reason} | ${await describePageState(page)}` }

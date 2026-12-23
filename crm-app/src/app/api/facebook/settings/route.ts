@@ -31,7 +31,8 @@ export async function GET() {
   if ("response" in authorization) return authorization.response
 
   const settings = await getOrCreateSettings()
-  return NextResponse.json({ settings, limits: { maxGroupsPerPost: MAX_GROUPS_PER_POST, maxPostsPerDay: MAX_POSTS_PER_DAY } }, { headers })
+  // ערך ישן גבוה מהתקרה (למשל 120) מוצג ומשמש כתקרה - אחרת שמירת ההגדרות תיכשל
+  return NextResponse.json({ settings: { ...settings, dailyPublishLimit: Math.min(settings.dailyPublishLimit, MAX_POSTS_PER_DAY) }, limits: { maxGroupsPerPost: MAX_GROUPS_PER_POST, maxPostsPerDay: MAX_POSTS_PER_DAY } }, { headers })
 }
 
 export async function PATCH(request: NextRequest) {

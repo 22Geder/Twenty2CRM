@@ -67,17 +67,20 @@ function clampField(value: string | null | undefined, max: number = MAX_FIELD_CH
 // שורות בתיאור שמשכפלות מידע שכבר מופיע בכותרת הפוסט (מיקום/שכר/שעות/כתובת/איש קשר) - מסוננות מהבולטים.
 const DUPLICATE_INFO_LINE_RE = /^(?:[\p{Extended_Pictographic}\uFE0F\s]*)(?:מיקום|כתובת|שכר|שעות(?: עבודה)?|היקף(?: משרה)?|טלפון|איש קשר|ליצירת קשר|קו["״']?ח|הסעה|הסעות)\s*[:：]/u
 
-/** מקצר תיאור משרה: עד MAX_DESCRIPTION_LINES שורות לא-ריקות ועד MAX_DESCRIPTION_CHARS תווים, בלי לחתוך באמצע מילה. */
-export function summarizeDescription(description: string | null | undefined): string {
-  const clean = stripPersonalContacts(description ?? "")
-  if (!clean) return ""
-  const lines = clean
+/** שורות הדרישות מתיאור המשרה: בלי אנשי קשר, כותרות סעיף ושורות שמשכפלות את פרטי המשרה. */
+export function descriptionLines(description: string | null | undefined): string[] {
+  return stripPersonalContacts(description ?? "")
     .split("\n")
     .map((l) => l.trim())
     .filter((l) => l && !DUPLICATE_INFO_LINE_RE.test(l))
     .map((l) => l.replace(/^[-•*·▪◦✔✓✅➤►▶\p{Extended_Pictographic}\uFE0F]+\s*/u, "").trim())
     .filter((l) => l && !/[:：]$/.test(l)) // מדלגים על כותרות סעיף ("דרישות:") - בפוסט קצר הן רק רעש
-    .slice(0, MAX_DESCRIPTION_LINES)
+}
+
+/** מקצר תיאור משרה: עד MAX_DESCRIPTION_LINES שורות לא-ריקות ועד MAX_DESCRIPTION_CHARS תווים, בלי לחתוך באמצע מילה. */
+export function summarizeDescription(description: string | null | undefined): string {
+  const lines = descriptionLines(description).slice(0, MAX_DESCRIPTION_LINES)
+  if (lines.length === 0) return ""
   let out = lines.map((l) => `✅ ${l}`).join("\n")
   if (out.length > MAX_DESCRIPTION_CHARS) {
     const cut = out.slice(0, MAX_DESCRIPTION_CHARS)
@@ -107,7 +110,7 @@ function cityHashtag(city: string | null): string | null {
 
 // מוודא שהטלפון של המגייס מופיע בתוכן - אם לא (למשל Gemini השמיט אותו בשדרוג), מוסיף את שורת הקשר הקבועה בסוף.
 // בנוסף מנקה כל מייל/טלפון אחר - שכבת הגנה אחרונה לפני הפרסום בפועל (גם לפוסטים ידניים/משודרגי AI).
-function withoutEmployer(text: string, name?: string | null): string {
+export function withoutEmployer(text: string, name?: string | null): string {
   const clean = text.replace(/^[ \t]*🏢[^\n]*(?:\n|$)/gm, "")
   const full = name?.trim()
   if (!full) return clean

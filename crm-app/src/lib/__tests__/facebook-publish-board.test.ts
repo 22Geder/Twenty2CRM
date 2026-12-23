@@ -17,7 +17,7 @@ const prismaMock = vi.hoisted(() => ({
 
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }))
 
-import { computeBoard, selectGroupsForPosition, parseGroupIds, pickAutopilotCandidates, type BoardGroupInput, type BoardPositionInput, type BoardPostInput } from "../facebook-publish-board-core"
+import { computeBoard, selectGroupsForPosition, parseGroupIds, pickAutopilotCandidates, listAutopilotPairs, type BoardGroupInput, type BoardPositionInput, type BoardPostInput } from "../facebook-publish-board-core"
 import { isPositionActiveForFacebook, pauseFacebookPublishingForPositions, pauseLegacyAutopilotBacklog, pauseStalePositionFacebookSchedules } from "../facebook-publish-board"
 import { parseMemberCount } from "../facebook-playwright"
 
@@ -229,6 +229,24 @@ describe("pickAutopilotCandidates", () => {
     const b = computeBoard(posList, groups, postList, now)
     const picked = pickAutopilotCandidates(b, { now, republishAfterDays: 3, maxPositions: 10 })
     expect(picked.map((p) => p.positionId)).toEqual(["older-but-updated", "created-mid", "pub-updated", "pub-untouched"])
+  })
+})
+
+describe("listAutopilotPairs - (משרה, קבוצה) לפי כללי הקבוצות", () => {
+  const now = new Date("2026-12-23T10:00:00Z")
+  const many = [group("lod-big", "לוד", { memberCount: 90_000 }), group("lod-small", "לוד", { memberCount: 1_000 })]
+  const positions = [position("new", "מלגזן", "לוד", undefined, "2026-12-20"), position("older", "מחסנאי", "לוד", undefined, "2026-12-01")]
+  const board = computeBoard(positions, many, [], now)
+
+  it("המשרה החדשה קודם, בקבוצה עם הניקוד הגבוה", () => {
+    expect(listAutopilotPairs(board, [], { now }).map((p) => [p.position.positionId, p.groupId])).toEqual([["new", "lod-big"], ["older", "lod-big"]])
+  })
+
+  it("קבוצה שקיבלה פוסט היום או חסמה - לא נבחרת", () => {
+    const logs = [{ status: "SUCCESS", errorMessage: null, createdAt: new Date("2026-12-23T06:00:00Z"), groupId: "lod-big", jobKey: "x" }]
+    expect(listAutopilotPairs(board, logs, { now }).map((p) => p.groupId)).toEqual(["lod-small", "lod-small"])
+    logs.push({ status: "SKIPPED", errorMessage: "GROUP_BANNED" as never, createdAt: new Date("2026-12-01T06:00:00Z"), groupId: "lod-small", jobKey: "x" })
+    expect(listAutopilotPairs(board, logs, { now })).toEqual([])
   })
 })
 

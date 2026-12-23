@@ -6,7 +6,8 @@
 import { useEffect, useState } from "react"
 import Link from "next/link"
 import { Bot, AlertTriangle } from "lucide-react"
-import { MAX_GROUPS_PER_POST, MAX_POSTS_PER_DAY, DEFAULT_DELAY_MIN_SECONDS, DEFAULT_DELAY_MAX_SECONDS, CONTINUOUS_PUBLISH_MINUTES, REST_BREAK_MINUTES, PUBLISH_WINDOW_LABEL } from "@/lib/facebook-limits"
+import { MAX_POSTS_PER_DAY, PUBLISH_WINDOW_LABEL } from "@/lib/facebook-limits"
+import { GAP_MIN_MINUTES, GAP_MAX_MINUTES } from "@/lib/facebook-policy"
 
 type AutopilotState = { enabled: boolean; moduleActive: boolean; republishAfterDays: number } | null
 
@@ -36,8 +37,7 @@ export function AutopilotBanner() {
         <div>
           <p className="font-semibold">פרסום אוטומטי פעיל</p>
           <p className="text-xs text-amber-800">
-            המערכת מפרסמת לבד משרות חדשות ואז את השאר (כל {state.republishAfterDays} ימים), בקבוצות רלוונטיות בלבד —
-            כל משרה יוצאת ל-{MAX_GROUPS_PER_POST} הקבוצות הגדולות ביותר (עיר + תחום), עד {MAX_POSTS_PER_DAY} פרסומים ביום לפי כללי פייסבוק (כל קבוצה = פרסום אחד). קצב אנושי: {DEFAULT_DELAY_MIN_SECONDS}–{DEFAULT_DELAY_MAX_SECONDS} שניות בין קבוצות, ואחרי {CONTINUOUS_PUBLISH_MINUTES} דקות הפסקה של {REST_BREAK_MINUTES} דקות. פועל רק בין {PUBLISH_WINDOW_LABEL.split("-")[0]} ל-{PUBLISH_WINDOW_LABEL.split("-")[1]} (שעון ישראל). אפשר להוסיף פרסום ידני בכל רגע — הוא תמיד קודם.
+            המערכת מפרסמת לבד, משרות חדשות ומעודכנות קודם (ושוב רק אחרי {state.republishAfterDays} ימים), בקבוצה אחת בכל פעם. עד {MAX_POSTS_PER_DAY} פוסטים ביום, מרווח אקראי {GAP_MIN_MINUTES}–{GAP_MAX_MINUTES} דקות, בין {PUBLISH_WINDOW_LABEL.split("-")[0]} ל-{PUBLISH_WINDOW_LABEL.split("-")[1]}, לא בשבת ובחג. נא להגיב לתגובות בפוסטים תוך שעה.
           </p>
         </div>
       </div>

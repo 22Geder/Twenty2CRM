@@ -32,6 +32,7 @@ type Status = {
   publishesToday?: number
   dailyLimit?: number
   remainingToday?: number
+  stoppedUntil?: string | null
   lastSyncedGroupsAt?: string | null
   connectedByName?: string | null
 }
@@ -233,10 +234,10 @@ export default function FacebookGroupsOverviewPage() {
           value={
             <>
               {status.publishesToday ?? 0}
-              <span className="text-base font-normal text-[var(--text-muted)]"> / {status.dailyLimit ?? 120}</span>
+              <span className="text-base font-normal text-[var(--text-muted)]"> / {status.dailyLimit ?? 12}</span>
             </>
           }
-          sub={`${status.remainingToday ?? 0} נותרו היום`}
+          sub={status.stoppedUntil ? `בעצירה עד ${new Date(status.stoppedUntil).toLocaleString("he-IL", { dateStyle: "short", timeStyle: "short" })}` : `${status.remainingToday ?? 0} נותרו היום`}
         />
       </div>
 

@@ -46,6 +46,11 @@ import {
 } from './muse-read-api'
 import { auditContactReveal, buildScrubber } from './muse-privacy'
 import {
+  STORY_BACKFILL_DEFAULT_LIMIT,
+  STORY_BACKFILL_MAX_LIMIT,
+  backfillCandidateStories,
+} from './candidate-story'
+import {
   WHATSAPP_MAX_MEDIA_BYTES,
   getWhatsAppCampaignAttributionSummary,
   ingestWhatsAppCandidateLead,
@@ -133,6 +138,12 @@ const evaluateCandidateMatchesSchema = z.object({
   refresh: z.boolean().optional(),
 })
 
+const backfillCandidateStoriesSchema = z.object({
+  action: z.literal('backfill_candidate_stories'),
+  // מילוי אחורה מוגבל בלבד: ברירת מחדל 20, מקסימום 50 למנה.
+  limit: z.number().int().min(1).max(STORY_BACKFILL_MAX_LIMIT).optional().default(STORY_BACKFILL_DEFAULT_LIMIT),
+})
+
 const toDocSchema = (schema: z.ZodType) => z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any' })
 
 export const MUSE_BRIDGE_CAPABILITIES = {
@@ -149,6 +160,7 @@ export const MUSE_BRIDGE_CAPABILITIES = {
     'candidate_history',
     'job_pipeline',
     'recruiter_report_data',
+    'backfill_candidate_stories',
   ],
   readOnlyActions: ['evaluate_candidate_matches', 'list_candidates', 'list_jobs', 'candidate_history', 'job_pipeline', 'recruiter_report_data'],
   postActionSchemas: {
@@ -179,6 +191,13 @@ export const MUSE_BRIDGE_CAPABILITIES = {
       atLeastOneScopeOf: ['city', 'domain', 'search', 'jobIds'],
       example: { action: 'recruiter_report_data', city: 'אשדוד', domain: 'warehouse_logistics', limit: 500 },
       jsonSchema: toDocSchema(recruiterReportSchema),
+    },
+    backfill_candidate_stories: {
+      descriptionHe:
+        'מילוי אחורה מוגבל של הבנת story: רק אשדוד, נכנסו ב־90 הימים האחרונים, יש CV, אין story תקין או שה־hash שונה. ברירת מחדל 20, מקסימום 50, עיבוד סדרתי. מחזיר eligible/processed/filled/skipped/failed. לא משנה ציון או סדר.',
+      required: ['action'],
+      example: { action: 'backfill_candidate_stories', limit: 20 },
+      jsonSchema: toDocSchema(backfillCandidateStoriesSchema),
     },
     evaluate_candidate_matches: {
       descriptionHe:
@@ -264,6 +283,7 @@ export const museBridgePostBodySchema = z
     candidateHistorySchema,
     jobPipelineSchema,
     recruiterReportSchema,
+    backfillCandidateStoriesSchema,
   ])
   .superRefine((val, ctx) => {
     const issue = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message })
@@ -905,6 +925,10 @@ export async function runMuseBridgeSyncAction(
   if (payload.action === 'candidate_history') return candidateHistory(payload)
   if (payload.action === 'job_pipeline') return jobPipeline(payload)
   if (payload.action === 'recruiter_report_data') return recruiterReportData(payload)
+  if (payload.action === 'backfill_candidate_stories') {
+    const result = await backfillCandidateStories(payload.limit)
+    return { ok: true, httpStatus: 200, action: payload.action, ...result }
+  }
 
   // תאימות לאחור: כשמועבר candidateId בודד ללא פילטרים של מאגר
   const hasPoolScope = Boolean(

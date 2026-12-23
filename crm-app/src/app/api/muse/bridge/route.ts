@@ -75,6 +75,7 @@ export async function GET(request: NextRequest) {
  * - list_candidates / list_jobs / candidate_history / job_pipeline / recruiter_report_data: קריאה בלבד לדוחות מגייסים.
  * - ingest_whatsapp_lead: קליטת ליד וואטסאפ חדש ל-CRM.
  * - sync_recent_capi_signals / sync_custom_audience: סנכרון SHA-256 ל-Meta CAPI או Custom Audience.
+ * - backfill_candidate_stories: מילוי אחורה מוגבל של story לאשדוד (90 יום, יש CV), מקסימום 50 למנה.
  */
 export async function POST(request: NextRequest) {
   try {

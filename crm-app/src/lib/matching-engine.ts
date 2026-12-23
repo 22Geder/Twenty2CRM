@@ -293,6 +293,8 @@ function relevantYears(candidate: PreparedMatchingCandidate, concepts: string[],
   return { years: explicit === null && !merged.length ? null : Math.max(explicit ?? 0, months / 12), evidence }
 }
 
+const IGNORED_REQUIREMENT_WORDS = new Set(normalizeMatchingText('ניסיון נסיון ידע שליטה היכרות חובה יתרון משמעותי נדרש נדרשת נדרשים נדרשות לפחות קודם קודמת מוכח מוכחת שנים שנה שנות שנתיים שלוש ארבע חמש שש שבע שמונה תשע עשר או וגם עם ב כ ל בידע בניסיון בנסיון דרישות התפקיד יכולת עבודה בתחום דרושה דרוש ב חובה עדיפות רצוי required preferred experience knowledge proficiency familiarity minimum at least years year of in with and or a an the must have previous proven').split(' '))
+
 function evaluateRequirement(candidate: PreparedMatchingCandidate, job: PreparedMatchingPosition, check: Requirement, asOf: Date): RequirementCheck {
   const { index, ...base } = check
   const concepts = [...index.byConcept.keys()]
@@ -320,8 +322,7 @@ function evaluateRequirement(candidate: PreparedMatchingCandidate, job: Prepared
   // התאמה לכישור אחד לא מאשרת בשקט תנאי נוסף שאיננו יודעים לפרש.
   let remaining = check.text
   for (const item of [...index.evidence].sort((a, b) => b.start - a.start)) remaining = remaining.slice(0, item.start) + ' '.repeat(item.end - item.start) + remaining.slice(item.end)
-  const ignored = new Set(normalizeMatchingText('ניסיון נסיון ידע שליטה היכרות חובה יתרון משמעותי נדרש נדרשת נדרשים נדרשות לפחות קודם קודמת מוכח מוכחת שנים שנה שנות שנתיים שלוש ארבע חמש שש שבע שמונה תשע עשר או וגם עם ב כ ל בידע בניסיון בנסיון דרישות התפקיד יכולת עבודה בתחום דרושה דרוש ב חובה עדיפות רצוי required preferred experience knowledge proficiency familiarity minimum at least years year of in with and or a an the must have previous proven').split(' '))
-  const unparsed = normalizeMatchingText(remaining).split(' ').filter(token => token && !ignored.has(token) && !(years !== null && /^\d+(?:\.\d+)?$/.test(token)))
+  const unparsed = normalizeMatchingText(remaining).split(' ').filter(token => token && !IGNORED_REQUIREMENT_WORDS.has(token) && !(years !== null && /^\d+(?:\.\d+)?$/.test(token)))
   if (status === 'met' && unparsed.length) status = 'unknown'
   return { ...base, status, evidence, reason: status === 'met' ? 'נמצאה עדות מפורשת במידע המקצועי; לא אימות חיצוני של ההסמכה.' : status === 'contradicted' ? 'נמצאה שלילה מפורשת של הדרישה.' : 'המידע אינו מספיק להכרעה או שיש ראיות סותרות; נדרש בירור.' }
 }
@@ -334,6 +335,19 @@ function uniqueEvidence(items: SourcedEvidence[]): SourcedEvidence[] {
     found.add(key)
     return true
   })
+}
+
+/** בדיקת המיקום של מועמד מול משרה מוכנה; אותה תוצאה (ואותו cache) כמו בתוך evaluatePreparedMatch. */
+export function evaluatePreparedLocation(candidateCity: string | null, job: PreparedMatchingPosition, maxDistanceKm?: number): MatchingLocationResult {
+  const locationKey = `${candidateCity ?? ''}:${maxDistanceKm ?? 'default'}`
+  const location = job.locationCache.get(locationKey) ?? evaluateMatchingLocation({
+    candidateCity,
+    positionLocation: job.input.location, positionTitle: job.input.title,
+    positionDescription: [job.input.description, textList(job.input.requirements)].filter(Boolean).join('\n'),
+    transportation: job.input.transportation, workHours: job.input.workHours, maxDistanceKm,
+  })
+  job.locationCache.set(locationKey, location)
+  return location
 }
 
 export function evaluatePreparedMatch(candidate: PreparedMatchingCandidate, job: PreparedMatchingPosition, options: { maxDistanceKm?: number; asOf?: Date } = {}): EvidenceMatch {
@@ -367,14 +381,7 @@ export function evaluatePreparedMatch(candidate: PreparedMatchingCandidate, job:
   const weight = (check: RequirementCheck) => check.importance === 'mandatory' ? 3 : check.importance === 'preferred' ? 1 : 2
   const totalWeight = scored.reduce((sum, check) => sum + weight(check), 0)
   const requirementsScore = totalWeight ? Math.round(25 * scored.filter(check => check.status === 'met').reduce((sum, check) => sum + weight(check), 0) / totalWeight) : 0
-  const locationKey = `${candidate.resolvedCity ?? ''}:${options.maxDistanceKm ?? 'default'}`
-  const location = job.locationCache.get(locationKey) ?? evaluateMatchingLocation({
-    candidateCity: candidate.resolvedCity,
-    positionLocation: job.input.location, positionTitle: job.input.title,
-    positionDescription: [job.input.description, textList(job.input.requirements)].filter(Boolean).join('\n'),
-    transportation: job.input.transportation, workHours: job.input.workHours, maxDistanceKm: options.maxDistanceKm,
-  })
-  job.locationCache.set(locationKey, location)
+  const location = evaluatePreparedLocation(candidate.resolvedCity, job, options.maxDistanceKm)
   const hardContradiction = requirements.some(check => check.importance === 'mandatory' && check.status === 'contradicted')
   const unknownRequired = requirements.some(check => check.importance !== 'preferred' && (check.status === 'unknown' || check.status === 'contradicted'))
   const specializedSkills = matchedSkills.filter(check => !['excel', 'office', 'english', 'hebrew', 'crm'].includes(check.term))

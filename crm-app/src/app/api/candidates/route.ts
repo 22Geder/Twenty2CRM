@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma"
 import { sendCandidateUploadEmail } from "@/lib/process-notifications"
 import { createCandidateUpdate } from "@/lib/candidate-updates"
 import { getIsraelPeriodRange } from "@/lib/candidate-hired-dates"
+import { ensureCandidateStory } from "@/lib/candidate-story"
 
 // חילוץ מהיר מקורות חיים - ללא AI (במקום analyzeResumeDeep האיטי)
 function fastExtractFromCV(text: string) {
@@ -415,6 +416,9 @@ export async function POST(request: NextRequest) {
         tags: true  // כלול תגיות בתשובה
       }
     })
+
+    // הבנת סיפור, שלב 1: רק חדשים מאשדוד, לא חוסם קליטה
+    void ensureCandidateStory(candidate.id)
 
     await sendCandidateUploadEmail({
       candidateName: candidate.name,

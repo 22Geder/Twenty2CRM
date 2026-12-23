@@ -222,3 +222,118 @@ describe('story backfill scopes and limits', () => {
     expect(now.getTime() - where.createdAt.gte.getTime()).toBe(90 * 24 * 60 * 60 * 1000)
   })
 })
+
+import {
+  describeStoryFailure,
+  isRetryableStoryFailure,
+  normalizeModelStory,
+  parseModelStory,
+  withStoryRetry,
+} from '../candidate-story'
+
+describe('soft model intake (reliability v2)', () => {
+  it('ignores extra fields, clips long strings, coerces years, defaults missing fields', () => {
+    const story = normalizeModelStory({
+      mainRole: { value: 'מחסנאי', quote: 'ע'.repeat(500), confidence: 0.9 },
+      domains: [
+        { name: 'מחסן', years: '5', quote: 'מחסנאי 5 שנים', extra: true },
+        { name: '', years: 3, quote: 'בלי שם' },
+        'junk',
+      ],
+      licenses: [{ name: 'מלגזה', quote: 'רישיון מלגזה בתוקף' }],
+      summaryHe: 'ס'.repeat(900),
+      score: 99,
+      personalNote: 'לא לשמור',
+    })
+    expect(story.mainRole?.quote).toHaveLength(350)
+    expect(story.domains).toEqual([{ name: 'מחסן', years: 5, quote: 'מחסנאי 5 שנים' }])
+    expect(story.licenses).toEqual([{ name: 'מלגזה', evidenceQuote: 'רישיון מלגזה בתוקף' }])
+    expect(story.physicalWork).toEqual({ value: 'unknown', quote: '' })
+    expect(story.shifts).toBeNull()
+    expect(story.summaryHe).toHaveLength(600)
+    expect(story).not.toHaveProperty('score')
+    expect(story).not.toHaveProperty('personalNote')
+  })
+
+  it('claim without a quote is dropped, not fatal; bad years become null/clamped', () => {
+    const story = normalizeModelStory({
+      mainRole: 'מחסנאי',
+      domains: [
+        { name: 'מחסן', years: 'הרבה', quote: 'מחסנאי ותיק' },
+        { name: 'נהיגה', years: 999, quote: 'נהג ותיק' },
+      ],
+      physicalWork: { value: 'YES', quote: 'ליקוט והרמת משטחים' },
+      shifts: { value: 'לילה' },
+    })
+    expect(story.mainRole).toBeNull()
+    expect(story.domains.map((d) => d.years)).toEqual([null, 60])
+    expect(story.physicalWork.value).toBe('yes')
+    expect(story.shifts).toBeNull()
+    expect(story.summaryHe).toBe('')
+  })
+
+  it('parses fenced / wrapped JSON and repairs a truncated tail', () => {
+    const fenced = 'הנה התוצאה:\n```json\n{"mainRole":{"value":"נהג","quote":"נהג חלוקה"},"domains":[],"summaryHe":"נהג"}\n```'
+    expect(parseModelStory(fenced).mainRole?.value).toBe('נהג')
+    const truncated = '{"mainRole":{"value":"נהג","quote":"נהג חלוקה"},"domains":[{"name":"נהיגה","years":3,"quote":"נהג 3 שנים"}'
+    const repaired = parseModelStory(truncated)
+    expect(repaired.mainRole?.value).toBe('נהג')
+    expect(repaired.domains).toHaveLength(1)
+    const trailingComma = '{"mainRole":null,"domains":[],"summaryHe":"x",}'
+    expect(parseModelStory(trailingComma).summaryHe).toBe('x')
+    expect(() => parseModelStory('אין כאן JSON')).toThrow(SyntaxError)
+  })
+
+  it('long quote clipped to a verbatim prefix still passes quote verification', () => {
+    const longQuote = `מחסנאי ${'עם ניסיון רב '.repeat(40)}`
+    const source = `תחילת קורות חיים ${longQuote} סוף`
+    const parsed = parseModelStory(JSON.stringify({
+      mainRole: { value: 'מחסנאי', quote: longQuote },
+      domains: [], summaryHe: 'מחסנאי',
+    }))
+    expect(verifyStoryQuotes(parsed, source, now).mainRole?.value).toBe('מחסנאי')
+  })
+})
+
+describe('safe failure log + one retry', () => {
+  it('describes failures without leaking message content', () => {
+    const secret = new Error('CV text and key AIza-secret-value')
+    ;(secret as unknown as Record<string, unknown>).status = 503
+    expect(describeStoryFailure(secret)).toBe('http_503:Error')
+    expect(describeStoryFailure(secret)).not.toContain('AIza')
+    expect(describeStoryFailure(new SyntaxError('bad json with CV'))).toBe('json_parse')
+    const network = Object.assign(new Error('fetch failed'), { code: 'ECONNRESET' })
+    expect(describeStoryFailure(network)).toBe('Error:ECONNRESET')
+  })
+
+  it('retries once with delay on 429/503/network/parse, not on other errors', async () => {
+    const sleep = vi.fn(async () => {})
+    let calls = 0
+    const ok = await withStoryRetry(async () => {
+      calls++
+      if (calls === 1) throw Object.assign(new Error('busy'), { status: 429 })
+      return 'done'
+    }, { delayMs: 123, sleep })
+    expect(ok).toBe('done')
+    expect(calls).toBe(2)
+    expect(sleep).toHaveBeenCalledWith(123)
+
+    const parseAttempt = vi.fn()
+      .mockRejectedValueOnce(new SyntaxError('nope'))
+      .mockResolvedValueOnce('parsed')
+    await expect(withStoryRetry(parseAttempt, { sleep })).resolves.toBe('parsed')
+    expect(parseAttempt).toHaveBeenCalledTimes(2)
+
+    const fatal = vi.fn(async () => { throw Object.assign(new Error('bad request'), { status: 400 }) })
+    await expect(withStoryRetry(fatal, { sleep })).rejects.toThrow('bad request')
+    expect(fatal).toHaveBeenCalledTimes(1)
+    expect(isRetryableStoryFailure(Object.assign(new Error('x'), { status: 503 }))).toBe(true)
+    expect(isRetryableStoryFailure(Object.assign(new Error('x'), { status: 401 }))).toBe(false)
+  })
+
+  it('gives up after the second failure', async () => {
+    const attempt = vi.fn(async () => { throw Object.assign(new Error('down'), { status: 503 }) })
+    await expect(withStoryRetry(attempt, { sleep: async () => {} })).rejects.toThrow('down')
+    expect(attempt).toHaveBeenCalledTimes(2)
+  })
+})

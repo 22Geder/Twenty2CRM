@@ -241,7 +241,9 @@ export class AvigdorChatBudget {
       const result = await Promise.race([
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => {
-            this.expired = true
+            // timeout של קריאה אחת אינו סוף התקציב הכולל: מאפשר נפילה למודל גיבוי
+            // או למענה ישיר מהמאגר כל עוד נשאר זמן כולל.
+            if (Date.now() >= this.deadline) this.expired = true
             reject(new AvigdorChatTimeoutError())
           }, timeoutMs)
         }),

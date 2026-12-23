@@ -11,6 +11,13 @@ import {
 import { scoreCandidateAgainstPosition } from "@/lib/avigdor-fast-match"
 import { parseStoredStory } from "@/lib/candidate-story"
 import { lookupCrmHowTo } from "@/lib/avigdor-system-knowledge"
+import {
+  avigdorErrorReasonHe,
+  formatDirectAnswer,
+  parseRoleCityQuery,
+  type AvigdorRoleCityQuery,
+  type DirectCandidate,
+} from "@/lib/avigdor-direct-answer"
 import { buildMetaCrmIntelligenceSnapshot } from "@/lib/meta-crm-bridge"
 import { generateMuseChatTurn, isMuseModelConfigured } from "@/lib/muse-ai"
 import {
@@ -629,9 +636,126 @@ async function runTool(call: AvigdorToolCall, budget: AvigdorChatBudget): Promis
   }
 }
 
+// מענה ישיר מהמאגר לשאלת תפקיד+עיר, בלי מודל AI. משמש גם כגיבוי כשהמודל נכשל/נתקע.
+async function directRoleCityAnswer(
+  query: AvigdorRoleCityQuery,
+  budget: AvigdorChatBudget,
+  fallbackReasonHe?: string | null,
+): Promise<string> {
+  const candidates = await budget.run(
+    () =>
+      prisma.candidate.findMany({
+        where: {
+          hiredAt: null,
+          unsubscribed: false,
+          ...(query.city ? { city: { contains: query.city, mode: "insensitive" as const } } : {}),
+        },
+        take: 600,
+        orderBy: [{ createdAt: "desc" }],
+        select: {
+          name: true,
+          currentTitle: true,
+          city: true,
+          yearsOfExperience: true,
+          skills: true,
+          notes: true,
+          aiProfile: true,
+          createdAt: true,
+          inProcessPositionId: true,
+        },
+      }),
+    20_000,
+  )
+
+  const terms = query.roleTerms.map((t) => t.toLowerCase())
+  const hasTerm = (value?: string | null) =>
+    Boolean(value) && terms.some((term) => value!.toLowerCase().includes(term))
+
+  const ranked = candidates
+    .map((candidate) => {
+      const story = storyForAvigdor(candidate.aiProfile)
+      const domainMatch = story?.domains.some((d) => hasTerm(d.name)) ?? false
+      // מחסן בתוך אדמין/רכש/פארמה אינו מחסנאי, אלא אם תחום הסיפור עצמו מחסני.
+      const mainRole = story?.mainRole ?? ""
+      if (
+        !domainMatch &&
+        /אדמין|רכש|פארמה|שירות לקוחות|מזכיר/.test(mainRole) &&
+        ["מחסנאי", "מלגזן", "פינר"].includes(query.roleLabel)
+      ) {
+        return null
+      }
+      let score = 0
+      if (hasTerm(mainRole)) score += 50
+      if (domainMatch) score += 35
+      if (hasTerm(candidate.currentTitle)) score += 30
+      if (hasTerm(candidate.skills)) score += 15
+      if (hasTerm(story?.summaryHe)) score += 10
+      if (hasTerm(candidate.notes)) score += 5
+      if (story?.physicalWork === "yes") score += 10
+      if (query.needsForkliftLicense && story?.licenses.some((l) => l.includes("מלגז"))) score += 25
+      const ageDays = (Date.now() - candidate.createdAt.getTime()) / 86_400_000
+      if (ageDays <= 30) score += 10
+      else if (ageDays <= 90) score += 5
+      if (candidate.inProcessPositionId) score -= 15
+      if (score < 15) return null
+      const direct: DirectCandidate = {
+        name: candidate.name,
+        city: candidate.city,
+        currentTitle: candidate.currentTitle,
+        yearsOfExperience: candidate.yearsOfExperience,
+        createdAt: candidate.createdAt,
+        story: story
+          ? {
+              mainRole: story.mainRole,
+              domains: story.domains,
+              physicalWork: story.physicalWork as "yes" | "no" | "unknown",
+              licenses: story.licenses,
+              shifts: story.shifts,
+              summaryHe: story.summaryHe,
+              needsReview: story.needsReview,
+            }
+          : null,
+        inActiveProcess: Boolean(candidate.inProcessPositionId),
+      }
+      return { score, direct }
+    })
+    .filter((entry): entry is { score: number; direct: DirectCandidate } => entry !== null)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 5)
+    .map((entry) => entry.direct)
+
+  const positions = await budget.run(
+    () =>
+      prisma.position.findMany({
+        where: {
+          active: true,
+          closedAt: null,
+          ...(query.city ? { location: { contains: query.city, mode: "insensitive" as const } } : {}),
+          OR: query.roleTerms.slice(0, 4).flatMap((term) => [
+            { title: { contains: term, mode: "insensitive" as const } },
+            { keywords: { contains: term, mode: "insensitive" as const } },
+          ]),
+        },
+        take: 5,
+        orderBy: [{ priority: "desc" }, { createdAt: "desc" }],
+        select: { title: true, location: true, salaryRange: true, openings: true },
+      }),
+    20_000,
+  )
+
+  return formatDirectAnswer({
+    query,
+    candidates: ranked,
+    positions,
+    scanned: candidates.length,
+    fallbackReasonHe,
+  })
+}
+
 export async function POST(request: NextRequest) {
   const budget = new AvigdorChatBudget()
   let releaseRequest: (() => void) | undefined
+  let fallbackQuery: AvigdorRoleCityQuery | null = null
   try {
     // 1. בודקים חשבון עדכני, לא רק JWT שעלול להישאר תקף אחרי חסימה/מחיקה.
     const auth = await budget.run(() => requireApiUser())
@@ -639,14 +763,14 @@ export async function POST(request: NextRequest) {
 
     const hasMuse = isMuseModelConfigured()
     const hasGemini = Boolean(process.env.GEMINI_API_KEY?.trim())
-    if (!hasMuse && !hasGemini) {
-      return NextResponse.json({ error: "Service unavailable" }, { status: 503 })
-    }
 
     // 2. Validate input
     const parsed = avigdorChatBodySchema.safeParse(await budget.run(() => request.json().catch(() => null)))
     if (!parsed.success) {
-      return NextResponse.json({ error: "Invalid input" }, { status: 400 })
+      return NextResponse.json(
+        { error: "Invalid input", errorHe: "הבקשה לא תקינה או ארוכה מדי. קצר את ההודעה ונסה שוב." },
+        { status: 400 },
+      )
     }
     const { message, history, pageContext } = parsed.data
 
@@ -658,6 +782,20 @@ export async function POST(request: NextRequest) {
       })
     }
     releaseRequest = permit.release
+
+    // שאלת תפקיד+עיר פשוטה נענית מהמאגר מיד, בלי מודל ובלי תלות במפתחות AI.
+    const directQuery = parseRoleCityQuery(message)
+    fallbackQuery = directQuery
+    if (directQuery && !pageContext) {
+      const reply = await directRoleCityAnswer(directQuery, budget)
+      return NextResponse.json({ reply, tools: ["direct_role_city"] })
+    }
+    if (!hasMuse && !hasGemini) {
+      return NextResponse.json(
+        { error: "Service unavailable", errorHe: "שירות אביגדור אינו זמין כרגע כי לא הוגדר מודל AI. נסה שאלת תפקיד ועיר, למשל מחסנאי באשדוד." },
+        { status: 503 },
+      )
+    }
 
     let userMessage = message
     if (pageContext) {
@@ -708,7 +846,11 @@ export async function POST(request: NextRequest) {
           roundText = museTurn.text
           resolvedWithMuse = true
         } catch (err) {
-          if (!hasGemini || err instanceof AvigdorChatTimeoutError) {
+          // גם timeout של Muse נופל ל-Gemini אם נשאר תקציב כולל.
+          if (!hasGemini) throw err
+          try {
+            budget.remainingMs()
+          } catch {
             throw err
           }
           preferMuse = false
@@ -776,12 +918,38 @@ export async function POST(request: NextRequest) {
     if (matchingNotice) reply += `\n\n${matchingNotice}`
     return NextResponse.json({ reply, tools: usedTools })
   } catch (error) {
+    // גיבוי: מודל שנכשל/נתקע לא משאיר את המגייס בלי תשובה אם אפשר לענות מהמאגר.
+    if (fallbackQuery) {
+      try {
+        const reply = await directRoleCityAnswer(
+          fallbackQuery,
+          new AvigdorChatBudget(),
+          avigdorErrorReasonHe(error),
+        )
+        return NextResponse.json({ reply, tools: ["direct_role_city_fallback"] })
+      } catch {
+        console.error("[avigdor-chat] Direct fallback failed")
+      }
+    }
     if (error instanceof AvigdorChatTimeoutError) {
       console.error("[avigdor-chat] Request timed out")
-      return NextResponse.json({ error: "Request timed out", code: "CHAT_TIMEOUT" }, { status: 504 })
+      return NextResponse.json(
+        {
+          error: "Request timed out",
+          code: "CHAT_TIMEOUT",
+          errorHe: "המודל לא ענה בזמן והבקשה נעצרה. נסה שוב, או שאל תפקיד ועיר, למשל מחסנאי באשדוד.",
+        },
+        { status: 504 },
+      )
     }
     console.error("[avigdor-chat] Request failed")
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 })
+    return NextResponse.json(
+      {
+        error: "Internal server error",
+        errorHe: `${avigdorErrorReasonHe(error).replace("לכן עניתי ישירות מהמאגר.", "נסה שוב בעוד רגע.")}`,
+      },
+      { status: 500 },
+    )
   } finally {
     // גם שגיאה/timeout משחררים מקביליות, אך לא מוחקים את מכסת הבקשות בדקה.
     releaseRequest?.()

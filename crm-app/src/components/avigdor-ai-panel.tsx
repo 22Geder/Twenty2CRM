@@ -3,6 +3,12 @@
 import React, { useState, useRef, useEffect } from "react"
 import Image from "next/image"
 import { Send, Loader2, Sparkles, Paperclip, FileText } from "lucide-react"
+import {
+  buildAvigdorPayload,
+  getAvigdorChatErrorMessage,
+  readAvigdorChatReply,
+} from "@/lib/avigdor-chat-helpers"
+import { pageContextFromPath } from "@/lib/avigdor-page-context"
 
 type ChatMessage = {
   role: "user" | "assistant"
@@ -48,15 +54,33 @@ export function AvigdorAiPanel() {
     setLoading(true)
 
     try {
+      const payload = buildAvigdorPayload(
+        messages.map((m) => ({ role: m.role, content: m.content })),
+        text,
+        pageContextFromPath(window.location.pathname),
+      )
       const res = await fetch("/api/avigdor-chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: text, history: nextMessages }),
+        body: JSON.stringify(payload),
       })
-      const data = await res.json()
-      pushAssistant(data.reply || "מצטער, לא הצלחתי לענות כרגע.")
-    } catch {
-      pushAssistant("הייתה בעיה בתקשורת עם השרת, נסה שוב בבקשה.")
+      if (!res.ok) {
+        // מציגים סיבת שגיאה אמיתית בעברית מהשרת, לא הודעה כללית.
+        const data = await res.json().catch(() => null)
+        pushAssistant(
+          typeof data?.errorHe === "string" && data.errorHe.trim()
+            ? data.errorHe
+            : getAvigdorChatErrorMessage(res.status),
+        )
+        return
+      }
+      pushAssistant(await readAvigdorChatReply(res))
+    } catch (err) {
+      pushAssistant(
+        err instanceof Error && err.message
+          ? err.message
+          : "הייתה בעיה בתקשורת עם השרת, נסה שוב בבקשה.",
+      )
     } finally {
       setLoading(false)
     }

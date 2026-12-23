@@ -27,6 +27,7 @@ import {
   yieldToEventLoop,
 } from './muse-candidate-pool'
 import { auditContactReveal, buildScrubber, contactNoticeHe, employerRef, realEmail, type Scrubber } from './muse-privacy'
+import { loadCandidateStories } from './candidate-story'
 
 const LIST_DEFAULT_LIMIT = 100
 
@@ -567,10 +568,11 @@ export async function recruiterReportData(request: z.infer<typeof recruiterRepor
   for (const record of scan.records) summary[availabilityOf(record.data.crmStatusCode, record.requestedUnsubscribe)] += 1
 
   const jobIds = scan.openJobs.map(job => job.jobId)
-  const [{ histories }, pipelines, { positions }] = await Promise.all([
+  const [{ histories }, pipelines, { positions }, stories] = await Promise.all([
     loadCandidateHistories(pool.candidates.map(c => c.candidateId)),
     loadJobPipelines(jobIds, await employerScrubber()),
     loadScopedPositions(request),
+    loadCandidateStories(pool.candidates.map(c => c.candidateId)),
   ])
   const scrub = await employerScrubber()
   const enrichedById = new Map(positions.map(position => [position.id, position]))
@@ -602,6 +604,7 @@ export async function recruiterReportData(request: z.infer<typeof recruiterRepor
       ...candidate,
       availability: availabilityOf(candidate.crmStatusCode, candidate.flags.requestedUnsubscribe),
       processHistory: histories.get(candidate.candidateId) ?? [],
+      story: stories.get(candidate.candidateId) ?? null,
       recommendedJobs: candidate.flags.requestedUnsubscribe
         ? []
         : candidate.matchingJobs.filter(job => !job.alreadySentToJob && !job.sameEmployerHistory),

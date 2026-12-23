@@ -17,6 +17,11 @@ import {
   selectStoryBackfillCandidates,
   supportedYearsFromQuote,
   verifyStoryQuotes,
+  describeStoryFailure,
+  isRetryableStoryFailure,
+  normalizeModelStory,
+  parseModelStory,
+  withStoryRetry,
 } from '../candidate-story'
 import { prisma } from '../prisma'
 
@@ -223,13 +228,6 @@ describe('story backfill scopes and limits', () => {
   })
 })
 
-import {
-  describeStoryFailure,
-  isRetryableStoryFailure,
-  normalizeModelStory,
-  parseModelStory,
-  withStoryRetry,
-} from '../candidate-story'
 
 describe('soft model intake (reliability v2)', () => {
   it('ignores extra fields, clips long strings, coerces years, defaults missing fields', () => {

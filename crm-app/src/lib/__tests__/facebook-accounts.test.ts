@@ -33,28 +33,18 @@ describe("ריבוי חשבונות פייסבוק", () => {
     expect(buildAccountContext(accounts, "missing")).toBeNull()
   })
 
-  it("מדרגות חשבון נוסף: 20 בשבועיים הראשונים, 30 עד חודש, אחר כך התקרה המלאה (40)", () => {
-    expect(secondaryAccountDailyCeiling(new Date(now.getTime() - 1 * day), now)).toBe(20)
-    expect(secondaryAccountDailyCeiling(new Date(now.getTime() - 13.9 * day), now)).toBe(20)
-    expect(secondaryAccountDailyCeiling(new Date(now.getTime() - 14 * day), now)).toBe(30)
-    expect(secondaryAccountDailyCeiling(new Date(now.getTime() - 29 * day), now)).toBe(30)
+  it("מדרגות חשבון נוסף: 5 בשבועיים הראשונים, 8 עד חודש, אחר כך התקרה (12)", () => {
+    expect(secondaryAccountDailyCeiling(new Date(now.getTime() - 1 * day), now)).toBe(5)
+    expect(secondaryAccountDailyCeiling(new Date(now.getTime() - 14 * day), now)).toBe(8)
     expect(secondaryAccountDailyCeiling(new Date(now.getTime() - 30 * day), now)).toBe(MAX_POSTS_PER_DAY)
-    expect(secondaryAccountDailyCeiling(null, now)).toBe(20)
+    expect(secondaryAccountDailyCeiling(null, now)).toBe(5)
   })
 
-  it("היעד היומי: הראשי עד 40, הנוסף לא עובר את המדרגה שלו, ואף פעם לא מספר עגול", () => {
+  it("היעד היומי: הראשי עד 12, הנוסף לא עובר את המדרגה שלו", () => {
     const primary = buildAccountContext(accounts, "primary")!
     const second = buildAccountContext(accounts, "second")!
-    for (let d = 0; d < 14; d++) {
-      const date = new Date(new Date("2026-12-07T10:00:00Z").getTime() + d * day)
-      const p = accountDailyLimit(primary, MAX_POSTS_PER_DAY, date)
-      const s = accountDailyLimit(second, MAX_POSTS_PER_DAY, date)
-      expect(p).toBeLessThanOrEqual(MAX_POSTS_PER_DAY)
-      expect(s).toBeLessThanOrEqual(20)
-      expect(p % 10).not.toBe(0)
-      expect(s % 10).not.toBe(0)
-    }
-    expect(accountDailyLimit(second, MAX_POSTS_PER_DAY, new Date("2026-12-25T10:00:00Z"))).toBeLessThanOrEqual(30)
-    expect(accountDailyLimit(second, MAX_POSTS_PER_DAY, new Date("2026-12-25T10:00:00Z"))).toBeGreaterThan(20)
+    const date = new Date("2026-12-10T10:00:00Z")
+    expect(accountDailyLimit(primary, 120, date)).toBe(12)
+    expect(accountDailyLimit(second, 120, date)).toBeLessThanOrEqual(8)
   })
 })

@@ -2,6 +2,8 @@ import { NextResponse } from "next/server"
 import { requireFacebookUser } from "@/lib/facebook-auth"
 import { prisma } from "@/lib/prisma"
 import { getAccountContextForUser, accountDailyLimit } from "@/lib/facebook-accounts"
+import { blockState } from "@/lib/facebook-policy"
+import { loadPublishHistory } from "@/lib/facebook-publish-history"
 
 const headers = { "Cache-Control": "private, no-store" }
 
@@ -34,7 +36,9 @@ export async function GET() {
     }
 
     const settings = await prisma.facebookModuleSettings.findFirst({ select: { dailyPublishLimit: true } })
-    const dailyLimit = accountContext ? accountDailyLimit(accountContext, settings?.dailyPublishLimit) : 0
+    const cap = accountContext ? accountDailyLimit(accountContext, settings?.dailyPublishLimit) : 0
+    // אחרי חסימה: עצירה מלאה ואז עלייה הדרגתית (facebook-policy.ts)
+    const { stoppedUntil, dailyLimit } = blockState(await loadPublishHistory(account.id), new Date(), cap)
     const today = new Date().toDateString()
     const countsToday = account.publishCounterDate && new Date(account.publishCounterDate).toDateString() === today
     const publishesToday = countsToday ? account.publishesToday : 0
@@ -45,6 +49,7 @@ export async function GET() {
       isPublishing: account.isPublishing,
       publishesToday,
       dailyLimit,
+      stoppedUntil,
       remainingToday: Math.max(0, dailyLimit - publishesToday),
       lastConnectedAt: account.lastConnectedAt,
       lastUsedAt: account.lastUsedAt,

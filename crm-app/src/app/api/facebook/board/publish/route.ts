@@ -5,7 +5,7 @@ import { getAccountContextForUser } from "@/lib/facebook-accounts"
 import { prisma } from "@/lib/prisma"
 import { isRateLimited } from "@/lib/facebook-rate-limit"
 import { publishPositions } from "@/lib/facebook-publish-board"
-import { MAX_GROUPS_PER_POST, MAX_POSTS_PER_DAY, BATCH_STAGGER_MINUTES } from "@/lib/facebook-limits"
+import { MAX_POSTS_PER_DAY } from "@/lib/facebook-limits"
 
 const headers = { "Cache-Control": "private, no-store" }
 
@@ -64,8 +64,7 @@ export async function POST(request: NextRequest) {
     })
     if ("error" in result) return NextResponse.json({ error: result.error }, { status: result.status, headers })
 
-    const parts = [`${result.scheduledPositions} משרות נכנסו לתור - ${result.groupCount} קבוצות ב-${result.scheduleCount} פוסטים (עד ${MAX_GROUPS_PER_POST} קבוצות בכל אחד, מרווחי ${BATCH_STAGGER_MINUTES} דק')`]
-    if (result.estimatedDays > 1) parts.push(`יתפרסו על פני ${result.estimatedDays} ימים (תקרה: ${MAX_POSTS_PER_DAY} פרסומים ביום)`)
+    const parts = [`${result.scheduledPositions} משרות נכנסו לתור - ${result.groupCount} קבוצות. הפרסומים יוצאים אחד-אחד: מרווח 45-120 דקות, עד ${MAX_POSTS_PER_DAY} ביום, 07:00-21:00`]
     if (result.skippedNoGroups.length > 0) parts.push(`${result.skippedNoGroups.length} משרות דולגו - אין להן קבוצות יעד`)
 
     return NextResponse.json({ ...result, message: parts.join(". ") }, { status: 201, headers })

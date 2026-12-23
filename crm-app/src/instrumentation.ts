@@ -182,6 +182,22 @@ export async function register() {
       }
     });
 
+    // 📮 דוח פרסום יומי בקבוצות פייסבוק לאבירן - כל ערב ב-21:05 שעון ישראל
+    cron.schedule('5 21 * * *', async () => {
+      try {
+        const response = await fetch(`${baseUrl}/api/cron/facebook-daily-report`, {
+          method: 'GET',
+          headers: process.env.CRON_SECRET ? { 'X-Cron-Secret': process.env.CRON_SECRET } : {},
+        });
+        const result = await response.json();
+        console.log(`📮 Facebook daily report: ${result.sent ?? 0} sent`);
+      } catch (error) {
+        console.error('❌ Failed to send Facebook daily report:', error);
+      }
+    }, {
+      timezone: 'Asia/Jerusalem'
+    });
+
     // 🌅 סנכרון בוקר קבוע (משרות ↔ קבוצות פייסבוק) - كل בוקר ב-07:30 שעון ישראל (א'-ה')
     cron.schedule('30 7 * * 0-4', async () => {
       try {
@@ -207,6 +223,7 @@ export async function register() {
 
     // 📘 פרסום אוטומטי בקבוצות פייסבוק - כל 10 דקות, ריצה אחת מטפלת ב-schedule אחד שהגיע זמנו
     // (עד 15 קבוצות לריצה, עד 120 פוסטים ביום, השהיה אנושית בין קבוצות - ראה api/cron/facebook-publish)
+    // 📘 פרסום בקבוצות פייסבוק - כל 10 דקות; הקרון עצמו אוכף את הכללים (07:00-21:00, מרווח 45-120 דק', עד 12 ביום)
     cron.schedule('*/10 * * * *', async () => {
       try {
         const response = await fetch(`${baseUrl}/api/cron/facebook-publish`, {
@@ -234,6 +251,6 @@ export async function register() {
     console.log('   ⏰ Weekly process check: Every Monday at 9:00 AM (Israel time)');
     console.log('   📣 WhatsApp outreach queue: Every 5 minutes');
     console.log('   📧 Email outreach queue: Every minute (8:00-19:00 work/break schedule)');
-    console.log('   📘 Facebook group publish: Every 10 minutes (one due schedule per run, 15 groups / 120 posts-per-day caps)');
+    console.log('   📘 Facebook group publish: one post per run, random 45-120 min gaps, max 12/day, 07:00-21:00, no Shabbat/holidays');
   }
 }

@@ -1,15 +1,20 @@
 import { NextRequest, NextResponse } from "next/server"
 import type { Browser } from "playwright"
 import { timingSafeEqual } from "node:crypto"
+import { unlink } from "node:fs/promises"
 import { prisma } from "@/lib/prisma"
 import { decryptFacebookSession } from "@/lib/facebook-session-crypto"
-import { launchFacebookBrowser, createFacebookContext, publishPostToGroup, scrapeGroupMemberCount, randomDelayMs, sleep } from "@/lib/facebook-playwright"
+import { launchFacebookBrowser, createFacebookContext, publishPostToGroup, randomDelayMs, sleep, type PublishResult } from "@/lib/facebook-playwright"
 import { ensureRecruiterPhoneInPost } from "@/lib/facebook-job-post"
 import { CLIENT_POST_SOURCE, ensureClientPhoneInPost } from "@/lib/facebook-client-post"
-import { clampGroupsPerRun, clampDelaySeconds, CONTINUOUS_PUBLISH_MINUTES, REST_BREAK_MINUTES, isWithinPublishWindow, nextPublishWindowStart, PUBLISH_WINDOW_LABEL, START_JITTER_MIN_SECONDS, START_JITTER_MAX_SECONDS } from "@/lib/facebook-limits"
-import { runAutopilot, isPositionActiveForFacebook, pauseFacebookPublishingForPositions, AUTOPILOT_QUEUE_CUTOVER_ISO } from "@/lib/facebook-publish-board"
-import { ACCOUNT_RESTRICTED_PREFIX, RESTRICTION_FAILURE_STREAK, PROBE_INCONCLUSIVE_PREFIX, PROBE_MAX_GROUPS, PROBE_MAX_INCONCLUSIVE_PER_SLOT, canProbeNow, isAccountLevelFailure, isInconclusiveProbe, isRestrictedFromLogs, isRestrictionError, lastProbeSlotAt, nextProbeSlotAt } from "@/lib/facebook-restriction"
-import { getIsraelParts } from "@/lib/israel-time"
+import { buildJobPostVariant, variantCandidates, variantKey, cleanSpam, fieldLabel } from "@/lib/facebook-post-variants"
+import { pickImageTemplate, renderPostImage } from "@/lib/facebook-post-image"
+import { detectIsraeliCityInText } from "@/lib/facebook-city-match"
+import { isWithinPublishWindow, nextPublishWindowStart, PUBLISH_WINDOW_LABEL, START_JITTER_MIN_SECONDS, START_JITTER_MAX_SECONDS } from "@/lib/facebook-limits"
+import { blockState, restrictedDayReason, nextAllowedAt, groupIneligibleReason, isTooSimilar, israelDayKey, BLOCK_STOP_HOURS, RAMP_START } from "@/lib/facebook-policy"
+import { loadPublishHistory, isShabbatApproved, alertFacebookProblem, notifyFacebookAdmins, type HistoryLog } from "@/lib/facebook-publish-history"
+import { listAutopilotPostCandidates, ensureReadyPostById, isPositionActiveForFacebook, pauseFacebookPublishingForPositions, AUTOPILOT_QUEUE_CUTOVER_ISO } from "@/lib/facebook-publish-board"
+import { computeNextRunAt } from "@/lib/facebook-schedule"
 import { buildAccountContext, accountDailyLimit, type AccountContext } from "@/lib/facebook-accounts"
 
 // Force Node.js runtime (not Edge) - נדרש ל-Playwright ול-Prisma.
@@ -17,10 +22,16 @@ export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
 const headers = { "Cache-Control": "private, no-store" }
-// אחרי כמה כישלונות לאותה קבוצה באותו תזמון מוותרים עליה (מונע לולאת ניסיונות אינסופית מול פייסבוק).
+// אחרי כמה כישלונות לאותה קבוצה באותו תזמון ידני מוותרים עליה (מונע לולאת ניסיונות אינסופית).
 const MAX_ATTEMPTS_PER_GROUP = 2
-// השלמת "מספר חברים" לקבוצות שעוד אין להן נתון (נדרש לדירוג 10 הקבוצות הגדולות): כמה קבוצות לבקר בסוף כל ריצה.
-const MEMBER_COUNT_BACKFILL_PER_RUN = 12
+const MAX_DUE_SCHEDULES = 30
+// פוסט אוטומטי ישן שנוצר מתבנית המשרה (ולא נערך ידנית) - אפשר להחליף בנוסח אחר
+const AUTO_CONTENT_MARKER = "🚨 דרושים/ות"
+
+const positionSelect = {
+  title: true, description: true, location: true, salaryRange: true, employmentType: true, workHours: true,
+  benefits: true, transportation: true, recruiterId: true, employer: { select: { name: true } },
+} as const
 
 function isAuthorizedCron(request: NextRequest): boolean {
   const expected = process.env.CRON_SECRET
@@ -32,17 +43,10 @@ function isAuthorizedCron(request: NextRequest): boolean {
   return timingSafeEqual(expectedBuf, receivedBuf)
 }
 
-async function notifyAdmins(title: string, message: string) {
-  const admins = await prisma.user.findMany({ where: { role: "ADMIN", active: true }, select: { id: true } })
-  await Promise.all(
-    admins.map((admin) =>
-      prisma.notification.create({ data: { title, message, type: "SYSTEM", userId: admin.id } }).catch(() => {})
-    )
-  )
-}
+const skip = (reason: string, extra: Record<string, unknown> = {}) => NextResponse.json({ skipped: true, reason, ...extra }, { headers })
 
-// GET /api/cron/facebook-publish - נקרא כל 10 דקות (node-cron פנימי, ראה instrumentation.ts).
-// מבצע ריצה בודדת: בוחר schedule אחד שממתין, מפרסם עד תקרת קבוצות/זמן/מכסה יומית, עם השהיה אנושית בין קבוצות.
+// GET /api/cron/facebook-publish - נקרא כל 10 דקות. בכל ריצה לכל היותר פוסט אחד, לפי כללי facebook-policy.ts
+// (חלון 07:00-21:00, מרווח אקראי 45-120 דק', עד 12 ביום, שבת/חג, 48 שעות אחרי חסימה, כללי קבוצה ודמיון).
 export async function GET(request: NextRequest) {
   if (!isAuthorizedCron(request)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401, headers })
@@ -50,38 +54,30 @@ export async function GET(request: NextRequest) {
 
   const startedAt = Date.now()
   const settings = await prisma.facebookModuleSettings.findFirst()
-  if (settings && !settings.active) {
-    return NextResponse.json({ skipped: true, reason: "MODULE_DISABLED" }, { headers })
-  }
+  if (settings && !settings.active) return skip("MODULE_DISABLED")
   const maxRunDurationMs = (settings?.maxRunDurationMinutes ?? 20) * 60 * 1000
 
-  // ריבוי חשבונות (facebook-accounts.ts): כל חשבון מחובר מקבל תור, מכסה ומצב הגבלה משלו. בכל רגע רץ דפדפן אחד בלבד -
-  // החשבונות מתחלפים: מי שלא פרסם הכי הרבה זמן מנסה ראשון, ואם אין לו מה לעשות - עוברים לחשבון הבא באותה ריצה.
+  // ריבוי חשבונות: בכל רגע רץ דפדפן אחד בלבד; מי שלא פרסם הכי הרבה זמן מנסה ראשון.
   const allAccounts = (await prisma.facebookAccount.findMany({ orderBy: { createdAt: "asc" } })) ?? []
   const connected = allAccounts.filter((a) => a.status === "CONNECTED" && a.encryptedSession)
-  if (connected.length === 0) {
-    return NextResponse.json({ skipped: true, reason: "NOT_CONNECTED" }, { headers })
-  }
-  // שחרור כפוי של נעילה שנתקעה (timeout) - 5 דקות נוספות מעבר למגבלת זמן הריצה.
+  if (connected.length === 0) return skip("NOT_CONNECTED")
+  // שחרור כפוי של נעילה שנתקעה (timeout)
   for (const account of connected) {
     if (account.isPublishing && account.publishingLockedAt && Date.now() - new Date(account.publishingLockedAt).getTime() > maxRunDurationMs + 5 * 60 * 1000) {
       await prisma.facebookAccount.update({ where: { id: account.id }, data: { isPublishing: false, publishingLockedAt: null } })
       account.isPublishing = false
     }
   }
-  if (connected.some((a) => a.isPublishing)) {
-    return NextResponse.json({ skipped: true, reason: "ALREADY_RUNNING" }, { headers })
-  }
+  if (connected.some((a) => a.isPublishing)) return skip("ALREADY_RUNNING")
 
   const lastUsed = (a: FacebookAccountRow) => (a.lastUsedAt ? new Date(a.lastUsedAt).getTime() : 0)
   const skipped: Record<string, unknown>[] = []
   for (const account of [...connected].sort((a, b) => lastUsed(a) - lastUsed(b))) {
     const accountContext = buildAccountContext(allAccounts, account.id)
     if (!accountContext) continue
-    const response = await runForAccount(account, accountContext, settings, startedAt, maxRunDurationMs)
+    const response = await runForAccount(account, accountContext, settings, startedAt)
     const body = (await response.clone().json().catch(() => null)) as Record<string, unknown> | null
-    if (!body?.skipped) return response
-    if (connected.length === 1) return response
+    if (!body?.skipped || connected.length === 1) return response
     skipped.push({ accountId: account.id, ...body })
   }
   return NextResponse.json({ ...skipped[0], accounts: skipped }, { headers })
@@ -89,355 +85,290 @@ export async function GET(request: NextRequest) {
 
 type FacebookAccountRow = Awaited<ReturnType<typeof prisma.facebookAccount.findMany>>[number]
 type FacebookSettingsRow = Awaited<ReturnType<typeof prisma.facebookModuleSettings.findFirst>>
+type PostRow = NonNullable<Awaited<ReturnType<typeof prisma.facebookPost.findUnique>>>
+type ScheduleRow = NonNullable<Awaited<ReturnType<typeof prisma.facebookSchedule.findUnique>>> & { post: PostRow }
+type PositionFields = {
+  title: string; description: string | null; location: string | null; salaryRange: string | null; employmentType: string | null
+  workHours: string | null; benefits: string | null; transportation: string | null; recruiterId: string | null; employer: { name: string }
+}
+type Content = { content: string; variant: string }
+type Pick = Content & { schedule: ScheduleRow; groupId: string; position: PositionFields | null; previousLogs: { groupId: string; status: string; errorMessage: string | null }[] }
 
-// ריצה בודדת של חשבון אחד: בדיקות (הגבלה / חלון / מנוחה / מכסה), בחירת תזמון, ופרסום.
-async function runForAccount(account: FacebookAccountRow, accountContext: AccountContext, settings: FacebookSettingsRow, startedAt: number, maxRunDurationMs: number): Promise<NextResponse> {
-  // הגבלת פרסום זמנית של פייסבוק (facebook-restriction.ts): כשהניסיונות האחרונים נכשלו ברצף ב"הדיאלוג נשאר פתוח" -
-  // לא מפרסמים בכלל, חוץ מ"ניסיון בדיקה" של פוסט בודד בשעות 14:00 / 20:00 / 02:00. הצלחה משחררת את ההגבלה.
-  const recentAttempts = await prisma.facebookPublishLog.findMany({
-    where: { status: { in: ["SUCCESS", "FAILED"] }, group: { accountId: account.id } },
-    orderBy: { createdAt: "desc" },
-    take: RESTRICTION_FAILURE_STREAK + PROBE_MAX_INCONCLUSIVE_PER_SLOT + PROBE_MAX_GROUPS,
-    select: { status: true, errorMessage: true, createdAt: true },
-  })
-  // ניסיונות בדיקה לא-מכריעים (קבוצה שהחשבון לא חבר בה וכד׳) לא משחררים את ההגבלה ולא נספרים כניסיון הבדיקה של השעה
-  const conclusiveAttempts = recentAttempts.filter((l) => !isInconclusiveProbe(l.errorMessage))
-  const probeMode = isRestrictedFromLogs(conclusiveAttempts)
-  if (probeMode) {
-    const slotStart = lastProbeSlotAt()
-    const inconclusiveThisSlot = recentAttempts.filter((l) => isInconclusiveProbe(l.errorMessage) && l.createdAt >= slotStart).length
-    if (!canProbeNow(new Date(), conclusiveAttempts[0]?.createdAt ?? null) || inconclusiveThisSlot >= PROBE_MAX_INCONCLUSIVE_PER_SLOT) {
-      return NextResponse.json({ skipped: true, reason: "ACCOUNT_RESTRICTED", nextProbeAt: nextProbeSlotAt().toISOString() }, { headers })
+const jobKeyOf = (post: PostRow) => post.positionId ?? post.id
+
+async function loadPosition(positionId: string | null | undefined): Promise<PositionFields | null> {
+  if (!positionId) return null
+  return (await prisma.position.findUnique({ where: { id: positionId }, select: positionSelect })) as PositionFields | null
+}
+
+/** הטקסט לפרסום: נוסח שונה מספיק מכל מה שפורסם היום, או null. */
+function buildContent(post: PostRow, position: PositionFields | null, todays: string[]): Content | null {
+  const raw = post.useEnhanced && post.enhancedContent ? post.enhancedContent : post.originalContent
+  if (post.source === "AUTO_POSITION" && position && !post.useEnhanced && raw.startsWith(AUTO_CONTENT_MARKER)) {
+    const fields = { ...position, employerName: position.employer.name }
+    for (const v of variantCandidates()) {
+      const content = buildJobPostVariant(fields, v)
+      if (!isTooSimilar(content, todays)) return { content, variant: variantKey(v) }
     }
+    return null
   }
-  // חלון פרסום יומי 07:30-22:30 שעון ישראל - בלילה לא נוגעים בפייסבוק (עודכן ע"י הלקוח 09.12.2026).
-  // יוצא מן הכלל יחיד: ניסיון הבדיקה של 02:00 בזמן הגבלה (פוסט אחד בלבד).
-  if (!probeMode && !isWithinPublishWindow()) {
-    return NextResponse.json(
-      { skipped: true, reason: "OUTSIDE_PUBLISH_WINDOW", window: PUBLISH_WINDOW_LABEL, resumesAt: nextPublishWindowStart().toISOString() },
-      { headers }
-    )
+  const content =
+    post.source === CLIENT_POST_SOURCE
+      ? cleanSpam(ensureClientPhoneInPost(raw))
+      : cleanSpam(ensureRecruiterPhoneInPost(raw, position?.employer.name))
+  return isTooSimilar(content, todays) ? null : { content, variant: post.source === CLIENT_POST_SOURCE ? "client" : "manual" }
+}
+
+async function pauseSchedule(schedule: { id: string }, reason: string) {
+  await prisma.facebookSchedule.update({ where: { id: schedule.id }, data: { active: false, status: "PAUSED", blockedReason: reason } }).catch(() => {})
+}
+
+async function finishSchedule(schedule: ScheduleRow, publishedCount: number, total: number) {
+  if (schedule.type === "RECURRING") {
+    const rule = JSON.parse(schedule.recurrenceRule || "{}")
+    await prisma.facebookSchedule.update({ where: { id: schedule.id }, data: { status: "PENDING", nextRunAt: computeNextRunAt(rule, new Date()) } })
+    return
   }
-  // תקרות קשיחות (facebook-limits.ts): לעולם לא יותר מ-40 פרסומים ביום ולא יותר מ-5 קבוצות לפוסט/ריצה -
-  // גם אם מישהו הזין ערך גבוה יותר בהגדרות. היעד היומי בפועל משתנה מיום ליום ואינו עגול (dailyLimitForDate).
-  // ההשהיה בין קבוצות לעולם לא יורדת מהרצפה הבטוחה (90-180 ש') גם אם בהגדרות נשמר ערך ישן נמוך יותר.
-  const dailyLimit = accountDailyLimit(accountContext, settings?.dailyPublishLimit)
-  const { min: delayMinSeconds, max: delayMaxSeconds } = clampDelaySeconds(settings?.delayMinSeconds, settings?.delayMaxSeconds)
-  const maxGroupsPerRun = clampGroupsPerRun(settings?.maxGroupsPerRun)
-  const continuousPublishMs = CONTINUOUS_PUBLISH_MINUTES * 60 * 1000
-  const restBreakMs = REST_BREAK_MINUTES * 60 * 1000
+  await prisma.facebookSchedule.update({ where: { id: schedule.id }, data: { status: "COMPLETED" } })
+  const status = publishedCount === 0 ? "FAILED" : publishedCount < total ? "PARTIALLY_COMPLETED" : "COMPLETED"
+  await prisma.facebookPost.update({ where: { id: schedule.postId }, data: { status } })
+}
 
-
-  // מנוחה מינימלית בין ריצות - אחרי פרסום אחרון החשבון "נח" לפחות REST_BREAK_MINUTES דקות (נראה אנושי, לא מכונה).
-  if (!account.isPublishing && account.lastUsedAt && Date.now() - new Date(account.lastUsedAt).getTime() < restBreakMs) {
-    return NextResponse.json({ skipped: true, reason: "REST_BREAK" }, { headers })
+function progress(groupIds: string[], logs: Pick["previousLogs"], activeIds: Set<string>) {
+  const published = new Set(logs.filter((l) => l.status === "SUCCESS").map((l) => l.groupId))
+  const failures = new Map<string, number>()
+  for (const l of logs) {
+    // כישלון ברמת החשבון לא נספר לחובת הקבוצה
+    if (l.status === "FAILED" && !/^(ACCOUNT_RESTRICTED|FACEBOOK_WARNING)/.test(l.errorMessage ?? "")) failures.set(l.groupId, (failures.get(l.groupId) ?? 0) + 1)
   }
+  const pending = groupIds.filter((id) => !published.has(id) && activeIds.has(id) && (failures.get(id) ?? 0) < MAX_ATTEMPTS_PER_GROUP)
+  return { published: groupIds.filter((id) => published.has(id)).length, pending }
+}
 
-
-  // איפוס מכסה יומית אם עברנו ליום חדש
-  const today = new Date().toDateString()
-  const countsToday = account.publishCounterDate && new Date(account.publishCounterDate).toDateString() === today
-  let publishesToday = countsToday ? account.publishesToday : 0
-  if (!countsToday) {
-    await prisma.facebookAccount.update({ where: { id: account.id }, data: { publishesToday: 0, publishCounterDate: new Date() } })
-  }
-  const remainingToday = dailyLimit - publishesToday
-  if (remainingToday <= 0) {
-    return NextResponse.json({ skipped: true, reason: "DAILY_LIMIT_REACHED" }, { headers })
-  }
-
-  const dueScheduleQuery = {
-    where: { active: true, status: { in: ["PENDING", "RUNNING"] }, nextRunAt: { lte: new Date() }, post: accountContext.postFilter },
-    orderBy: [{ nextRunAt: "asc" as const }, { createdAt: "asc" as const }],
+/** תזמון ידני ממתין קודם; אחרת הטייס האוטומטי בוחר (משרה, קבוצה) ומתזמן לקבוצה אחת. */
+async function pickNextPost(account: FacebookAccountRow, accountContext: AccountContext, settings: FacebookSettingsRow, history: HistoryLog[], todays: string[], now: Date): Promise<Pick | null> {
+  const due = ((await prisma.facebookSchedule.findMany({
+    where: { active: true, status: { in: ["PENDING", "RUNNING"] }, nextRunAt: { lte: now }, post: accountContext.postFilter },
+    orderBy: [{ nextRunAt: "asc" }, { createdAt: "asc" }],
     include: { post: true },
-  }
-  const legacyCutoff = new Date(AUTOPILOT_QUEUE_CUTOVER_ISO)
-  let schedule = await prisma.facebookSchedule.findFirst(dueScheduleQuery)
-  let pausedInactiveSchedules = 0
-  let guardChecks = 0
-  while (schedule && guardChecks < 50) {
-    guardChecks++
-    const isLegacyAutoBacklog =
-      schedule.type === "ONCE" &&
-      schedule.post?.source === "AUTO_POSITION" &&
-      Boolean(schedule.createdAt) &&
-      new Date(schedule.createdAt).getTime() < legacyCutoff.getTime()
-    if (isLegacyAutoBacklog) {
-      await prisma.facebookSchedule.update({
-        where: { id: schedule.id },
-        data: { active: false, status: "PAUSED", blockedReason: "QUEUE_RESET" },
-      }).catch(() => {})
-      if (schedule.post?.status === "SCHEDULED") {
-        await prisma.facebookPost.update({ where: { id: schedule.post.id }, data: { status: "DRAFT" } }).catch(() => {})
-      }
-      schedule = await prisma.facebookSchedule.findFirst(dueScheduleQuery)
+    take: MAX_DUE_SCHEDULES,
+  })) ?? []) as ScheduleRow[]
+
+  const legacyCutoff = new Date(AUTOPILOT_QUEUE_CUTOVER_ISO).getTime()
+  for (const schedule of due) {
+    const post = schedule.post
+    if (schedule.type === "ONCE" && post.source === "AUTO_POSITION" && schedule.createdAt && new Date(schedule.createdAt).getTime() < legacyCutoff) {
+      await pauseSchedule(schedule, "QUEUE_RESET")
+      if (post.status === "SCHEDULED") await prisma.facebookPost.update({ where: { id: post.id }, data: { status: "DRAFT" } }).catch(() => {})
       continue
     }
-    if (!schedule.post?.positionId) break
-    const activeForFb = await isPositionActiveForFacebook(schedule.post.positionId)
-    if (activeForFb) break
-    await pauseFacebookPublishingForPositions([schedule.post.positionId]).catch(() => {})
-    await prisma.facebookSchedule.update({
-      where: { id: schedule.id },
-      data: { active: false, status: "PAUSED", blockedReason: "POSITION_INACTIVE" },
-    }).catch(() => {})
-    pausedInactiveSchedules++
-    schedule = await prisma.facebookSchedule.findFirst(dueScheduleQuery)
-  }
-
-  let autopilot: Awaited<ReturnType<typeof runAutopilot>> | null = null
-  if (!schedule) {
-    // אין עבודה ידנית שממתינה - הטייס האוטומטי בוחר את המשרה הבאה מהלוח (חדשות קודם) ומתזמן אותה "עכשיו"
-    try {
-      autopilot = await runAutopilot(new Date(), { ignorePublishWindow: probeMode, accountId: account.id })
-      if (autopilot.enqueued) {
-        console.log(`📘 Facebook autopilot: queued "${autopilot.title}" to ${autopilot.groupCount} groups`)
-        schedule = await prisma.facebookSchedule.findFirst(dueScheduleQuery)
-        if (schedule?.post?.positionId && !(await isPositionActiveForFacebook(schedule.post.positionId))) {
-          await pauseFacebookPublishingForPositions([schedule.post.positionId]).catch(() => {})
-          await prisma.facebookSchedule.update({
-            where: { id: schedule.id },
-            data: { active: false, status: "PAUSED", blockedReason: "POSITION_INACTIVE" },
-          }).catch(() => {})
-          pausedInactiveSchedules++
-          schedule = null
-        }
-      }
-    } catch (error) {
-      console.error("[cron/facebook-publish] Autopilot failed:", error instanceof Error ? error.message : "unknown")
+    if (post.positionId && !(await isPositionActiveForFacebook(post.positionId))) {
+      await pauseFacebookPublishingForPositions([post.positionId]).catch(() => {})
+      await pauseSchedule(schedule, "POSITION_INACTIVE")
+      continue
     }
-  }
-  if (!schedule) {
-    return NextResponse.json(
-      {
-        skipped: true,
-        reason: pausedInactiveSchedules > 0 ? "POSITION_INACTIVE" : "NO_SCHEDULE_DUE",
-        pausedInactiveSchedules,
-        autopilot,
-      },
-      { headers }
-    )
+    const groupIds: string[] = JSON.parse(schedule.groupIds)
+    // בתזמון מחזורי נספרים רק ניסיונות מהסבב הנוכחי
+    const previousLogs = await prisma.facebookPublishLog.findMany({
+      where: { scheduleId: schedule.id, status: { in: ["SUCCESS", "FAILED"] }, ...(schedule.type === "RECURRING" ? { createdAt: { gte: schedule.nextRunAt } } : {}) },
+      select: { groupId: true, status: true, errorMessage: true },
+    })
+    const active = (await prisma.facebookGroup.findMany({ where: { id: { in: groupIds }, active: true, accountId: account.id }, select: { id: true } })) ?? []
+    const state = progress(groupIds, previousLogs ?? [], new Set(active.map((g) => g.id)))
+    if (state.pending.length === 0) {
+      await finishSchedule(schedule, state.published, groupIds.length)
+      continue
+    }
+    const groupId = state.pending.find((id) => !groupIneligibleReason(id, jobKeyOf(post), history, now))
+    if (!groupId) continue
+    const position = await loadPosition(post.positionId)
+    const built = buildContent(post, position, todays)
+    if (built) return { schedule, groupId, position, previousLogs: previousLogs ?? [], ...built }
   }
 
-  // lastUsedAt מתעדכן כבר בתחילת הריצה: סדר החשבונות נקבע לפי מי שרץ הכי מזמן, כך שחשבון שנכשל לא "תוקע" את התור של חשבון אחר
+  if (!settings?.autopilotEnabled) return null
+  const ownerId =
+    account.connectedById ??
+    (await prisma.user.findFirst({ where: { role: "ADMIN", active: true }, select: { id: true }, orderBy: { createdAt: "asc" } }))?.id
+  if (!ownerId) return null
+
+  const candidates = await listAutopilotPostCandidates(ownerId, account.id, history, now, settings.autopilotRepublishAfterDays)
+  for (const candidate of candidates) {
+    const ref = candidate.kind === "client" ? { id: candidate.postId } : await ensureReadyPostById(ownerId, candidate.positionId)
+    if (!ref) continue
+    const post = await prisma.facebookPost.findUnique({ where: { id: ref.id } })
+    if (!post) continue
+    const position = await loadPosition(post.positionId)
+    const built = buildContent(post, position, todays)
+    if (!built) continue
+    const schedule = await prisma.facebookSchedule.create({
+      data: { postId: post.id, groupIds: JSON.stringify([candidate.groupId]), type: "ONCE", scheduledAt: now, nextRunAt: now },
+    })
+    await prisma.facebookPost.update({ where: { id: post.id }, data: { status: "SCHEDULED" } })
+    await prisma.facebookModuleSettings.update({ where: { id: settings.id }, data: { autopilotLastRunAt: now } }).catch(() => {})
+    console.log(`📘 Facebook autopilot: queued "${candidate.title}" to 1 group`)
+    return { schedule: { ...schedule, post }, groupId: candidate.groupId, position, previousLogs: [], ...built }
+  }
+  return null
+}
+
+async function runForAccount(account: FacebookAccountRow, accountContext: AccountContext, settings: FacebookSettingsRow, startedAt: number): Promise<NextResponse> {
+  const now = new Date()
+  const history = await loadPublishHistory(account.id, now)
+  const block = blockState(history, now, accountDailyLimit(accountContext, settings?.dailyPublishLimit))
+  if (block.stoppedUntil) return skip("ACCOUNT_RESTRICTED", { resumesAt: block.stoppedUntil.toISOString() })
+  const holiday = restrictedDayReason(now)
+  if (holiday && !(await isShabbatApproved(now))) return skip("SHABBAT_OR_HOLIDAY", { day: holiday })
+  if (!isWithinPublishWindow(now)) return skip("OUTSIDE_PUBLISH_WINDOW", { window: PUBLISH_WINDOW_LABEL, resumesAt: nextPublishWindowStart(now).toISOString() })
+
+  const attempts = history.filter((l) => l.status !== "SKIPPED")
+  const today = israelDayKey(now)
+  const todayAttempts = attempts.filter((l) => israelDayKey(l.createdAt) === today)
+  const publishedToday = todayAttempts.filter((l) => l.status === "SUCCESS").length
+  if (publishedToday >= block.dailyLimit) return skip("DAILY_LIMIT_REACHED", { dailyLimit: block.dailyLimit })
+  const nextAt = nextAllowedAt(now, attempts[0]?.createdAt ?? null)
+  if (now < nextAt) return skip("PACING", { nextAt: nextAt.toISOString() })
+
+  const todays = todayAttempts.map((l) => l.content).filter((c): c is string => Boolean(c))
+  const pick = await pickNextPost(account, accountContext, settings, history, todays, now)
+  if (!pick) return skip("NO_ELIGIBLE_POST")
+  return publishOne(account, pick, history, publishedToday, startedAt)
+}
+
+async function prepareMedia(context: Awaited<ReturnType<typeof createFacebookContext>>, pick: Pick, history: HistoryLog[]) {
+  const jobKey = jobKeyOf(pick.schedule.post)
+  const previous = [history.find((l) => l.jobKey === jobKey && l.imageRef)?.imageRef, history.find((l) => l.imageRef)?.imageRef]
+  const uploaded: string[] = pick.schedule.post.mediaUrls ? JSON.parse(pick.schedule.post.mediaUrls) : []
+  if (uploaded.length > 0) {
+    const file = uploaded.find((m) => !previous.includes(m)) ?? uploaded[0]
+    return { files: [file], imageRef: file, temporary: false }
+  }
+  const position = pick.position
+  if (!position) return { files: [], imageRef: null, temporary: false }
+  const template = pickImageTemplate(previous)
+  try {
+    const location = position.location ?? ""
+    const file = await renderPostImage(
+      context,
+      { title: position.title, city: detectIsraeliCityInText(location) ?? location.slice(0, 20), field: fieldLabel(position), employerName: position.employer.name },
+      template
+    )
+    return { files: [file], imageRef: template as string, temporary: true }
+  } catch (error) {
+    console.error("[cron/facebook-publish] Image render failed:", error instanceof Error ? error.message : "unknown")
+    return { files: [], imageRef: null, temporary: false }
+  }
+}
+
+/** סיווג התוצאה: תקלה של קבוצה, חסימה ברמת החשבון (48 שעות), או checkpoint (ניתוק). */
+function classify(result: PublishResult, history: HistoryLog[]): { error: string | null; accountBlocked: boolean } {
+  if (result.success) return { error: null, accountBlocked: false }
+  const error = result.error || "UNKNOWN_ERROR"
+  if (result.blocked || error.startsWith("FACEBOOK_WARNING")) return { error: error.startsWith("BLOCKED") || error.startsWith("FACEBOOK") ? error : `BLOCKED_INDICATOR: ${error}`, accountBlocked: true }
+  // שני "הדיאלוג נשאר פתוח" רצופים = פייסבוק לא נותן לפרסם
+  const previous = history.find((l) => l.status === "SUCCESS" || l.status === "FAILED")
+  if (error.includes("DIALOG_STILL_OPEN") && previous?.errorMessage?.startsWith("DIALOG_STILL_OPEN")) {
+    return { error: `ACCOUNT_RESTRICTED: ${error}`, accountBlocked: true }
+  }
+  return { error, accountBlocked: false }
+}
+
+async function publishOne(account: FacebookAccountRow, pick: Pick, history: HistoryLog[], publishedToday: number, startedAt: number): Promise<NextResponse> {
+  const { schedule, groupId } = pick
   await prisma.facebookAccount.update({ where: { id: account.id }, data: { isPublishing: true, publishingLockedAt: new Date(), lastUsedAt: new Date() } })
   await prisma.facebookSchedule.update({ where: { id: schedule.id }, data: { status: "RUNNING" } })
 
-  const runId = `${schedule.id}-${Date.now()}`
-  const allGroupIds: string[] = JSON.parse(schedule.groupIds)
-
-  // קבוצות שעוד לא עברו בהצלחה ב-runId הזה (מאפשר המשכיות אם ריצה קודמת נעצרה באמצע)
-  const alreadyLogged = await prisma.facebookPublishLog.findMany({
-    where: { scheduleId: schedule.id, status: { in: ["SUCCESS", "FAILED"] } },
-    select: { groupId: true, status: true, errorMessage: true },
-  })
-  const alreadyPublishedGroupIds = new Set(alreadyLogged.filter((l) => l.status === "SUCCESS").map((l) => l.groupId))
-  // קבוצה שנכשלה MAX_ATTEMPTS_PER_GROUP פעמים נזנחת - אחרת התזמון ינסה אותה כל 10 דקות לנצח ויחסום את כל התור.
-  const failureCounts = new Map<string, number>()
-  // כישלון ברמת החשבון (הגבלת פייסבוק) לא נספר לחובת הקבוצה
-  for (const log of alreadyLogged) if (log.status === "FAILED" && !isAccountLevelFailure(log.errorMessage)) failureCounts.set(log.groupId, (failureCounts.get(log.groupId) ?? 0) + 1)
-  const givenUpGroupIds = new Set(allGroupIds.filter((id) => !alreadyPublishedGroupIds.has(id) && (failureCounts.get(id) ?? 0) >= MAX_ATTEMPTS_PER_GROUP))
-  // קבוצה שהושבתה/נמחקה מאז שהתזמון נוצר נזנחת מיד - אחרת התזמון לא מסתיים לעולם ותוקע את כל התור מאחוריו.
-  const stillActive = await prisma.facebookGroup.findMany({ where: { id: { in: allGroupIds }, active: true, accountId: account.id }, select: { id: true } })
-  const stillActiveIds = new Set(stillActive.map((g) => g.id))
-  for (const id of allGroupIds) if (!stillActiveIds.has(id) && !alreadyPublishedGroupIds.has(id)) givenUpGroupIds.add(id)
-  const pendingGroupIds = allGroupIds.filter((id) => !alreadyPublishedGroupIds.has(id) && !givenUpGroupIds.has(id))
-
-  // ניסיון בדיקה בזמן הגבלה = קבוצה אחת בלבד
-  // בניסיון בדיקה מפרסמים פוסט אחד בלבד; עד PROBE_MAX_GROUPS קבוצות מנוסות רק אם הראשונות נכשלו מסיבה של הקבוצה עצמה
-  const groupsThisRun = pendingGroupIds.slice(0, probeMode ? Math.min(PROBE_MAX_GROUPS, remainingToday) : Math.min(maxGroupsPerRun, remainingToday))
-  const foundGroups = await prisma.facebookGroup.findMany({ where: { id: { in: groupsThisRun }, active: true, accountId: account.id } })
-  // שומרים על סדר התזמון (הקבוצות הגדולות ביותר קודם) - findMany לא מבטיח סדר
-  const groups = groupsThisRun.map((id) => foundGroups.find((g) => g.id === id)).filter((g): g is (typeof foundGroups)[number] => Boolean(g))
-
-  // טלפון המגייס חייב להופיע בכל פוסט שיוצא - שכבת הגנה אחרונה לפני הפרסום בפועל (גם לפוסטים שנכתבו ידנית/שודרגו ב-AI).
-  // פוסט גיוס הלקוחות (מעסיקים) נושא את טלפון המכירות ולא את טלפון המגייס.
-  const rawContent = schedule.post.useEnhanced && schedule.post.enhancedContent ? schedule.post.enhancedContent : schedule.post.originalContent
-  const position = schedule.post.positionId
-    ? await prisma.position.findUniqueOrThrow({ where: { id: schedule.post.positionId }, select: { employer: { select: { name: true } } } })
-    : null
-  const content = schedule.post.source === CLIENT_POST_SOURCE ? ensureClientPhoneInPost(rawContent) : ensureRecruiterPhoneInPost(rawContent, position?.employer.name)
-  const mediaUrls: string[] = schedule.post.mediaUrls ? JSON.parse(schedule.post.mediaUrls) : []
-
   let browser: Browser | undefined
-  let successCount = 0
-  let blockedDetected = false
-  let restrictionDetected = false // פייסבוק לא נותן לפרסם (הדיאלוג נשאר פתוח) - עוצרים את הריצה, התזמון נשאר ממתין
-  const restrictionStreakGroupIds: string[] = [] // רצף כישלונות "הדיאלוג נשאר פתוח" בריצה הזו
+  let temporaryFiles: string[] = []
+  let result: PublishResult = { success: false, error: "UNKNOWN_ERROR" }
+  let blockError: string | null = null
+  const group = await prisma.facebookGroup.findUnique({ where: { id: groupId } })
 
   try {
-    // הקרון מתקתק בדקות עגולות (:00/:10/...) - השהיה אקראית לפני הפוסט הראשון כדי שהפרסום לא ייצא בשעות עגולות.
-    let pausedMs = randomDelayMs(START_JITTER_MIN_SECONDS, START_JITTER_MAX_SECONDS) // זמן הפסקות - לא נספר במגבלת זמן הריצה
-    await sleep(pausedMs)
-    await prisma.facebookAccount.update({ where: { id: account.id }, data: { publishingLockedAt: new Date() } }).catch(() => {})
-
+    if (!group) throw new Error("GROUP_NOT_FOUND")
+    // השהיה אקראית כדי שהפוסט לא ייצא בדקה עגולה
+    await sleep(randomDelayMs(START_JITTER_MIN_SECONDS, START_JITTER_MAX_SECONDS))
     browser = await launchFacebookBrowser()
-    const storageStateJson = decryptFacebookSession(account.encryptedSession)
-    const context = await createFacebookContext(browser, storageStateJson)
-    let publishingSince = Date.now() // תחילת רצף הפרסום הנוכחי (מתאפס אחרי כל הפסקה)
+    const context = await createFacebookContext(browser, decryptFacebookSession(account.encryptedSession))
+    const media = await prepareMedia(context, pick, history)
+    if (media.temporary) temporaryFiles = media.files
 
-    for (const group of groups) {
-      if (Date.now() - startedAt - pausedMs > maxRunDurationMs) break // תקרת זמן ריצה - הקבוצות שנותרו ימתינו לריצה הבאה
-      if (!probeMode && !isWithinPublishWindow()) break // הגענו ל-22:30 - עוצרים; ההמשך ימתין ל-07:30 מחר
-
-      // אחרי CONTINUOUS_PUBLISH_MINUTES דקות פרסום רצוף - הפסקה של REST_BREAK_MINUTES דקות (דפוס אנושי).
-      if (Date.now() - publishingSince >= continuousPublishMs) {
-        console.log(`📘 Facebook publish: ${CONTINUOUS_PUBLISH_MINUTES} דק' רצוף - הפסקה של ${REST_BREAK_MINUTES} דק'`)
-        await prisma.facebookAccount.update({ where: { id: account.id }, data: { publishingLockedAt: new Date() } }).catch(() => {})
-        await sleep(restBreakMs)
-        pausedMs += restBreakMs
-        publishingSince = Date.now()
-      }
-
-      await prisma.facebookPublishLog.create({
-        data: { postId: schedule.postId, groupId: group.id, scheduleId: schedule.id, runId, status: "PENDING", attemptedAt: new Date() },
-      })
-
-      const result = await publishPostToGroup(context, group.url, content, mediaUrls)
-      if (result.memberCount && result.memberCount !== group.memberCount) {
-        await prisma.facebookGroup.update({ where: { id: group.id }, data: { memberCount: result.memberCount } }).catch(() => {})
-      }
-
-      if (result.blocked) {
-        blockedDetected = true
-        await prisma.facebookPublishLog.updateMany({
-          where: { scheduleId: schedule.id, groupId: group.id, runId },
-          data: { status: "FAILED", completedAt: new Date(), errorMessage: (result.error || "BLOCKED_INDICATOR").slice(0, 200) },
-        })
-        break // עצירה מיידית - לא ממשיכים לקבוצה הבאה
-      }
-
-      await prisma.facebookPublishLog.updateMany({
-        where: { scheduleId: schedule.id, groupId: group.id, runId },
-        data: {
-          status: result.success ? "SUCCESS" : "FAILED",
-          completedAt: new Date(),
-          errorMessage: result.success ? null : (result.error || "UNKNOWN_ERROR"),
-        },
-      })
-
-      if (result.success) {
-        successCount++
-        publishesToday++
-        restrictionStreakGroupIds.length = 0
-        await prisma.facebookAccount.update({ where: { id: account.id }, data: { publishesToday, lastUsedAt: new Date() } })
-      } else if (isRestrictionError(result.error)) {
-        restrictionStreakGroupIds.push(group.id)
-        // ניסיון בדיקה שנכשל, או RESTRICTION_FAILURE_STREAK כישלונות ברצף = הגבלה של החשבון. עוצרים מיד (לא מעמיסים על פייסבוק)
-        // ומסמנים את הכישלונות כ"רמת חשבון" כדי שהקבוצות לא ייזנחו מהתזמון.
-        if (probeMode || restrictionStreakGroupIds.length >= RESTRICTION_FAILURE_STREAK) {
-          restrictionDetected = true
-          await prisma.facebookPublishLog.updateMany({
-            where: { scheduleId: schedule.id, runId, groupId: { in: restrictionStreakGroupIds }, status: "FAILED" },
-            data: { errorMessage: `${ACCOUNT_RESTRICTED_PREFIX}: ${(result.error || "DIALOG_STILL_OPEN").slice(0, 400)}` },
-          })
-          break
-        }
-      } else if (probeMode) {
-        // כישלון של הקבוצה עצמה (לא חבר / אין תיבת פוסט) - לא מכריע לגבי ההגבלה; מסמנים וממשיכים לקבוצה הבאה
-        await prisma.facebookPublishLog.updateMany({
-          where: { scheduleId: schedule.id, groupId: group.id, runId, status: "FAILED" },
-          data: { errorMessage: `${PROBE_INCONCLUSIVE_PREFIX}: ${(result.error || "UNKNOWN_ERROR").slice(0, 400)}` },
-        })
-      }
-      if (probeMode && result.success) break // ניסיון בדיקה = פוסט אחד שהצליח; השאר ימשיך בריצה הרגילה הבאה
-
-      if (group.id !== groups[groups.length - 1]?.id) {
-        await sleep(randomDelayMs(delayMinSeconds, delayMaxSeconds))
-      }
-    }
-
-    // השלמת מספר חברים: ביקור קצר בכמה קבוצות דרושים שעוד אין להן נתון (0 = נבדק ולא נמצא, לא בודקים שוב).
-    // כך תוך יום-יומיים לכל הקבוצות יש מספר חברים, והבחירה "10 הגדולות" מדויקת.
-    if (!blockedDetected && !restrictionDetected && !probeMode && isWithinPublishWindow() && Date.now() - startedAt - pausedMs < maxRunDurationMs) {
-      const missing = await prisma.facebookGroup.findMany({
-        where: { accountId: account.id, active: true, isJobRelated: true, memberCount: null },
-        orderBy: { lastSeenAt: "desc" },
-        take: MEMBER_COUNT_BACKFILL_PER_RUN,
-        select: { id: true, url: true },
-      })
-      for (const group of missing) {
-        if (Date.now() - startedAt - pausedMs > maxRunDurationMs) break
-        await sleep(randomDelayMs(4, 9))
-        const scraped = await scrapeGroupMemberCount(context, group.url)
-        if (scraped.blocked) {
-          blockedDetected = true
-          break
-        }
-        await prisma.facebookGroup.update({ where: { id: group.id }, data: { memberCount: scraped.memberCount ?? 0 } }).catch(() => {})
-      }
+    const entry = await prisma.facebookPublishLog.create({
+      data: {
+        postId: schedule.postId, groupId, scheduleId: schedule.id, runId: `${schedule.id}-${Date.now()}`,
+        status: "PENDING", attemptedAt: new Date(), content: pick.content, variant: pick.variant, imageRef: media.imageRef,
+      },
+    })
+    result = await publishPostToGroup(context, group.url, pick.content, media.files)
+    const outcome = classify(result, history)
+    if (outcome.accountBlocked) blockError = outcome.error
+    await prisma.facebookPublishLog.update({
+      where: { id: entry.id },
+      data: {
+        status: result.success ? "SUCCESS" : "FAILED",
+        completedAt: new Date(),
+        errorMessage: outcome.error?.slice(0, 400) ?? null,
+        ...(result.success && !result.mediaAttached ? { imageRef: null } : {}),
+      },
+    })
+    if (result.memberCount && result.memberCount !== group.memberCount) {
+      await prisma.facebookGroup.update({ where: { id: group.id }, data: { memberCount: result.memberCount } }).catch(() => {})
     }
   } catch (error) {
     console.error("[cron/facebook-publish] Run failed:", error instanceof Error ? error.message : "unknown")
   } finally {
     await browser?.close().catch(() => {})
+    await Promise.all(temporaryFiles.map((f) => unlink(f).catch(() => {})))
   }
 
-  const totalPublishedSoFar = alreadyPublishedGroupIds.size + successCount
-  // קבוצות שנכשלו גם בריצה הזו ונגמרו להן הניסיונות (לא בזמן הגבלת חשבון - שם הכישלון אינו באשמת הקבוצה)
-  for (const group of restrictionDetected ? [] : groups) {
-    if (!alreadyPublishedGroupIds.has(group.id) && (failureCounts.get(group.id) ?? 0) + 1 >= MAX_ATTEMPTS_PER_GROUP) {
-      const succeededNow = await prisma.facebookPublishLog.count({ where: { scheduleId: schedule.id, groupId: group.id, runId, status: "SUCCESS" } })
-      if (succeededNow === 0) givenUpGroupIds.add(group.id)
-    }
-  }
-  const allDone = totalPublishedSoFar + givenUpGroupIds.size >= allGroupIds.length
+  await prisma.facebookAccount.update({
+    where: { id: account.id },
+    data: {
+      isPublishing: false,
+      publishingLockedAt: null,
+      ...(result.success ? { publishesToday: publishedToday + 1, publishCounterDate: new Date() } : {}),
+      ...(result.blocked ? { status: "SUSPECTED_BLOCKED" } : {}),
+    },
+  })
 
-  if (blockedDetected) {
-    await prisma.facebookAccount.update({ where: { id: account.id }, data: { status: "SUSPECTED_BLOCKED", isPublishing: false, publishingLockedAt: null } })
-    await prisma.facebookSchedule.updateMany({ where: { active: true, post: accountContext.postFilter }, data: { active: false, blockedReason: "SUSPECTED_BLOCK" } })
-    await notifyAdmins(
-      "חשד לחסימת חשבון פייסבוק - הפרסום הושבת",
-      "זוהה סימן חסימה (checkpoint/captcha) בזמן פרסום. כל התזמונים הושבתו אוטומטית. יש לחבר מחדש את החשבון לפני המשך."
+  // תזמון אוטומטי = ניסיון אחד; ידני נשאר ממתין עד שכל הקבוצות טופלו
+  const groupIds: string[] = JSON.parse(schedule.groupIds)
+  const automatic = schedule.post.source === "AUTO_POSITION" || schedule.post.source === CLIENT_POST_SOURCE
+  const logs = [...pick.previousLogs, { groupId, status: result.success ? "SUCCESS" : "FAILED", errorMessage: blockError ?? result.error ?? null }]
+  const state = progress(groupIds, logs, new Set(groupIds))
+  if (state.pending.length === 0 || (automatic && schedule.type === "ONCE")) await finishSchedule(schedule, state.published, groupIds.length)
+  else await prisma.facebookSchedule.update({ where: { id: schedule.id }, data: { status: "PENDING" } })
+
+  if (result.blocked) {
+    await prisma.facebookSchedule.updateMany({ where: { active: true, post: { createdById: schedule.post.createdById } }, data: { active: false, blockedReason: "SUSPECTED_BLOCK" } })
+    await alertFacebookProblem(
+      "פייסבוק דורש אימות - הפרסום נעצר",
+      "זוהה מסך אימות/חסימה (checkpoint/captcha). הפרסום הושבת. צריך להיכנס לפייסבוק, לטפל באימות ולחבר את החשבון מחדש."
     )
-    return NextResponse.json({ blocked: true, successCount, scheduleId: schedule.id }, { headers })
-  }
-
-  await prisma.facebookAccount.update({ where: { id: account.id }, data: { isPublishing: false, publishingLockedAt: null } })
-
-  if (restrictionDetected) {
-    const next = getIsraelParts(nextProbeSlotAt())
-    const nextLabel = `${String(next.hour).padStart(2, "0")}:00`
-    await notifyAdmins(
-      probeMode ? "פייסבוק עדיין מגביל את הפרסום" : "פייסבוק הגביל את הפרסום בקבוצות - המערכת עצרה",
-      probeMode
-        ? `ניסיון הבדיקה נכשל - ההגבלה עדיין בתוקף. הניסיון הבא (פוסט בודד): ${nextLabel}.`
-        : `${RESTRICTION_FAILURE_STREAK} פרסומים ברצף לא נשלחו (פייסבוק לא סוגר את חלון הפוסט). הפרסום נעצר אוטומטית כדי להגן על החשבון. ניסיון בדיקה של פוסט בודד: ${nextLabel}, ואחריו ב-14:00 / 20:00 / 02:00 עד שההגבלה תוסר.`
+  } else if (blockError) {
+    await alertFacebookProblem(
+      "פייסבוק חסם או הזהיר - הפרסום נעצר",
+      `הפרסום נעצר ל-${BLOCK_STOP_HOURS} שעות ויחזור עם ${RAMP_START} פוסטים ביום ועלייה הדרגתית.\nקבוצה: ${group?.name ?? ""}\nפרטים: ${blockError.slice(0, 200)}`
     )
-  } else if (probeMode && successCount > 0) {
-    await notifyAdmins("ההגבלה של פייסבוק הוסרה - הפרסום חזר", "ניסיון הבדיקה הצליח. הפרסום האוטומטי ממשיך כרגיל בתוך חלון הפרסום ובמסגרת המכסה היומית.")
-  }
-
-  if (allDone) {
-    if (schedule.type === "ONCE") {
-      await prisma.facebookSchedule.update({ where: { id: schedule.id }, data: { status: "COMPLETED" } })
-      const postStatus = totalPublishedSoFar === 0 ? "FAILED" : totalPublishedSoFar < allGroupIds.length ? "PARTIALLY_COMPLETED" : "COMPLETED"
-      await prisma.facebookPost.update({ where: { id: schedule.postId }, data: { status: postStatus } })
-      if (givenUpGroupIds.size > 0) {
-        await notifyAdmins(
-          "פרסום בפייסבוק הסתיים עם כישלונות",
-          `"${schedule.post.label || "פוסט"}": ${totalPublishedSoFar} מתוך ${allGroupIds.length} קבוצות פורסמו. ${givenUpGroupIds.size} קבוצות נכשלו ${MAX_ATTEMPTS_PER_GROUP} פעמים - ראה יומן פרסום.`
-        )
-      }
+  } else if (result.success && group) {
+    const recruiterId = pick.position?.recruiterId ?? account.connectedById
+    const message = `פורסם ב"${group.name}": ${group.url}\nיש להגיב לתגובות ולשאלות בפוסט תוך שעה (בשעות העבודה).`
+    if (recruiterId) {
+      await prisma.notification.create({ data: { title: "להגיב לתגובות בפוסט", message, type: "SYSTEM", userId: recruiterId } }).catch(() => {})
     } else {
-      // RECURRING: מחשבים ביחס ל-now בסיום הריצה (לא ביחס ל-nextRunAt הקודם) - מונע drift
-      const { computeNextRunAt } = await import("@/lib/facebook-schedule")
-      const rule = JSON.parse(schedule.recurrenceRule || "{}")
-      await prisma.facebookSchedule.update({
-        where: { id: schedule.id },
-        data: { status: "PENDING", nextRunAt: computeNextRunAt(rule, new Date()) },
-      })
+      await notifyFacebookAdmins("להגיב לתגובות בפוסט", message)
     }
-  } else {
-    // נותרו קבוצות - משאירים PENDING/RUNNING, הריצה הבאה (עוד 10 דק') תמשיך מאיפה שעצרנו
-    await prisma.facebookSchedule.update({ where: { id: schedule.id }, data: { status: "PENDING" } })
   }
 
-  return NextResponse.json({
-    scheduleId: schedule.id,
-    successCount,
-    remainingGroups: allGroupIds.length - totalPublishedSoFar,
-    allDone,
-    durationMs: Date.now() - startedAt,
-  }, { headers })
+  return NextResponse.json(
+    {
+      scheduleId: schedule.id,
+      groupId,
+      successCount: result.success ? 1 : 0,
+      remainingGroups: groupIds.length - state.published,
+      blocked: Boolean(blockError),
+      durationMs: Date.now() - startedAt,
+    },
+    { headers }
+  )
 }

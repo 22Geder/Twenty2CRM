@@ -24,8 +24,12 @@ import {
   MUSE_PAGE_LIMITS,
   candidateFilterShape,
   contactShape,
+  buildCandidateProfile,
+  contactOf,
   evaluateMuseCandidatePoolMatches,
   pageShape,
+  readProfiles,
+  withContact,
   scopeShape,
 } from './muse-candidate-pool'
 import {
@@ -40,6 +44,7 @@ import {
   recruiterReportData,
   recruiterReportSchema,
 } from './muse-read-api'
+import { auditContactReveal, buildScrubber } from './muse-privacy'
 import {
   WHATSAPP_MAX_MEDIA_BYTES,
   getWhatsAppCampaignAttributionSummary,
@@ -149,7 +154,7 @@ export const MUSE_BRIDGE_CAPABILITIES = {
   postActionSchemas: {
     list_candidates: {
       descriptionHe:
-        'כל המועמדים בעימוד, עם סינון לפי עיר/רדיוס/תחום/סטטוס/מלגזה/תאריך כניסה. city בלי radiusKm = רק תושבי העיר. טלפון מלא רק ל-contactCandidateIds שאבירן אישר.',
+        'כל המועמדים בעימוד, עם סינון לפי עיר/רדיוס/תחום/סטטוס/מלגזה/תאריך כניסה. city בלי radiusKm = רק תושבי העיר. includeContact=true (אישור אבירן) מחזיר fullName/phone/whatsappPhone972/email.',
       example: { action: 'list_candidates', city: 'אשדוד', onlyNew: true, limit: 200, offset: 0 },
       jsonSchema: toDocSchema(listCandidatesSchema),
     },
@@ -183,7 +188,9 @@ export const MUSE_BRIDGE_CAPABILITIES = {
         defaultPhoneFormat: 'masked_last4',
         includeContactDefault: false,
         requireExplicitOwnerApprovalForContact: true,
-        fullContactOnlyForListedCandidateIds: 'contactCandidateIds',
+        includeContactTrueReturns: ['fullName', 'phone', 'whatsappPhone972', 'email'],
+        optionalNarrowing: 'contactCandidateIds',
+        unsubscribedAlwaysMasked: true,
         neverReturnsResumeOrDocuments: true,
         neverExposesEmployerNames: true,
         neverSendsMessagesAutomatically: true,
@@ -943,7 +950,18 @@ export async function runMuseBridgeSyncAction(
         hasApplied,
       }))
 
+    let contact = {}
+    if (payload.includeContact) {
+      const row = (await readProfiles([payload.candidateId])).get(payload.candidateId)
+      if (row) {
+        const info = buildCandidateProfile(row, buildScrubber(knownBrands))
+        contact = withContact({ candidateId: row.id, maskedName: info.profile.maskedName }, contactOf(info), payload)
+        await auditContactReveal(payload.action, 'fullName' in contact && contact.fullName ? [row.id] : [])
+      }
+    }
+
     return {
+      ...contact,
       ok: true,
       httpStatus: 200,
       action: payload.action,

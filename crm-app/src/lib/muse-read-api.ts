@@ -3,11 +3,12 @@ import { z } from 'zod'
 import { prisma } from './prisma'
 import { getDistanceKm } from './israel-distance'
 import { evaluateMatchingLocation } from './matching-location'
-import { resolveCandidateCrmStatusForMuse, formatCandidatePrivacyName } from './muse-candidate-profile'
+import { resolveCandidateCrmStatusForMuse, formatCandidatePrivacyName, UNSUBSCRIBE_EVIDENCE_RE } from './muse-candidate-profile'
 import {
   DOMAIN_KEYS,
   buildCandidateProfile,
   candidateFilterShape,
+  contactOf,
   contactShape,
   enteredRange,
   evaluateMuseCandidatePoolMatches,
@@ -25,10 +26,30 @@ import {
   withContact,
   yieldToEventLoop,
 } from './muse-candidate-pool'
-import { auditContactReveal, buildScrubber, contactNoticeHe, employerRef, type Scrubber } from './muse-privacy'
-import { maskPhone } from './recontact-whatsapp'
+import { auditContactReveal, buildScrubber, contactNoticeHe, employerRef, realEmail, type Scrubber } from './muse-privacy'
 
 const LIST_DEFAULT_LIMIT = 100
+
+const contactColumns = {
+  name: true, phone: true, alternatePhone: true, email: true, unsubscribed: true, unsubscribedAt: true,
+  notes: true, manualSummary: true, candidateNotes: { select: { content: true } },
+} as const
+
+type ContactRow = {
+  name: string | null; phone?: string | null; alternatePhone?: string | null; email?: string | null
+  unsubscribed?: boolean | null; unsubscribedAt?: Date | null; notes?: string | null; manualSummary?: string | null
+  candidateNotes?: Array<{ content: string }>
+}
+
+function contactFromRow(row: ContactRow, scrub: Scrubber) {
+  const notes = [row.notes, row.manualSummary, ...(row.candidateNotes ?? []).map(note => note.content)].join('\n')
+  return {
+    rawPhone: row.phone?.trim() || row.alternatePhone?.trim() || null,
+    email: realEmail(row.email),
+    fullName: (scrub.person ?? scrub)(row.name?.trim()) || 'מועמד',
+    requestedUnsubscribe: Boolean(row.unsubscribed || row.unsubscribedAt || UNSUBSCRIBE_EVIDENCE_RE.test(notes)),
+  }
+}
 
 export const listCandidatesSchema = z.object({
   action: z.literal('list_candidates'),
@@ -52,12 +73,14 @@ export const listJobsSchema = z.object({
 export const candidateHistorySchema = z.object({
   action: z.literal('candidate_history'),
   candidateIds: z.array(z.string().trim().min(1).max(128)).min(1).max(200),
+  ...contactShape,
 })
 
 export const jobPipelineSchema = z.object({
   action: z.literal('job_pipeline'),
   ...scopeShape,
   ...pageShape,
+  ...contactShape,
 })
 
 function page<T>(items: readonly T[], offset = 0, limit = LIST_DEFAULT_LIMIT) {
@@ -183,10 +206,10 @@ export async function listCandidates(request: ListRequest) {
       ...info.profile,
       flags: { requestedUnsubscribe: info.requestedUnsubscribe, didNotAnswerPreviously: info.didNotAnswerPreviously },
     }
-    candidates.push(withContact(record, { rawPhone: info.rawPhone, fullName: info.fullName, requestedUnsubscribe: info.requestedUnsubscribe }, request))
+    candidates.push(withContact(record, contactOf(info), request))
   }
   if (request.includeContact) {
-    await auditContactReveal(request.action, request.contactCandidateIds ?? [], candidates.filter(c => c.phone).length)
+    await auditContactReveal(request.action, candidates.filter(c => c.fullName).map(c => c.candidateId))
   }
   return ok(request.action, { ...meta, tookMs: Date.now() - startedAt, privacyNoticeHe: contactNoticeHe(request), candidates })
 }
@@ -266,7 +289,7 @@ export async function loadCandidateHistories(ids: readonly string[]) {
       prisma.candidate.findMany({
         where: { id: { in: batch } },
         select: {
-          id: true, name: true, inProcessPositionId: true, inProcessAt: true, hiredAt: true, hiredToEmployerId: true,
+          id: true, ...contactColumns, inProcessPositionId: true, inProcessAt: true, hiredAt: true, hiredToEmployerId: true,
           employmentStatus: true, employmentEndAt: true,
           applications: { select: { positionId: true, status: true, appliedAt: true, updatedAt: true, rejectionReason: true } },
           interviews: { select: { positionId: true, type: true, status: true, scheduledAt: true } },
@@ -381,16 +404,21 @@ export async function candidateHistory(request: z.infer<typeof candidateHistoryS
   const startedAt = Date.now()
   const ids = [...new Set(request.candidateIds)]
   const { histories, candidates, scrub } = await loadCandidateHistories(ids)
+  const people = ids
+    .filter(id => candidates.has(id))
+    .map(id => {
+      const row = candidates.get(id)!
+      const record = { candidateId: id, maskedName: formatCandidatePrivacyName(row.name), events: histories.get(id) ?? [] }
+      return withContact(record, contactFromRow(row, scrub), request)
+    })
+  if (request.includeContact) {
+    await auditContactReveal(request.action, people.filter(c => c.fullName).map(c => c.candidateId))
+  }
   return ok(request.action, {
     tookMs: Date.now() - startedAt,
+    privacyNoticeHe: contactNoticeHe(request),
     notFoundCandidateIds: ids.filter(id => !candidates.has(id)),
-    candidates: ids
-      .filter(id => candidates.has(id))
-      .map(id => ({
-        candidateId: id,
-        maskedName: formatCandidatePrivacyName(scrub(candidates.get(id)!.name)),
-        events: histories.get(id) ?? [],
-      })),
+    candidates: people,
   })
 }
 
@@ -400,10 +428,16 @@ export type PipelineStage = 'placed' | 'interview' | 'in_process' | 'sent_to_emp
 export const ACTIVE_STAGES: readonly PipelineStage[] = ['interview', 'in_process', 'sent_to_employer']
 
 /** לכל משרה: מי כבר בתהליך, מי נשלח למעסיק ומי נדחה או הושם. */
-export async function loadJobPipelines(jobIds: readonly string[], scrub: Scrubber) {
-  const pipelines = new Map<string, Array<{ candidateId: string; maskedName: string; city: string | null; phoneMasked: string | null; stage: PipelineStage; since: string | null }>>(
-    jobIds.map(id => [id, []])
-  )
+export async function loadJobPipelines(
+  jobIds: readonly string[],
+  scrub: Scrubber,
+  contactRequest: { includeContact?: boolean; contactCandidateIds?: readonly string[] } = {}
+) {
+  const toEntry = (
+    record: { candidateId: string; maskedName: string; city: string | null; stage: PipelineStage; since: string | null },
+    row: ContactRow
+  ) => withContact(record, contactFromRow(row, scrub), contactRequest)
+  const pipelines = new Map<string, Array<ReturnType<typeof toEntry>>>(jobIds.map(id => [id, []]))
   if (!jobIds.length) return pipelines
   const ids = [...jobIds]
   const [emails, waLogs] = await Promise.all([
@@ -425,7 +459,7 @@ export async function loadJobPipelines(jobIds: readonly string[], scrub: Scrubbe
       ],
     },
     select: {
-      id: true, name: true, city: true, phone: true, inProcessPositionId: true, inProcessAt: true, hiredAt: true, employmentStatus: true,
+      id: true, ...contactColumns, city: true, inProcessPositionId: true, inProcessAt: true, hiredAt: true, employmentStatus: true,
       applications: { where: { positionId: { in: ids } }, select: { positionId: true, status: true, updatedAt: true } },
       interviews: { where: { positionId: { in: ids } }, select: { positionId: true, status: true, scheduledAt: true } },
     },
@@ -455,14 +489,13 @@ export async function loadJobPipelines(jobIds: readonly string[], scrub: Scrubbe
       } else if (wa || interview) {
         stage = 'contacted'; since = wa?.sentAt ?? interview?.scheduledAt
       } else continue
-      pipelines.get(jobId)!.push({
+      pipelines.get(jobId)!.push(toEntry({
         candidateId: cand.id,
-        maskedName: formatCandidatePrivacyName(scrub(cand.name)),
+        maskedName: formatCandidatePrivacyName(cand.name),
         city: scrub(cand.city) || null,
-        phoneMasked: cand.phone ? maskPhone(cand.phone) : null,
         stage,
         since: iso(since),
-      })
+      }, cand))
     }
   }
   for (const list of pipelines.values()) list.sort((a, b) => (b.since ?? '').localeCompare(a.since ?? '') || a.candidateId.localeCompare(b.candidateId))
@@ -484,9 +517,14 @@ export async function jobPipeline(request: z.infer<typeof jobPipelineSchema>) {
   const sorted = [...positions].sort((a, b) => b.priority - a.priority || a.id.localeCompare(b.id))
   const { slice, meta } = page(sorted, request.offset, request.limit)
   const scrub = buildScrubber(crmData.knownEmployerNames)
-  const pipelines = await loadJobPipelines(slice.map(position => position.id), scrub)
+  const pipelines = await loadJobPipelines(slice.map(position => position.id), scrub, request)
+  if (request.includeContact) {
+    const revealed = [...pipelines.values()].flat().filter(c => c.fullName).map(c => c.candidateId)
+    await auditContactReveal(request.action, [...new Set(revealed)])
+  }
   return ok(request.action, {
     ...meta,
+    privacyNoticeHe: contactNoticeHe(request),
     tookMs: Date.now() - startedAt,
     jobs: slice.map(position => {
       const entries = pipelines.get(position.id) ?? []

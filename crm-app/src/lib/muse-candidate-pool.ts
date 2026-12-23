@@ -37,7 +37,15 @@ import {
   resolveCandidateCrmStatusForMuse,
   type MuseCrmCandidateStatusCode,
 } from './muse-candidate-profile'
-import { auditContactReveal, buildScrubber, canRevealContact, contactNoticeHe, type Scrubber } from './muse-privacy'
+import {
+  auditContactReveal,
+  buildScrubber,
+  canRevealContact,
+  contactNoticeHe,
+  maskEmailAddress,
+  realEmail,
+  type Scrubber,
+} from './muse-privacy'
 
 export const DOMAIN_KEYS = CRM_CAMPAIGN_DOMAINS.map(d => d.key) as [CrmCampaignDomainKey, ...CrmCampaignDomainKey[]]
 
@@ -72,7 +80,7 @@ export const candidateFilterShape = {
 
 export const contactShape = {
   includeContact: z.boolean().optional().default(false),
-  contactCandidateIds: z.array(z.string().trim().min(1).max(128)).min(1).max(50).optional(),
+  contactCandidateIds: z.array(z.string().trim().min(1).max(128)).min(1).max(500).optional(),
 }
 
 export const scopeShape = {
@@ -181,7 +189,7 @@ export async function loadScopedPositions(scope: { city?: string; domain?: CrmCa
 }
 
 export const candidateProfileSelect = {
-  id: true, name: true, city: true, phone: true, alternatePhone: true,
+  id: true, name: true, city: true, phone: true, alternatePhone: true, email: true,
   currentTitle: true, currentCompany: true, yearsOfExperience: true, skills: true,
   resume: true, notes: true, manualSummary: true, unsubscribed: true, unsubscribedAt: true,
   hiredAt: true, employmentStatus: true, inProcessPositionId: true, inProcessAt: true,
@@ -269,7 +277,8 @@ export function buildCandidateProfile(cand: ProfileRow, scrub: Scrubber, extraCo
       interviews.some(iv => (iv.status || '').toUpperCase() === 'NO_SHOW') || NO_ANSWER_EVIDENCE_RE.test(internalNotes)
     ),
     rawPhone: cand.phone?.trim() || cand.alternatePhone?.trim() || null,
-    fullName: scrub(cand.name?.trim()) || 'מועמד',
+    email: realEmail(cand.email),
+    fullName: (scrub.person ?? scrub)(cand.name?.trim()) || 'מועמד',
     enteredMs: toTime(cand.createdAt) ?? 0,
     profile: {
       candidateId: cand.id,
@@ -291,20 +300,29 @@ export function buildCandidateProfile(cand: ProfileRow, scrub: Scrubber, extraCo
   }
 }
 
-/** מוסיף טלפון (ממוסך או מלא) ושם לפי מדיניות החשיפה. */
+export type ContactInfo = { rawPhone: string | null; email: string | null; fullName: string; requestedUnsubscribe: boolean }
+
+/** מוסיף שם, טלפון ומייל (ממוסכים או מלאים) לפי מדיניות החשיפה. */
 export function withContact<T extends { candidateId: string; maskedName: string }>(
   record: T,
-  contact: { rawPhone: string | null; fullName: string; requestedUnsubscribe: boolean },
+  contact: ContactInfo,
   request: { includeContact?: boolean; contactCandidateIds?: readonly string[] }
 ) {
-  const reveal = Boolean(contact.rawPhone) && canRevealContact(request, record.candidateId, contact.requestedUnsubscribe)
+  const reveal = canRevealContact(request, record.candidateId, contact.requestedUnsubscribe)
   return {
     ...record,
     name: reveal ? contact.fullName : record.maskedName,
+    fullName: reveal ? contact.fullName : null,
     phoneMasked: contact.rawPhone ? maskPhone(contact.rawPhone) : null,
     phone: reveal ? contact.rawPhone : null,
-    whatsappPhone972: reveal ? normalizeMobileForWhatsApp(contact.rawPhone!) : null,
+    whatsappPhone972: reveal && contact.rawPhone ? normalizeMobileForWhatsApp(contact.rawPhone) : null,
+    emailMasked: contact.email ? maskEmailAddress(contact.email) : null,
+    email: reveal ? contact.email : null,
   }
+}
+
+export function contactOf(info: { rawPhone: string | null; email: string | null; fullName: string; requestedUnsubscribe: boolean }): ContactInfo {
+  return { rawPhone: info.rawPhone, email: info.email, fullName: info.fullName, requestedUnsubscribe: info.requestedUnsubscribe }
 }
 
 export type PoolRequest = CandidateFilters & {
@@ -579,7 +597,7 @@ function evaluateCandidate(
     candidateId: cand.id,
     enteredMs: info.enteredMs,
     requestedUnsubscribe: info.requestedUnsubscribe,
-    contact: { rawPhone: info.rawPhone, fullName: info.fullName, requestedUnsubscribe: info.requestedUnsubscribe },
+    contact: contactOf(info),
     data: {
       ...profile,
       distanceToTargetCityKm: distanceKm,
@@ -620,7 +638,7 @@ export async function evaluateMuseCandidatePoolMatches(request: PoolRequest) {
   const hasMore = offset + candidates.length < total
 
   if (request.includeContact) {
-    await auditContactReveal(request.action, request.contactCandidateIds ?? [], candidates.filter(c => c.phone).length)
+    await auditContactReveal(request.action, candidates.filter(c => c.fullName).map(c => c.candidateId))
   }
 
   return {

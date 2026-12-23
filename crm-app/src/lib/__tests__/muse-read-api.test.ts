@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
   loadActiveEnrichedCrmPositions: vi.fn(),
   prisma: {
-    candidate: { findMany: vi.fn() },
+    candidate: { findMany: vi.fn(), findUnique: vi.fn() },
     position: { findMany: vi.fn() },
     employerEmailHistory: { findMany: vi.fn() },
     whatsAppLog: { findMany: vi.fn() },
@@ -114,11 +114,39 @@ describe('Muse read-only actions', () => {
     expect(await ids({ forkliftLicense: true })).toEqual(['c-fork'])
   })
 
-  it('list_candidates reveals full phone only for approved ids and audits it', async () => {
+  it('list_candidates narrows full contact to the listed ids and audits it', async () => {
     const res = await call({ action: 'list_candidates', candidateIds: ['a-new', 'b-process'], includeContact: true, contactCandidateIds: ['b-process'] })
     const phones = Object.fromEntries(res.body.candidates.map((c: { candidateId: string; phone: string | null }) => [c.candidateId, c.phone]))
     expect(phones).toEqual({ 'a-new': null, 'b-process': '052-1234567' })
     expect(mocks.prisma.activityLog.create).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    { action: 'list_candidates' },
+    { action: 'recruiter_report_data', city: 'אשדוד' },
+    { action: 'job_pipeline' },
+    { action: 'candidate_history', candidateIds: ['a-new', 'b-process'] },
+  ])('$action returns full contact details only with includeContact=true', async body => {
+    mocks.prisma.candidate.findMany.mockResolvedValue([candidate('b-process', { email: 'b@example.com', employmentStatus: 'IN_PROCESS', inProcessPositionId: 'job-1' })])
+    const pick = (json: any) => (json.jobs?.[0]?.candidates ?? json.candidates).find((c: any) => c.candidateId === 'b-process')
+
+    const masked = await call({ ...body })
+    expect(pick(masked.body)).toMatchObject({ fullName: null, phone: null, email: null })
+    expect(masked.raw).not.toContain('b@example.com')
+
+    clearMusePoolCache()
+    const full = await call({ ...body, includeContact: true })
+    expect(pick(full.body)).toMatchObject({ fullName: 'b-process כהן-ישראלי', phone: '052-1234567', whatsappPhone972: '972521234567', email: 'b@example.com' })
+    expect(mocks.prisma.activityLog.create).toHaveBeenCalled()
+  })
+
+  it('single-candidate evaluate returns contact details with includeContact=true', async () => {
+    const row = candidate('11111111-2222-4333-8444-555555555555', { email: 'one@example.com', applications: [] })
+    mocks.prisma.candidate.findUnique.mockResolvedValue(row)
+    mocks.prisma.candidate.findMany.mockResolvedValue([row])
+    const res = await call({ action: 'evaluate_candidate_matches', candidateId: row.id, includeContact: true })
+    expect(res.body).toMatchObject({ ok: true, phone: '052-1234567', email: 'one@example.com' })
+    expect(res.body.fullName).toContain('כהן-ישראלי')
   })
 
   it('list_jobs returns openings, salary, requirements and shuttles without client names', async () => {

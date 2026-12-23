@@ -1304,10 +1304,21 @@ describe('Muse Spark inside TWENTY2CRM (avigdor-chat + muse-ai)', () => {
       expect(ids((await call({ enteredTo: '2026-01-02', sortBy: 'enteredAt' })).body)).toEqual(['p001'])
     })
 
-    it('reveals full phone only for explicitly listed candidate ids', async () => {
-      const none = (await call({ includeContact: true })).body
-      expect(none.candidates.every((c: { phone: string | null }) => c.phone === null)).toBe(true)
-      expect(none.privacyNoticeHe).toContain('contactCandidateIds')
+    it('returns full contact details on includeContact=true, narrowed by ids when given', async () => {
+      mocks.prisma.candidate.findMany.mockResolvedValue([
+        make(1, { name: 'דנה סלע', email: 'dana@example.com' }),
+        make(2, { email: 'no-email-1@twenty2jobs.local' }),
+        make(3, { unsubscribed: true, email: 'gone@example.com' }),
+      ])
+      const masked = (await call({})).body.candidates
+      expect(masked.every((c: { phone: string | null; email: string | null; fullName: string | null }) => !c.phone && !c.email && !c.fullName)).toBe(true)
+      expect(masked[0].emailMasked).toBe('d***@example.com')
+
+      const full = Object.fromEntries((await call({ includeContact: true })).body.candidates.map((c: { candidateId: string }) => [c.candidateId, c]))
+      expect(full.p001).toMatchObject({ fullName: 'דנה סלע', name: 'דנה סלע', phone: '0500000001', whatsappPhone972: '972500000001', email: 'dana@example.com' })
+      expect(full.p002).toMatchObject({ phone: '0500000002', email: null })
+      expect(full.p003).toMatchObject({ fullName: null, phone: null, email: null })
+
       const one = (await call({ includeContact: true, contactCandidateIds: ['p002'] })).body
       expect(one.candidates.filter((c: { phone: string | null }) => c.phone).map((c: { candidateId: string }) => c.candidateId)).toEqual(['p002'])
     })

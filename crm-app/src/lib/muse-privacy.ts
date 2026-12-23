@@ -15,7 +15,10 @@ function brandVariants(name: string): string[] {
   return [full, noSuffix, safeShort].filter(item => item.length >= 2)
 }
 
-export type Scrubber = (text: string | null | undefined) => string
+export type Scrubber = ((text: string | null | undefined) => string) & {
+  /** לשם של אדם: מוחק רק שם לקוח מלא, כדי לא למחוק שם משפחה שזהה לכינוי מקוצר. */
+  person?: (name: string | null | undefined) => string
+}
 
 /** מוחק שמות לקוחות, מיילים, טלפונים וקישורים; שומר על שבירת שורות. */
 export function buildScrubber(employerNames: readonly (string | null | undefined)[]): Scrubber {
@@ -25,7 +28,16 @@ export function buildScrubber(employerNames: readonly (string | null | undefined
   const brands = variants.length
     ? new RegExp(`(?<![\\p{L}\\p{N}])(?:של\\s+)?[ולבמשה]{0,2}(?:${variants.join('|')})(?![\\p{L}\\p{N}])`, 'giu')
     : null
-  return text => {
+  const fullNames = [...new Set(employerNames.map(name => name?.replace(COMPANY_SUFFIX, '').trim() ?? ''))]
+    .filter(name => name.includes(' '))
+    .sort((a, b) => b.length - a.length)
+    .map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  const fullBrands = fullNames.length
+    ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${fullNames.join('|')})(?![\\p{L}\\p{N}])`, 'giu')
+    : null
+  const person = (name: string | null | undefined) =>
+    (fullBrands ? (name ?? '').replace(fullBrands, ' ') : (name ?? '')).replace(/\s{2,}/g, ' ').trim()
+  const scrub = (text: string | null | undefined) => {
     if (!text) return ''
     let result = text
       .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, ' ')
@@ -38,6 +50,7 @@ export function buildScrubber(employerNames: readonly (string | null | undefined
       .filter(Boolean)
       .join('\n')
   }
+  return Object.assign(scrub, { person })
 }
 
 /** מזהה יציב ולא הפיך: מאפשר לזהות "אותו מעסיק" בלי לדעת מי הוא. */
@@ -47,32 +60,43 @@ export function employerRef(employerId: string | null | undefined): string | nul
   return `emp_${crypto.createHmac('sha256', secret).update(employerId).digest('hex').slice(0, 10)}`
 }
 
-/** טלפון מלא רק למזהים שנמסרו במפורש, ולעולם לא למי שביקש הסרה. */
-export function canRevealContact(
-  request: { includeContact?: boolean; contactCandidateIds?: readonly string[] },
-  candidateId: string,
-  unsubscribed: boolean
-): boolean {
-  return Boolean(request.includeContact && !unsubscribed && request.contactCandidateIds?.includes(candidateId))
+type ContactRequest = { includeContact?: boolean; contactCandidateIds?: readonly string[] }
+
+/**
+ * includeContact=true הוא אישור אבירן: פרטים מלאים לכל המוחזרים, או רק ל-contactCandidateIds אם נשלחו.
+ * מי שביקש הסרה נשאר ממוסך תמיד.
+ */
+export function canRevealContact(request: ContactRequest, candidateId: string, unsubscribed: boolean): boolean {
+  if (!request.includeContact || unsubscribed) return false
+  return !request.contactCandidateIds?.length || request.contactCandidateIds.includes(candidateId)
 }
 
-export function contactNoticeHe(request: { includeContact?: boolean; contactCandidateIds?: readonly string[] }): string {
+export function contactNoticeHe(request: ContactRequest): string {
   if (!request.includeContact) return 'פרטי קשר ממוסכים. ללא קורות חיים או מסמכים.'
-  if (!request.contactCandidateIds?.length) {
-    return 'לא נחשפו טלפונים: יש לשלוח contactCandidateIds עם המועמדים הספציפיים שאבירן אישר.'
-  }
-  return 'טלפון מלא הוחזר רק למועמדים שב-contactCandidateIds. שום הודעה לא נשלחת אוטומטית.'
+  return 'הוחזרו פרטי קשר מלאים (באישור אבירן). מי שביקש הסרה נשאר ממוסך. שום הודעה לא נשלחת אוטומטית.'
+}
+
+/** כתובות פיקטיביות שנוצרות בהעלאה (no-email-...@twenty2jobs.local) אינן מייל. */
+export function realEmail(email: string | null | undefined): string | null {
+  const value = email?.trim()
+  if (!value || !value.includes('@') || /^no-?email|\.(?:local|invalid)$/i.test(value)) return null
+  return value
+}
+
+export function maskEmailAddress(email: string): string {
+  const [user, domain] = email.split('@')
+  return `${user.slice(0, 1)}***@${domain}`
 }
 
 /** רישום ביקורת ללא PII בכל בקשת חשיפה. */
-export async function auditContactReveal(action: string, requestedIds: readonly string[], revealedPhones: number) {
+export async function auditContactReveal(action: string, revealedIds: readonly string[]) {
   await Promise.resolve()
     .then(() =>
       prisma.activityLog?.create({
         data: {
           type: 'MUSE_BRIDGE_CONTACT_REVEAL',
-          description: `Muse bridge ${action}: revealed ${revealedPhones} phones`,
-          metadata: JSON.stringify({ action, requestedCandidateIds: requestedIds, revealedPhones }),
+          description: `Muse bridge ${action}: revealed contact details of ${revealedIds.length} candidates`,
+          metadata: JSON.stringify({ action, revealedCandidateIds: revealedIds }),
         },
       })
     )

@@ -137,3 +137,95 @@ export async function loadCandidateStories(ids: readonly string[]): Promise<Map<
   }
   return map
 }
+
+/** מילוי אחורה מוגבל: רק אשדוד, נכנסו ב־90 הימים האחרונים, יש CV, ואין story תקין לאותו CV. */
+export const STORY_BACKFILL_DEFAULT_LIMIT = 20
+export const STORY_BACKFILL_MAX_LIMIT = 50
+const STORY_BACKFILL_DELAY_MS = 250
+
+export function normalizeStoryBackfillLimit(limit?: number | null): number {
+  if (!limit || !Number.isFinite(limit)) return STORY_BACKFILL_DEFAULT_LIMIT
+  return Math.min(STORY_BACKFILL_MAX_LIMIT, Math.max(1, Math.floor(limit)))
+}
+
+export type StoryBackfillCandidate = {
+  id: string
+  city?: string | null
+  createdAt?: Date | string | null
+  resume?: string | null
+  aiProfile?: string | null
+}
+
+export function needsStoryBackfill(candidate: StoryBackfillCandidate, now = new Date()): boolean {
+  if (!isStoryEligible(candidate, now)) return false
+  const created = new Date(candidate.createdAt!).getTime()
+  if (created > now.getTime()) return false
+  const existing = parseStoredStory(candidate.aiProfile)
+  return !existing || existing.resumeHash !== resumeHash(candidate.resume!)
+}
+
+export function selectStoryBackfillCandidates<T extends StoryBackfillCandidate>(
+  rows: readonly T[],
+  limit?: number | null,
+  now = new Date(),
+): { eligible: T[]; batch: T[] } {
+  const eligible = rows.filter((row) => needsStoryBackfill(row, now))
+  return { eligible, batch: eligible.slice(0, normalizeStoryBackfillLimit(limit)) }
+}
+
+export type StoryBackfillResult = {
+  eligible: number
+  processed: number
+  filled: number
+  skipped: number
+  failed: number
+  limit: number
+}
+
+/**
+ * ממלא story למנה אחת, סדרתי עם השהיה קטנה בין מועמדים.
+ * משתמש ב־ensureCandidateStory הקיים: בלי פרטים אישיים למודל, ציטוט חובה לכל קביעה.
+ * לא משנה ציון או סדר. skipped = זכאים שלא נכנסו למנה הזו בגלל הגבול.
+ */
+export async function backfillCandidateStories(
+  limit?: number | null,
+  deps: {
+    now?: Date
+    delayMs?: number
+    ensure?: (candidateId: string) => Promise<CandidateStory | null>
+  } = {},
+): Promise<StoryBackfillResult> {
+  const now = deps.now ?? new Date()
+  const effectiveLimit = normalizeStoryBackfillLimit(limit)
+  const since = new Date(now.getTime() - NEW_CANDIDATE_DAYS * 24 * 60 * 60 * 1000)
+  const rows = await prisma.candidate.findMany({
+    where: {
+      city: { contains: 'אשדוד' },
+      createdAt: { gte: since, lte: now },
+      resume: { not: null },
+    },
+    select: { id: true, city: true, createdAt: true, resume: true, aiProfile: true },
+    orderBy: { createdAt: 'desc' },
+  })
+  const { eligible, batch } = selectStoryBackfillCandidates(rows, effectiveLimit, now)
+  const ensure = deps.ensure ?? ensureCandidateStory
+  const delayMs = deps.delayMs ?? STORY_BACKFILL_DELAY_MS
+  let filled = 0
+  let failed = 0
+  for (let i = 0; i < batch.length; i++) {
+    const story = await ensure(batch[i].id).catch(() => null)
+    if (story) filled++
+    else failed++
+    if (delayMs > 0 && i < batch.length - 1) {
+      await new Promise((resolve) => setTimeout(resolve, delayMs))
+    }
+  }
+  return {
+    eligible: eligible.length,
+    processed: batch.length,
+    filled,
+    skipped: eligible.length - batch.length,
+    failed,
+    limit: effectiveLimit,
+  }
+}

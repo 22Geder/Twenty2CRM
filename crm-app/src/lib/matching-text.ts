@@ -146,7 +146,21 @@ const ALIASES = new Map<string, Alias[]>()
 const EXACT_ALIASES = new Map<string, string>()
 const FINALS: Record<string, string> = { ך: 'כ', ם: 'מ', ן: 'נ', ף: 'פ', ץ: 'צ' }
 
+// מילים חוזרות על עצמן בין קורות חיים; הפונקציה טהורה, ולכן אפשר לשמור תוצאות.
+const TOKEN_KEY_CACHE = new Map<string, string>()
+const TOKEN_KEY_CACHE_MAX = 100_000
+
 function tokenKey(text: string): string {
+  let cached = TOKEN_KEY_CACHE.get(text)
+  if (cached === undefined) {
+    if (TOKEN_KEY_CACHE.size >= TOKEN_KEY_CACHE_MAX) TOKEN_KEY_CACHE.clear()
+    cached = computeTokenKey(text)
+    TOKEN_KEY_CACHE.set(text, cached)
+  }
+  return cached
+}
+
+function computeTokenKey(text: string): string {
   const key = text.normalize('NFKC').toLowerCase()
     .replace(/[\u0591-\u05bd\u05bf-\u05c7\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')
     .replace(/["'״׳’`]/g, '').replace(/[ךםןףץ]/g, char => FINALS[char])
@@ -179,6 +193,8 @@ export function normalizeMatchingText(text: string): string {
 
 /** מעבר ליניארי על מילים: regex לא מעוגן של email על שורה ארוכה עלול להיות ריבועי. */
 export function maskMatchingContacts(text: string): string {
+  // בלי סימן של מייל או קישור אין מה להסתיר, ואין צורך לעבור על כל המילים.
+  if (!/@|https?:\/\/|www\./i.test(text)) return text
   return text.replace(/\S+/g, token => token.includes('@') || /^[([<]?(?:https?:\/\/|www\.)/i.test(token) ? ' '.repeat(token.length) : token)
 }
 

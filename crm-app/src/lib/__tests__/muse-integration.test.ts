@@ -54,6 +54,7 @@ vi.mock('@/lib/meta-crm-bridge', async (importOriginal) => {
 import { GET as getMuseBridge, POST as postMuseBridge } from '@/app/api/muse/bridge/route'
 import { POST as postAvigdorChat } from '@/app/api/avigdor-chat/route'
 import { MUSE_BRIDGE_LIMITS, museBridgeRateLimiter } from '@/lib/muse-crm-bridge'
+import { clearMusePoolCache } from '@/lib/muse-candidate-pool'
 import { analyzeRedactedTextWithMuseJson, resolveMuseBaseUrl } from '@/lib/muse-ai'
 
 const VALID_MUSE_KEY = 'muse-bridge-test-key-9876543210'
@@ -67,6 +68,7 @@ let userCounter = 0
 beforeEach(() => {
   vi.resetAllMocks()
   museBridgeRateLimiter.reset()
+  clearMusePoolCache()
   vi.stubGlobal('fetch', mocks.fetch)
   vi.spyOn(console, 'error').mockImplementation(() => {})
 
@@ -961,6 +963,7 @@ describe('/api/muse/bridge security, privacy, and campaign sync', () => {
         domain: 'warehouse_logistics',
         limit: 50,
         includeContact: true,
+        contactCandidateIds: ['cand-ashdod-top', 'cand-ashkelon-unsub'],
       }),
     })
 
@@ -992,7 +995,7 @@ describe('/api/muse/bridge security, privacy, and campaign sync', () => {
     )
   })
 
-  it('sorts equal-score candidates by last-contact freshness, excludes distant cities, and honors includeActiveOrHired override', async () => {
+  it('sorts equal-score candidates by candidateId, excludes distant cities, and honors includeActiveOrHired override', async () => {
     mocks.prisma.position.findMany.mockResolvedValue([
       {
         id: 'pos-1',
@@ -1235,5 +1238,78 @@ describe('Muse Spark inside TWENTY2CRM (avigdor-chat + muse-ai)', () => {
 
     vi.stubEnv('META_MODEL_BASE_URL', 'http://insecure.example.test/v1')
     expect(() => resolveMuseBaseUrl()).toThrow(/HTTPS/)
+  })
+
+  describe('pool paging, sorting and filters', () => {
+    const job = {
+      id: 'pos-p', title: 'מחסנאי באשדוד', location: 'אשדוד', description: 'עבודה במחסן', requirements: 'ניסיון במחסן',
+      salaryRange: null, employmentType: null, workHours: null, benefits: null, transportation: null, keywords: null,
+      openings: 2, priority: 1, contactName: null, active: true, closedAt: null, createdAt: new Date('2026-01-01'),
+      employerId: 'emp-p', employer: { id: 'emp-p', name: SECRET_CLIENT_BRAND, email: 'x@y.invalid' }, tags: [],
+    }
+    const make = (i: number, overrides: Record<string, unknown> = {}) => ({
+      id: `p${String(i).padStart(3, '0')}`, name: `שם${i} משפחה`, city: 'אשדוד', phone: `05000000${String(i).padStart(2, '0')}`,
+      alternatePhone: null, currentTitle: 'מחסנאי', currentCompany: null, yearsOfExperience: 2, skills: null,
+      resume: 'ניסיון כמחסנאי במחסן', notes: null, manualSummary: null, unsubscribed: false, unsubscribedAt: null,
+      hiredAt: null, employmentStatus: null, inProcessPositionId: null, inProcessAt: null, interviewDate: null,
+      source: null, createdAt: new Date(Date.UTC(2026, 0, i + 1)), lastWhatsAppSentAt: null, tags: [],
+      applications: [], interviews: [], whatsAppLogs: [], communications: [], candidateNotes: [], ...overrides,
+    })
+
+    beforeEach(() => {
+      const enriched = {
+        id: 'pos-p', title: job.title, sanitizedTitle: job.title, primaryCity: 'אשדוד', siteCities: ['אשדוד'],
+        shuttleCities: [], macroRegion: 'שפלה ודרום-מרכז', nationwide: false, remote: false, openings: 2, priority: 1,
+        applicationsCount: 0, primaryDomain: 'warehouse_logistics', matchedDomains: ['warehouse_logistics'],
+        searchFields: { title: job.title, description: '', requirements: '', location: 'אשדוד', keywords: '', employerName: '', tagNames: [] },
+      }
+      mocks.loadActiveEnrichedCrmPositions.mockResolvedValue({ positions: [enriched], knownEmployerNames: [SECRET_CLIENT_BRAND], totalActivePositions: 1, domainSummary: [] })
+      mocks.prisma.position.findMany.mockResolvedValue([job])
+      mocks.prisma.employerEmailHistory.findMany.mockResolvedValue([])
+      mocks.prisma.candidate.findMany.mockResolvedValue([
+        make(1), make(2, { resume: 'ניסיון כמחסנאי, יש רישיון מלגזה' }), make(3, { city: 'חיפה' }),
+        make(4, { city: 'גן יבנה' }), make(5, { employmentStatus: 'REJECTED' }), make(6),
+      ])
+    })
+
+    const call = async (body: Record<string, unknown>) => {
+      const res = await postMuseBridge(new NextRequest('https://crm.example.test/api/muse/bridge', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${VALID_MUSE_KEY}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'evaluate_candidate_matches', city: 'אשדוד', ...body }),
+      }))
+      return { status: res.status, body: await res.json() }
+    }
+    const ids = (body: { candidates: Array<{ candidateId: string }> }) => body.candidates.map(c => c.candidateId)
+
+    it('pages with offset/limit up to 500 without overlap and reports totals', async () => {
+      const first = (await call({ limit: 2 })).body
+      const second = (await call({ limit: 2, offset: 2 })).body
+      const last = (await call({ limit: 500, offset: 4 })).body
+      expect(first).toMatchObject({ totalMatchedCandidates: 5, hasMore: true, nextOffset: 2, returnedCandidates: 2 })
+      expect(second.hasMore).toBe(true)
+      expect(last).toMatchObject({ hasMore: false, nextOffset: null, returnedCandidates: 1 })
+      expect(new Set([...ids(first), ...ids(second), ...ids(last)]).size).toBe(5)
+      expect((await call({ limit: 501 })).status).toBe(400)
+      expect((await call({ onlyCity: true, city: undefined, domain: 'warehouse_logistics' })).status).toBe(400)
+    })
+
+    it('sorts by entry date newest first and applies city/status/licence/date filters', async () => {
+      expect(ids((await call({ sortBy: 'enteredAt' })).body)).toEqual(['p006', 'p005', 'p004', 'p002', 'p001'])
+      expect(ids((await call({ onlyCity: true })).body)).not.toContain('p004')
+      expect(ids((await call({ onlyNew: true })).body)).not.toContain('p005')
+      expect(ids((await call({ status: 'נפל' })).body)).toEqual(['p005'])
+      expect(ids((await call({ forkliftLicense: true })).body)).toEqual(['p002'])
+      expect(ids((await call({ enteredFrom: '2026-01-06', sortBy: 'enteredAt' })).body)).toEqual(['p006', 'p005'])
+      expect(ids((await call({ enteredTo: '2026-01-02', sortBy: 'enteredAt' })).body)).toEqual(['p001'])
+    })
+
+    it('reveals full phone only for explicitly listed candidate ids', async () => {
+      const none = (await call({ includeContact: true })).body
+      expect(none.candidates.every((c: { phone: string | null }) => c.phone === null)).toBe(true)
+      expect(none.privacyNoticeHe).toContain('contactCandidateIds')
+      const one = (await call({ includeContact: true, contactCandidateIds: ['p002'] })).body
+      expect(one.candidates.filter((c: { phone: string | null }) => c.phone).map((c: { candidateId: string }) => c.candidateId)).toEqual(['p002'])
+    })
   })
 })

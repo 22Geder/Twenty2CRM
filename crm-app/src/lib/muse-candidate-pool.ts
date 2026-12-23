@@ -346,7 +346,7 @@ export function clearMusePoolCache() {
 }
 
 /** תוצאות סריקה נשמרות לזמן קצר, כך שעמודים נוספים מהירים והסדר נשאר זהה ביניהם. */
-async function getPoolScan(request: PoolRequest) {
+export async function getPoolScan(request: PoolRequest) {
   const { offset: _o, limit: _l, includeContact: _i, contactCandidateIds: _c, refresh, ...scope } = request
   const key = JSON.stringify(scope, Object.keys(scope).sort())
   const now = Date.now()

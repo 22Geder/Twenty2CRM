@@ -37,6 +37,8 @@ import {
   listCandidatesSchema,
   listJobs,
   listJobsSchema,
+  recruiterReportData,
+  recruiterReportSchema,
 } from './muse-read-api'
 import {
   WHATSAPP_MAX_MEDIA_BYTES,
@@ -141,12 +143,13 @@ export const MUSE_BRIDGE_CAPABILITIES = {
     'list_jobs',
     'candidate_history',
     'job_pipeline',
+    'recruiter_report_data',
   ],
-  readOnlyActions: ['evaluate_candidate_matches', 'list_candidates', 'list_jobs', 'candidate_history', 'job_pipeline'],
+  readOnlyActions: ['evaluate_candidate_matches', 'list_candidates', 'list_jobs', 'candidate_history', 'job_pipeline', 'recruiter_report_data'],
   postActionSchemas: {
     list_candidates: {
       descriptionHe:
-        'כל המועמדים בעימוד, עם סינון לפי עיר/רדיוס/תחום/סטטוס/מלגזה/תאריך כניסה. טלפון מלא רק ל-contactCandidateIds שאבירן אישר.',
+        'כל המועמדים בעימוד, עם סינון לפי עיר/רדיוס/תחום/סטטוס/מלגזה/תאריך כניסה. city בלי radiusKm = רק תושבי העיר. טלפון מלא רק ל-contactCandidateIds שאבירן אישר.',
       example: { action: 'list_candidates', city: 'אשדוד', onlyNew: true, limit: 200, offset: 0 },
       jsonSchema: toDocSchema(listCandidatesSchema),
     },
@@ -164,6 +167,13 @@ export const MUSE_BRIDGE_CAPABILITIES = {
       descriptionHe: 'לכל משרה פתוחה: מי בתהליך, מי נשלח למעסיק, מי הושם ומי נדחה.',
       example: { action: 'job_pipeline', city: 'אשדוד' },
       jsonSchema: toDocSchema(jobPipelineSchema),
+    },
+    recruiter_report_data: {
+      descriptionHe: 'נתוני דוח מגייסים לפי עיר ותחום או jobIds: משרות, מי פנוי, מי בתהליך ולאן, ומשרות מומלצות לכל מועמד.',
+      required: ['action'],
+      atLeastOneScopeOf: ['city', 'domain', 'search', 'jobIds'],
+      example: { action: 'recruiter_report_data', city: 'אשדוד', domain: 'warehouse_logistics', limit: 500 },
+      jsonSchema: toDocSchema(recruiterReportSchema),
     },
     evaluate_candidate_matches: {
       descriptionHe:
@@ -246,10 +256,14 @@ export const museBridgePostBodySchema = z
     listJobsSchema,
     candidateHistorySchema,
     jobPipelineSchema,
+    recruiterReportSchema,
   ])
   .superRefine((val, ctx) => {
     const issue = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message })
     if ('onlyCity' in val && val.onlyCity === true && !val.city) issue('onlyCity', 'onlyCity=true requires city')
+    if (val.action === 'recruiter_report_data' && !(val.city || val.domain || val.search || val.jobIds?.length)) {
+      issue('city', 'recruiter_report_data requires city, domain, search or jobIds')
+    }
     if (val.action !== 'evaluate_candidate_matches') return
     const hasPoolFilter = Boolean(
       val.city || val.domain || val.search || (val.jobIds && val.jobIds.length > 0)
@@ -883,6 +897,7 @@ export async function runMuseBridgeSyncAction(
   if (payload.action === 'list_jobs') return listJobs(payload)
   if (payload.action === 'candidate_history') return candidateHistory(payload)
   if (payload.action === 'job_pipeline') return jobPipeline(payload)
+  if (payload.action === 'recruiter_report_data') return recruiterReportData(payload)
 
   // תאימות לאחור: כשמועבר candidateId בודד ללא פילטרים של מאגר
   const hasPoolScope = Boolean(

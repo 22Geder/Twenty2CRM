@@ -148,4 +148,17 @@ describe('Muse read-only actions', () => {
       .toEqual(['a-new:sent_to_employer', 'b-process:in_process'])
     expectNoLeak(res.raw)
   })
+
+  it('recruiter_report_data returns availability, process history and recommended jobs', async () => {
+    const res = await call({ action: 'recruiter_report_data', city: 'אשדוד', domain: 'warehouse_logistics' })
+    expect(res.status).toBe(200)
+    expect(res.body.summary).toMatchObject({ total: 3, available: 2, in_process: 1 })
+    expect(res.body.jobs[0]).toMatchObject({ jobId: 'job-1', openings: 3, pipeline: { active: 2 } })
+    const byId = Object.fromEntries(res.body.candidates.map((c: { candidateId: string }) => [c.candidateId, c]))
+    expect(byId['b-process']).toMatchObject({ availability: 'in_process', recommendedJobs: [] })
+    expect(byId['b-process'].processHistory[0]).toMatchObject({ type: 'in_process', jobId: 'job-1' })
+    expect(byId['c-fork'].recommendedJobs.map((j: { jobId: string }) => j.jobId)).toEqual(['job-1'])
+    expectNoLeak(res.raw)
+    expect((await call({ action: 'recruiter_report_data' })).status).toBe(400)
+  })
 })

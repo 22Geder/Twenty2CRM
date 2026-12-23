@@ -10,6 +10,8 @@ import {
   candidateFilterShape,
   contactShape,
   enteredRange,
+  evaluateMuseCandidatePoolMatches,
+  getPoolScan,
   loadScopedPositions,
   matchesForkliftFilter,
   onlyCityTarget,
@@ -497,5 +499,74 @@ export async function jobPipeline(request: z.infer<typeof jobPipelineSchema>) {
         candidates: entries,
       }
     }),
+  })
+}
+
+// ───── recruiter_report_data ─────
+
+export const recruiterReportSchema = z.object({
+  action: z.literal('recruiter_report_data'),
+  ...scopeShape,
+  radiusKm: z.number().int().min(1).max(50).optional().default(20),
+  ...pageShape,
+  sortBy: z.enum(['score', 'enteredAt']).optional().default('score'),
+  ...candidateFilterShape,
+  ...contactShape,
+  includeHired: z.boolean().optional().default(false),
+  refresh: z.boolean().optional(),
+})
+
+/** חבילת נתונים מוכנה לדוח/אקסל: משרות, מי פנוי, מי בתהליך ולאן, ומשרות מומלצות לכל מועמד. */
+export async function recruiterReportData(request: z.infer<typeof recruiterReportSchema>) {
+  const startedAt = Date.now()
+  const poolRequest = { ...request, includeInProcess: true, limit: request.limit ?? LIST_DEFAULT_LIMIT }
+  const pool = await evaluateMuseCandidatePoolMatches(poolRequest)
+  const { scan } = await getPoolScan({ ...poolRequest, refresh: false })
+
+  const availabilityOf = (status: string, unsubscribed: boolean) =>
+    unsubscribed ? 'do_not_contact' : status === 'placed' ? 'placed' : status === 'in_process' ? 'in_process' : 'available'
+  const summary = { total: scan.records.length, available: 0, in_process: 0, placed: 0, do_not_contact: 0 }
+  for (const record of scan.records) summary[availabilityOf(record.data.crmStatusCode, record.requestedUnsubscribe)] += 1
+
+  const jobIds = scan.openJobs.map(job => job.jobId)
+  const [{ histories }, pipelines, { positions }] = await Promise.all([
+    loadCandidateHistories(pool.candidates.map(c => c.candidateId)),
+    loadJobPipelines(jobIds, await employerScrubber()),
+    loadScopedPositions(request),
+  ])
+  const scrub = await employerScrubber()
+  const enrichedById = new Map(positions.map(position => [position.id, position]))
+
+  return ok(request.action, {
+    tookMs: Date.now() - startedAt,
+    snapshotGeneratedAt: pool.snapshotGeneratedAt,
+    offset: pool.offset,
+    limit: pool.limit,
+    returned: pool.returnedCandidates,
+    total: pool.totalMatchedCandidates,
+    hasMore: pool.hasMore,
+    nextOffset: pool.nextOffset,
+    privacyNoticeHe: pool.privacyNoticeHe,
+    summary,
+    excludedCounts: pool.excludedCounts,
+    totalOpenings: pool.totalOpenings,
+    jobs: scan.openJobs.map(job => {
+      const position = enrichedById.get(job.jobId)
+      return {
+        ...job,
+        requirements: position ? scrub(position.requirements) || null : null,
+        transportation: position ? scrub(position.transportation) || null : null,
+        workHours: position ? scrub(position.workHours) || null : null,
+        pipeline: summarizePipeline(pipelines.get(job.jobId) ?? []),
+      }
+    }),
+    candidates: pool.candidates.map(candidate => ({
+      ...candidate,
+      availability: availabilityOf(candidate.crmStatusCode, candidate.flags.requestedUnsubscribe),
+      processHistory: histories.get(candidate.candidateId) ?? [],
+      recommendedJobs: candidate.flags.requestedUnsubscribe
+        ? []
+        : candidate.matchingJobs.filter(job => !job.alreadySentToJob && !job.sameEmployerHistory),
+    })),
   })
 }

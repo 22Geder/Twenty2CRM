@@ -119,6 +119,7 @@ import { AdvancedMatchingView } from "@/components/advanced-matching-view"
 import { SmartAIMatching } from "@/components/smart-ai-matching"
 import { ErrorBoundary } from "@/components/error-boundary"
 import CandidateManualSummary from "@/components/candidate-manual-summary"
+import { CandidateStoryCard } from "@/components/candidate-story-card"
 import ScheduleInterviewModal from "@/components/schedule-interview-modal"
 
 export default function CandidateDetailsPage() {
@@ -1082,6 +1083,8 @@ export default function CandidateDetailsPage() {
         </CardContent>
       </Card>
 
+      <CandidateStoryCard candidate={candidate} />
+
       <div className="grid gap-6 lg:grid-cols-3">
         {/* Main Content */}
         <div className="lg:col-span-2 space-y-6">
@@ -1925,7 +1928,7 @@ export default function CandidateDetailsPage() {
       </div>
 
       {/* רשימת משרות מתאימות - לפי תגיות */}
-      <div className="mt-8">
+      <div className="mt-8" id="matching-positions">
         <ErrorBoundary componentName="רשימת משרות">
           <MatchingPositionsList candidateId={candidateId} candidateName={candidate?.name} candidatePhone={candidate?.phone || undefined} />
         </ErrorBoundary>

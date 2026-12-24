@@ -46,6 +46,14 @@ import {
 } from './muse-read-api'
 import { auditContactReveal, buildScrubber } from './muse-privacy'
 import {
+  closeJob,
+  closeJobSchema,
+  createJob,
+  createJobSchema,
+  updateJob,
+  updateJobSchema,
+} from './muse-job-write'
+import {
   STORY_BACKFILL_DEFAULT_LIMIT,
   STORY_BACKFILL_MAX_LIMIT,
   backfillCandidateStories,
@@ -163,6 +171,9 @@ export const MUSE_BRIDGE_CAPABILITIES = {
     'job_pipeline',
     'recruiter_report_data',
     'backfill_candidate_stories',
+    'create_job',
+    'update_job',
+    'close_job',
   ],
   readOnlyActions: ['evaluate_candidate_matches', 'list_candidates', 'list_jobs', 'candidate_history', 'job_pipeline', 'recruiter_report_data'],
   postActionSchemas: {
@@ -173,9 +184,27 @@ export const MUSE_BRIDGE_CAPABILITIES = {
       jsonSchema: toDocSchema(listCandidatesSchema),
     },
     list_jobs: {
-      descriptionHe: 'משרות פתוחות עם תקנים, שכר, דרישות, הסעות ומזהה מעסיק אנונימי (employerRef).',
+      descriptionHe: 'משרות פתוחות עם תקנים, שכר, דרישות והסעות. employerName/employerId פנימיים ל-Muse בלבד ואסור לפרסם אותם.',
       example: { action: 'list_jobs', city: 'אשדוד', domain: 'warehouse_logistics' },
       jsonSchema: toDocSchema(listJobsSchema),
+    },
+    create_job: {
+      descriptionHe: 'יצירת משרה (או מעסיק חדש עם employerName+employerEmail) רק עם approved=true ואישור אבירן. כפילות מעסיק+כותרת+עיר מחזירה את הקיימת בלי ליצור. נרשם יומן ביקורת.',
+      required: ['action', 'approved', 'title', 'city', 'employerId|employerName'],
+      example: { action: 'create_job', approved: true, employerId: '<employerId>', title: 'מחסנאי/ת', city: 'אשדוד', openings: 2, salaryRange: '48 ש"ח לשעה' },
+      jsonSchema: toDocSchema(createJobSchema),
+    },
+    update_job: {
+      descriptionHe: 'עדכון שדות משרה קיימת לפי jobId רק עם approved=true ואישור אבירן. לא מוחק ולא משנה סטטוס פעיל/סגור. נרשם יומן ביקורת before/after.',
+      required: ['action', 'approved', 'jobId'],
+      example: { action: 'update_job', approved: true, jobId: '<jobId>', openings: 3, salaryRange: '50 ש"ח לשעה' },
+      jsonSchema: toDocSchema(updateJobSchema),
+    },
+    close_job: {
+      descriptionHe: 'סגירת משרה לפי jobId רק עם approved=true ואישור אבירן: active=false ו-closedAt, בלי מחיקה. סגירה חוזרת בטוחה.',
+      required: ['action', 'approved', 'jobId'],
+      example: { action: 'close_job', approved: true, jobId: '<jobId>' },
+      jsonSchema: toDocSchema(closeJobSchema),
     },
     candidate_history: {
       descriptionHe: 'היסטוריית תהליכים לכל מועמד (משרה, תאריך, סטטוס) בלי שם מעסיק.',
@@ -286,6 +315,9 @@ export const museBridgePostBodySchema = z
     jobPipelineSchema,
     recruiterReportSchema,
     backfillCandidateStoriesSchema,
+    createJobSchema,
+    updateJobSchema,
+    closeJobSchema,
   ])
   .superRefine((val, ctx) => {
     const issue = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message })
@@ -669,6 +701,8 @@ export async function buildMuseBridgeSnapshotPayload(input: {
       title: cleanTitle,
       sanitizedTitle: cleanTitle,
       internalEmployerDoNotPublish: null,
+      // פנימי ל-Muse בלבד (bridge מאומת), אסור לפרסום חיצוני
+      employerName: pos.internalEmployerDoNotPublish,
     }
   })
 
@@ -713,6 +747,8 @@ export async function buildMuseBridgeSnapshotPayload(input: {
     openings: pos.openings,
     active: true as const,
     closedAt: null,
+    employerId: pos.employerId ?? null,
+    employerName: pos.employerName ?? null,
   }))
 
   const uncoveredSource =
@@ -792,6 +828,8 @@ export async function buildMuseBridgeSnapshotPayload(input: {
             priority: pos.priority,
             applicationsCount: pos.applicationsCount,
             hasRussianTranslation: pos.hasRussianTranslation,
+            employerId: pos.employerId ?? null,
+            employerName: pos.employerName ?? null,
           })),
         }
       : {}),
@@ -922,6 +960,9 @@ export async function runMuseBridgeSyncAction(
     }
   }
 
+  if (payload.action === 'create_job') return createJob(payload)
+  if (payload.action === 'update_job') return updateJob(payload)
+  if (payload.action === 'close_job') return closeJob(payload)
   if (payload.action === 'list_candidates') return listCandidates(payload)
   if (payload.action === 'list_jobs') return listJobs(payload)
   if (payload.action === 'candidate_history') return candidateHistory(payload)

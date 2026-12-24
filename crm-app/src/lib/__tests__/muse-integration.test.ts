@@ -311,6 +311,8 @@ describe('/api/muse/bridge security, privacy, and campaign sync', () => {
         openings: 4,
         active: true,
         closedAt: null,
+        employerId: null,
+        employerName: SECRET_CLIENT_BRAND,
       },
     ])
     expect(payload.clusters[0]).toMatchObject({
@@ -348,7 +350,9 @@ describe('/api/muse/bridge security, privacy, and campaign sync', () => {
     expect(payload.snapshot.alignment.topUncoveredCrmClusters).toHaveLength(1)
     expect(payload.activePositions).toHaveLength(1)
 
-    expect(serialized).not.toContain('סלע לוגיסטיקה')
+    // שם המעסיק מופיע רק בשדה הפנימי employerName של activeJobs, לא בכותרות/תיאורים
+    expect(payload.activeJobs[0].title).not.toContain('סלע לוגיסטיקה')
+    expect(payload.activePositions[0].title).not.toContain('סלע לוגיסטיקה')
     expect(serialized).not.toContain(PRIVATE_CANDIDATE_NAME)
     expect(serialized).not.toContain('cand-secret-1')
     expect(serialized).not.toContain('INTERNAL_SECRET_GRAPH_ERROR_DO_NOT_LEAK')

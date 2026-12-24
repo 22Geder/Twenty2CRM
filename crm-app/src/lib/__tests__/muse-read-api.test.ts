@@ -149,14 +149,18 @@ describe('Muse read-only actions', () => {
     expect(res.body.fullName).toContain('כהן-ישראלי')
   })
 
-  it('list_jobs returns openings, salary, requirements and shuttles without client names', async () => {
+  it('list_jobs returns openings, salary, requirements, shuttles and internal employer identity', async () => {
     const res = await call({ action: 'list_jobs', city: 'אשדוד' })
     expect(res.body.jobs[0]).toMatchObject({
       jobId: 'job-1', openings: 3, salaryRange: '48 ש"ח', shuttleCities: ['אשקלון'], transportation: 'הסעות מאשקלון',
       requirements: 'ניסיון במחסן\nרישיון מלגזה יתרון',
     })
     expect(res.body.jobs[0].employerRef).toMatch(/^emp_[a-f0-9]{10}$/)
-    expectNoLeak(res.raw)
+    // employerName/employerId פנימיים ל-Muse בלבד; שאר הטקסט עדיין מנוקה משם מעסיק/טלפון/מייל
+    expect(res.body.jobs[0]).toMatchObject({ employerId: 'emp-sela', employerName: BRAND })
+    expect(res.body.jobs[0].title).not.toContain('סלע')
+    expect(res.body.jobs[0].description).not.toContain('052-9999999')
+    expect(res.raw).not.toContain('@sela')
   })
 
   it('candidate_history lists events with anonymous employer only', async () => {

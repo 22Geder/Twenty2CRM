@@ -775,7 +775,8 @@ export interface RawCrmPositionInput {
   active: boolean
   closedAt?: Date | string | null
   updatedAt?: Date | string | null
-  employer?: { name: string } | null
+  employerId?: string | null
+  employer?: { id?: string; name: string } | null
   department?: { name: string } | null
   tags?: Array<{ name: string }> | null
   _count?: { applications?: number } | null
@@ -816,6 +817,8 @@ export interface EnrichedCrmPosition {
   applicationsCount: number
   hasRussianTranslation: boolean
   internalEmployerDoNotPublish: string | null
+  // פנימי ל-Muse בלבד (bridge מאומת), אסור לפרסום חיצוני
+  employerId?: string | null
   searchFields: PositionSearchFields
 }
 
@@ -1345,6 +1348,7 @@ export function enrichCrmPosition(
     applicationsCount: Number(pos._count?.applications || 0),
     hasRussianTranslation: Boolean(pos.ruTitle?.trim() || pos.ruDescription?.trim()),
     internalEmployerDoNotPublish: employerName,
+    employerId: pos.employerId ?? pos.employer?.id ?? null,
     searchFields,
   }
 }
@@ -2000,7 +2004,7 @@ export async function loadActiveEnrichedCrmPositions(
         closedAt: null,
       },
       include: {
-        employer: { select: { name: true } },
+        employer: { select: { id: true, name: true } },
         department: { select: { name: true } },
         tags: { select: { name: true } },
         _count: { select: { applications: true } },

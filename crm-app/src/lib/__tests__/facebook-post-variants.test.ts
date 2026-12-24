@@ -44,14 +44,17 @@ describe("buildJobPostVariant", () => {
     expect(bodies.size).toBeGreaterThanOrEqual(3)
   })
 
-  it("3 פורמטים לקשר: טלפון / וואטסאפ בלי מספר / קישור", () => {
+  it("4 פורמטים לקשר: טלפון / וואטסאפ בלי מספר / קישור / תגובות", () => {
     const phone = buildJobPostVariant(position, v(0, 0, 0))
     const noNumber = buildJobPostVariant(position, v(0, 0, 1))
     const link = buildJobPostVariant(position, v(0, 0, 2))
+    const comments = buildJobPostVariant(position, v(0, 0, 3))
     expect(phone).toContain("0507358667")
     expect(noNumber).toContain("וואטסאפ")
     expect(noNumber).not.toMatch(/0507358667|wa\.me/)
     expect(link).toContain("https://wa.me/972507358667")
+    expect(comments).toContain("כתבו בתגובות ואחזור אליכם")
+    expect(comments).not.toMatch(/0507358667|wa\.me/)
   })
 
   it("וריאציות שונות של אותה משרה שונות מספיק כדי לא להיות 'אותו טקסט'", () => {

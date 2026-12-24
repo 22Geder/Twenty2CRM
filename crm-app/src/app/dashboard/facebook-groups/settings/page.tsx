@@ -124,8 +124,8 @@ export default function FacebookSettingsPage() {
         <CardContent className="space-y-5">
           <div className="flex items-center justify-between rounded-xl border border-slate-200 p-4">
             <div>
-              <p className="font-semibold text-[var(--text-strong)]">מודול פעיל</p>
-              <p className="text-sm text-[var(--text-muted)]">מתג חירום - כיבוי עוצר את כל הפרסום המתוזמן מיידית</p>
+              <p className="font-semibold text-[var(--text-strong)]">פרסום אוטומטי (מודול פעיל)</p>
+              <p className="text-sm text-[var(--text-muted)]">כבוי = פרסום ידני בלבד דרך &quot;לוח צוות&quot;. הדלקה מפעילה שוב פרסום אוטומטי מהחשבון המחובר.</p>
             </div>
             <Switch checked={settings.active} onCheckedChange={(checked) => update({ active: checked })} />
           </div>

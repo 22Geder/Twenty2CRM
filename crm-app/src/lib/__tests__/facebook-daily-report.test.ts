@@ -19,4 +19,17 @@ describe("buildDailyReport", () => {
     expect(text).toContain("דרושים לוד")
     expect(text).toMatch(/עצירה עד .*25/)
   })
+
+  it("פרסום ידני: שורה לכל עובד עם תגובות ופניות", () => {
+    const team = [
+      { workerName: "דור", status: "PUBLISHED", comments: 2, inquiries: 1, suitable: 1 },
+      { workerName: "דור", status: "PLANNED", comments: null, inquiries: null, suitable: null },
+      { workerName: "ליאל", status: "ACCOUNT_BLOCKED", comments: null, inquiries: null, suitable: null },
+    ]
+    const { text } = buildDailyReport([], { date: new Date("2026-12-24T18:00:00Z"), stoppedUntil: null, dailyLimit: 12, manualOnly: true, team })
+    expect(text).toContain("פרסום ידני בלבד")
+    expect(text).toContain("דור: פורסמו 1/2 | נמחקו 0 | תגובות 2 | פניות 1 | מתאימים 1")
+    expect(text).toContain("ליאל: פורסמו 0/1")
+    expect(text).toContain("נחסם בפייסבוק")
+  })
 })

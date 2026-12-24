@@ -8,6 +8,7 @@ import { AutopilotBanner } from "@/components/facebook/autopilot-banner"
 
 const TABS = [
   { href: "/dashboard/facebook-groups", label: "סקירה", exact: true },
+  { href: "/dashboard/facebook-groups/team", label: "לוח צוות" },
   { href: "/dashboard/facebook-groups/board", label: "לוח פרסום" },
   { href: "/dashboard/facebook-groups/posts/new", label: "פוסט חדש" },
   { href: "/dashboard/facebook-groups/groups", label: "קבוצות" },

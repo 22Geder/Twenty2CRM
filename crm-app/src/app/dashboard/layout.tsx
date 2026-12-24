@@ -5,6 +5,11 @@ import { TopNavbar } from "@/components/top-navbar"
 import { Sidebar } from "@/components/sidebar"
 import { AvigdorAiPanel } from "@/components/avigdor-ai-panel"
 
+// פאנל אביגדור מוסתר מהממשק לכל המשתמשים לפי בקשת אבירן (24.12.2026):
+// העבודה עם ה־AI נעשית מול Muse, כולל העלאת קורות חיים.
+// הקוד והנתונים של אביגדור נשמרים במלואם; להחזרת הפאנל שנו ל־true.
+const SHOW_AVGIDOR_PANEL = false
+
 export default async function DashboardLayout({
   children,
 }: {
@@ -34,8 +39,8 @@ export default async function DashboardLayout({
         </main>
       </div>
 
-      {/* פאנל AI פנימי - אביגדור, זמין מכל עמוד */}
-      <AvigdorAiPanel />
+      {/* פאנל AI פנימי - אביגדור, מוסתר לפי SHOW_AVGIDOR_PANEL */}
+      {SHOW_AVGIDOR_PANEL && <AvigdorAiPanel />}
     </div>
   )
 }

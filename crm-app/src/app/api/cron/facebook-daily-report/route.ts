@@ -6,6 +6,7 @@ import { loadPublishHistory, sendFacebookEmail, notifyFacebookAdmins } from "@/l
 import { blockState } from "@/lib/facebook-policy"
 import { buildAccountContext, accountDailyLimit } from "@/lib/facebook-accounts"
 import { startOfIsraelDay } from "@/lib/israel-time"
+import { listTeamTasks, teamDay } from "@/lib/facebook-team"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -26,8 +27,10 @@ export async function GET(request: NextRequest) {
 
   try {
     const now = new Date()
-    const settings = await prisma.facebookModuleSettings.findFirst({ select: { dailyPublishLimit: true } })
+    const settings = await prisma.facebookModuleSettings.findFirst({ select: { dailyPublishLimit: true, active: true } })
     const accounts = await prisma.facebookAccount.findMany({ orderBy: { createdAt: "asc" } })
+    const teamTasks = await listTeamTasks(teamDay(now))
+    const team = teamTasks.map((t) => ({ workerName: t.workerName, status: t.status, comments: t.comments, inquiries: t.inquiries, suitable: t.suitable }))
     let sent = 0
     for (const account of accounts) {
       const context = buildAccountContext(accounts, account.id)
@@ -40,7 +43,7 @@ export async function GET(request: NextRequest) {
       const state = blockState(await loadPublishHistory(account.id, now), now, accountDailyLimit(context, settings?.dailyPublishLimit))
       // חשבון משני בלי פעילות ובלי עצירה - לא שולחים עליו דוח
       if (rows.length === 0 && !state.stoppedUntil && !context.isPrimary) continue
-      const report = buildDailyReport(rows, { date: now, ...state })
+      const report = buildDailyReport(rows, { date: now, ...state, manualOnly: settings?.active === false, ...(context.isPrimary ? { team } : {}) })
       if (await sendFacebookEmail(report.subject, report.text)) sent++
       await notifyFacebookAdmins(report.subject, report.text.slice(0, 1500))
     }

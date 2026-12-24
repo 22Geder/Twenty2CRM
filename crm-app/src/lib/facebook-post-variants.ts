@@ -1,4 +1,4 @@
-// נוסחים שונים לאותה משרה (כלל 23.12.2026): 5 כותרות, 3 גופים, 3 צורות קשר וסדר שורות אקראי.
+// נוסחים שונים לאותה משרה (כלל 23.12.2026): 5 כותרות, 3 גופים, 4 צורות קשר וסדר שורות אקראי.
 // בלי שם מעסיק (רק 22JOBS, תחום ועיר) ובלי מילים שמסמנות ספאם. טהור.
 
 import { detectIsraeliCityInText } from "./facebook-city-match"
@@ -7,7 +7,7 @@ import { descriptionLines, stripPersonalContacts, withoutEmployer, RECRUITER_PHO
 
 export const TITLE_VARIANTS = 5
 export const BODY_VARIANTS = 3
-export const CONTACT_VARIANTS = 3
+export const CONTACT_VARIANTS = 4
 
 export type PostVariant = { title: number; body: number; contact: number; shuffle: number }
 
@@ -57,8 +57,9 @@ export function cleanJobTitle(position: Pick<JobPostSourceFields, "title" | "loc
 
 const CONTACT_LINES = [
   `📲 לפרטים התקשרו או שלחו הודעה: ${RECRUITER_PHONE}`,
-  `לפרטים בוואטסאפ – כתבו בתגובה "מעוניין" ונחזור אליכם`,
+  "לפרטים בוואטסאפ – השאירו תגובה ונשלח הודעה",
   `לפרטים ולהגשה: ${RECRUITER_WHATSAPP_URL}`,
+  "כתבו בתגובות ואחזור אליכם",
 ]
 
 export function buildJobPostVariant(position: JobPostSourceFields, v: PostVariant): string {

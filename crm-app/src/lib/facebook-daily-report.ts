@@ -4,10 +4,27 @@ import { isAccountBlockError } from "./facebook-policy"
 
 export type ReportRow = { status: string; errorMessage: string | null; createdAt: Date; group: { name: string }; post: { label: string | null } }
 
+export type TeamReportRow = { workerName: string; status: string; comments: number | null; inquiries: number | null; suitable: number | null }
+
+/** שורה לכל עובד: מתוכנן, פורסם, נמחק/נחסם, תגובות, פניות ומתאימים */
+function teamSection(rows: TeamReportRow[]): string {
+  const byWorker = new Map<string, TeamReportRow[]>()
+  for (const r of rows) byWorker.set(r.workerName, [...(byWorker.get(r.workerName) ?? []), r])
+  const sum = (list: TeamReportRow[], key: "comments" | "inquiries" | "suitable") => list.reduce((n, r) => n + (r[key] ?? 0), 0)
+  const count = (list: TeamReportRow[], statuses: string[]) => list.filter((r) => statuses.includes(r.status)).length
+  return `\nצוות (פרסום ידני):\n${[...byWorker.entries()]
+    .map(([name, list]) => {
+      const published = count(list, ["PUBLISHED", "POST_REMOVED", "GROUP_BLOCKED"])
+      const blocked = count(list, ["ACCOUNT_BLOCKED"]) ? " | נחסם בפייסבוק" : ""
+      return `• ${name}: פורסמו ${published}/${list.length} | נמחקו ${count(list, ["POST_REMOVED"])} | תגובות ${sum(list, "comments")} | פניות ${sum(list, "inquiries")} | מתאימים ${sum(list, "suitable")}${blocked}`
+    })
+    .join("\n")}`
+}
+
 const dateFmt = new Intl.DateTimeFormat("he-IL", { timeZone: "Asia/Jerusalem", day: "numeric", month: "numeric", year: "numeric" })
 const timeFmt = new Intl.DateTimeFormat("he-IL", { timeZone: "Asia/Jerusalem", hour: "2-digit", minute: "2-digit" })
 
-export function buildDailyReport(rows: ReportRow[], state: { date: Date; stoppedUntil: Date | null; dailyLimit: number }) {
+export function buildDailyReport(rows: ReportRow[], state: { date: Date; stoppedUntil: Date | null; dailyLimit: number; manualOnly?: boolean; team?: TeamReportRow[] }) {
   const published = rows.filter((r) => r.status === "SUCCESS")
   const removed = rows.filter((r) => r.errorMessage === "GROUP_REMOVED")
   const blocked = rows.filter((r) => isAccountBlockError(r.errorMessage) || r.errorMessage === "GROUP_BLOCKED" || r.errorMessage === "GROUP_BANNED")
@@ -15,9 +32,11 @@ export function buildDailyReport(rows: ReportRow[], state: { date: Date; stopped
   const line = (r: ReportRow) => `• ${timeFmt.format(r.createdAt)} | ${r.post.label || "פוסט"} | ${r.group.name}`
   const section = (title: string, list: ReportRow[]) => (list.length ? `\n${title}:\n${list.map(line).join("\n")}` : "")
 
-  const status = state.stoppedUntil
-    ? `מצב: עצירה עד ${dateFmt.format(state.stoppedUntil)} ${timeFmt.format(state.stoppedUntil)} (אחרי חסימה)`
-    : `מצב: פעיל, עד ${state.dailyLimit} פוסטים ביום`
+  const status = state.manualOnly
+    ? "מצב: פרסום ידני בלבד (האוטומטי כבוי)"
+    : state.stoppedUntil
+      ? `מצב: עצירה עד ${dateFmt.format(state.stoppedUntil)} ${timeFmt.format(state.stoppedUntil)} (אחרי חסימה)`
+      : `מצב: פעיל, עד ${state.dailyLimit} פוסטים ביום`
 
   const day = dateFmt.format(state.date)
   const text = [
@@ -29,6 +48,7 @@ export function buildDailyReport(rows: ReportRow[], state: { date: Date; stopped
     section("נמחקו", removed),
     section("חסימות", blocked),
     section("כשלים", failed),
+    state.team?.length ? teamSection(state.team) : "",
   ]
     .filter(Boolean)
     .join("\n")

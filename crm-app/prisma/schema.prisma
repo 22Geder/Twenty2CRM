@@ -883,3 +883,33 @@ model EmployeeCard {
   @@index([onboardingStatus])
   @@index([form101Status])
 }
+
+// לוח חלוקה יומי לפרסום ידני בקבוצות (facebook-team-plan.ts): כל שורה = פוסט אחד של עובד אחד.
+model FacebookTeamTask {
+  id            String    @id @default(uuid())
+  day           String // YYYY-MM-DD לפי שעון ישראל
+  slotAt        DateTime
+  workerId      String
+  groupKey      String // מזהה הקבוצה בפייסבוק - משותף לכל החשבונות
+  groupName     String
+  groupUrl      String
+  positionId    String
+  positionTitle String
+  city          String?
+  content       String    @db.Text
+  variant       String
+  imageTemplate String?
+  contactType   String
+  status        String    @default("PLANNED") // PLANNED, PUBLISHED, SKIPPED, NOT_MEMBER, POST_REMOVED, GROUP_BLOCKED, GROUP_BANNED, ACCOUNT_BLOCKED
+  publishedAt   DateTime?
+  postUrl       String?
+  comments      Int?
+  inquiries     Int?
+  suitable      Int?
+  note          String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([day, workerId])
+  @@index([slotAt])
+}

@@ -36,7 +36,7 @@ export async function findDuplicatePosition(employerId: string, title: string, l
 }
 
 // שימוש חוזר בתגית קיימת (ללא רגישות לאותיות), אחרת יצירה כמו בסקריפטי add-*.js
-async function ensureTagId(name: string): Promise<string | null> {
+export async function ensureTagId(name: string): Promise<string | null> {
   const clean = cleanTagName(name)
   if (!clean) return null
   const find = () => prisma.tag.findFirst({

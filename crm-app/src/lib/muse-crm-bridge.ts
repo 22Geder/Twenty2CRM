@@ -197,14 +197,14 @@ export const MUSE_BRIDGE_CAPABILITIES = {
       jsonSchema: toDocSchema(listCandidatesSchema),
     },
     list_jobs: {
-      descriptionHe: 'משרות פתוחות עם תקנים, שכר, דרישות והסעות. employerName/employerId פנימיים ל-Muse בלבד ואסור לפרסם אותם.',
+      descriptionHe: 'משרות פתוחות עם תקנים, שכר, דרישות, הסעות ו-tags. employerName/employerId פנימיים ל-Muse בלבד ואסור לפרסם אותם.',
       example: { action: 'list_jobs', city: 'אשדוד', domain: 'warehouse_logistics' },
       jsonSchema: toDocSchema(listJobsSchema),
     },
     create_job: {
-      descriptionHe: 'יצירת משרה (או מעסיק חדש עם employerName+employerEmail) רק עם approved=true ואישור אבירן. כפילות מעסיק+כותרת+עיר מחזירה את הקיימת בלי ליצור. נרשם יומן ביקורת.',
+      descriptionHe: 'יצירת משרה (או מעסיק חדש עם employerName+employerEmail) רק עם approved=true ואישור אבירן. tags[] נשמר דרך מנגנון התגיות הקיים (mergeAutoTags, בלי כפילות). כפילות מעסיק+כותרת+עיר מחזירה את הקיימת בלי ליצור. נרשם יומן ביקורת.',
       required: ['action', 'approved', 'title', 'city', 'employerId|employerName'],
-      example: { action: 'create_job', approved: true, employerId: '<employerId>', title: 'מחסנאי/ת', city: 'אשדוד', openings: 2, salaryRange: '48 ש"ח לשעה' },
+      example: { action: 'create_job', approved: true, employerId: '<employerId>', title: 'מחסנאי/ת', city: 'אשדוד', openings: 2, salaryRange: '48 ש"ח לשעה', tags: ['מחסן', 'מלגזה'] },
       jsonSchema: toDocSchema(createJobSchema),
     },
     create_candidate: {
@@ -214,9 +214,9 @@ export const MUSE_BRIDGE_CAPABILITIES = {
       jsonSchema: toDocSchema(createCandidateSchema),
     },
     update_job: {
-      descriptionHe: 'עדכון שדות משרה קיימת לפי jobId רק עם approved=true ואישור אבירן. לא מוחק ולא משנה סטטוס פעיל/סגור. נרשם יומן ביקורת before/after.',
+      descriptionHe: 'עדכון שדות משרה קיימת לפי jobId רק עם approved=true ואישור אבירן. tags[] מתמזג לתגיות הקיימות בלי כפילות ובלי הסרה. לא מוחק ולא משנה סטטוס פעיל/סגור. נרשם יומן ביקורת before/after.',
       required: ['action', 'approved', 'jobId'],
-      example: { action: 'update_job', approved: true, jobId: '<jobId>', openings: 3, salaryRange: '50 ש"ח לשעה' },
+      example: { action: 'update_job', approved: true, jobId: '<jobId>', openings: 3, salaryRange: '50 ש"ח לשעה', tags: ['מחסן'] },
       jsonSchema: toDocSchema(updateJobSchema),
     },
     close_job: {

@@ -3,6 +3,8 @@
 // שם/מזהה מעסיק הם פנימיים ל-Muse בלבד ואסור לפרסם אותם החוצה.
 import { z } from 'zod'
 import { prisma } from './prisma'
+import { ensureTagId } from './job-position-save'
+import { buildPositionKeywords, cleanTagName, mergeAutoTags } from './job-text-extractors'
 
 const text = (max: number) => z.string().trim().max(max).nullable().optional()
 const requiredText = (max: number) => z.string().trim().min(2).max(max)
@@ -20,6 +22,8 @@ const jobFieldsShape = {
   employmentType: text(100),
   contactName: text(150),
   contactEmail: z.string().trim().email().max(200).nullable().optional(),
+  // תגיות מתמזגות לקיימות דרך mergeAutoTags/ensureTagId: בלי כפילות ובלי הסרה.
+  tags: z.array(z.string().trim().min(2).max(50)).max(30).optional(),
 }
 
 export const createJobSchema = z.object({
@@ -63,6 +67,7 @@ const JOB_SELECT = {
   workHours: true, benefits: true, transportation: true,
   createdAt: true, updatedAt: true, closedAt: true,
   employer: { select: { id: true, name: true } },
+  tags: { select: { name: true } },
 } as const
 
 type JobRow = {
@@ -73,6 +78,7 @@ type JobRow = {
   benefits: string | null; transportation: string | null
   createdAt: Date; updatedAt: Date; closedAt: Date | null
   employer?: { id: string; name: string } | null
+  tags?: Array<{ name: string }>
 }
 
 export function normalizeJobKey(value: string | null | undefined): string {
@@ -93,9 +99,10 @@ export function isSameJob(
 }
 
 function jobView(job: JobRow) {
-  const { employer, ...rest } = job
+  const { employer, tags, ...rest } = job
   return {
     ...rest,
+    tags: (tags ?? []).map((tag) => tag.name).sort((a, b) => a.localeCompare(b, 'he')),
     jobId: job.id,
     city: job.location,
     employerId: job.employerId,
@@ -134,6 +141,33 @@ type JobWriteData = {
   priority?: number; workHours?: string | null; benefits?: string | null
   transportation?: string | null; employmentType?: string | null
   contactName?: string | null; contactEmail?: string | null
+  keywords?: string
+  tags?: { connect: Array<{ id: string }> }
+}
+
+// שימוש חוזר במנגנון התגיות הקיים: mergeAutoTags מנקה/ממזג כפילויות ומוסיף
+// מעסיק/עיר/סוג העסקה, ensureTagId ממחזר תגית קיימת או יוצר חדשה (POSITION).
+// מחזיר null אם תגית שנדרשה במפורש לא נשמרה, כדי לא לדווח הצלחה חלקית.
+async function resolveTagConnect(
+  requestedTags: string[],
+  tagNames: string[],
+  existingTagNames: string[] = []
+): Promise<{ connect: Array<{ id: string }> } | null> {
+  const existingKeys = new Set(existingTagNames.map((name) => cleanTagName(name).toLowerCase()))
+  const ids = new Set<string>()
+  const resolvedKeys = new Set(existingKeys)
+  for (const name of tagNames) {
+    const key = cleanTagName(name).toLowerCase()
+    if (!key || existingKeys.has(key)) continue
+    const id = await ensureTagId(name)
+    if (id) {
+      ids.add(id)
+      resolvedKeys.add(key)
+    }
+  }
+  const requestedKeys = [...new Set(requestedTags.map((name) => cleanTagName(name).toLowerCase()).filter(Boolean))]
+  if (requestedKeys.some((key) => !resolvedKeys.has(key))) return null
+  return ids.size > 0 ? { connect: [...ids].map((id) => ({ id })) } : { connect: [] }
 }
 
 function fieldsToData(input: CreateJobRequest | UpdateJobRequest): JobWriteData {
@@ -209,6 +243,17 @@ export async function createJob(input: CreateJobRequest, actor: string = 'aviran
     }
   }
 
+  const tagNames = mergeAutoTags({
+    tags: input.tags ?? [],
+    employerName: employer.name,
+    location,
+    employmentType: input.employmentType,
+    max: Math.max(15, (input.tags?.length ?? 0) + 3),
+  })
+  const tagConnect = await resolveTagConnect(input.tags ?? [], tagNames)
+  if (!tagConnect) return fail(input.action, 500, 'TAG_SAVE_FAILED')
+  const keywords = buildPositionKeywords({ title: input.title, tags: tagNames, location })
+
   const data = {
     ...fieldsToData(input),
     title: input.title,
@@ -216,11 +261,13 @@ export async function createJob(input: CreateJobRequest, actor: string = 'aviran
     employerId: employer.id,
     active: input.active,
     closedAt: input.active ? null : new Date(),
+    ...(keywords.length > 0 ? { keywords: JSON.stringify(keywords) } : {}),
+    ...(tagConnect.connect.length > 0 ? { tags: tagConnect } : {}),
   }
   const job = await prisma.$transaction(async (tx) => {
     const created = await tx.position.create({ data, select: JOB_SELECT }) as JobRow
     await audit(tx, input.action, actor, created.id, employer.id, null, jobView(created),
-      { employerCreated: resolved.created })
+      { employerCreated: resolved.created, tags: tagNames })
     return created
   })
   return {
@@ -232,7 +279,8 @@ export async function createJob(input: CreateJobRequest, actor: string = 'aviran
 
 export async function updateJob(input: UpdateJobRequest, actor: string = 'aviran') {
   const data = fieldsToData(input)
-  if (Object.keys(data).length === 0) return fail(input.action, 400, 'NO_FIELDS_TO_UPDATE')
+  const hasTags = (input.tags?.length ?? 0) > 0
+  if (Object.keys(data).length === 0 && !hasTags) return fail(input.action, 400, 'NO_FIELDS_TO_UPDATE')
   const before = await prisma.position.findUnique({ where: { id: input.jobId }, select: JOB_SELECT }) as JobRow | null
   if (!before) return fail(input.action, 404, 'JOB_NOT_FOUND')
 
@@ -248,9 +296,28 @@ export async function updateJob(input: UpdateJobRequest, actor: string = 'aviran
     if (duplicate) return { ...fail(input.action, 409, 'DUPLICATE_JOB'), duplicateJobId: duplicate.id }
   }
 
+  let tagNames: string[] = []
+  if (hasTags) {
+    tagNames = mergeAutoTags({
+      tags: input.tags ?? [],
+      employerName: before.employer?.name,
+      location: nextLocation,
+      employmentType: data.employmentType ?? before.employmentType,
+      max: Math.max(15, (input.tags?.length ?? 0) + 3),
+    })
+    const existingTagNames = (before.tags ?? []).map((tag) => tag.name)
+    const tagConnect = await resolveTagConnect(input.tags ?? [], tagNames, existingTagNames)
+    if (!tagConnect) return fail(input.action, 500, 'TAG_SAVE_FAILED')
+    if (tagConnect.connect.length > 0) data.tags = tagConnect
+    const allTagNames = [...new Set([...tagNames, ...existingTagNames])]
+    const keywords = buildPositionKeywords({ title: nextTitle, tags: allTagNames, location: nextLocation })
+    if (keywords.length > 0) data.keywords = JSON.stringify(keywords)
+  }
+
   const job = await prisma.$transaction(async (tx) => {
     const updated = await tx.position.update({ where: { id: input.jobId }, data, select: JOB_SELECT }) as JobRow
-    await audit(tx, input.action, actor, updated.id, updated.employerId, jobView(before), jobView(updated))
+    await audit(tx, input.action, actor, updated.id, updated.employerId, jobView(before), jobView(updated),
+      hasTags ? { tags: tagNames } : {})
     return updated
   })
   return { ok: true as const, httpStatus: 200, action: input.action, updated: true, job: jobView(job), before: jobView(before) }

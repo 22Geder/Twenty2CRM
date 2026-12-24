@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   prisma: {
     employer: { findUnique: vi.fn(), findMany: vi.fn(), create: vi.fn() },
     position: { findMany: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
+    tag: { findFirst: vi.fn(), create: vi.fn() },
     activityLog: { create: vi.fn() },
     $transaction: vi.fn(),
   },
@@ -23,6 +24,7 @@ const jobRow = (overrides: Record<string, unknown> = {}) => ({
   benefits: null, transportation: null,
   createdAt: new Date('2026-12-01'), updatedAt: new Date('2026-12-02'), closedAt: null,
   employer: { id: 'emp-1', name: employer.name },
+  tags: [],
   ...overrides,
 })
 
@@ -33,6 +35,8 @@ beforeEach(() => {
   mocks.prisma.employer.findUnique.mockResolvedValue(employer)
   mocks.prisma.employer.findMany.mockResolvedValue([])
   mocks.prisma.position.findMany.mockResolvedValue([])
+  mocks.prisma.tag.findFirst.mockResolvedValue(null)
+  mocks.prisma.tag.create.mockImplementation(async ({ data }: { data: { name: string } }) => ({ id: `tag-${data.name}` }))
 })
 
 describe('muse job write schemas', () => {
@@ -48,6 +52,16 @@ describe('muse job write schemas', () => {
     expect(createJobSchema.safeParse({ ...base, openings: 0 }).success).toBe(false)
     expect(createJobSchema.safeParse({ ...base, openings: 2.5 }).success).toBe(false)
     expect(createJobSchema.safeParse({ ...base, title: 'א' }).success).toBe(false)
+  })
+
+  it('validates tags[] on create/update and still requires approved', () => {
+    const base = { action: 'create_job', approved: true, title: 'מחסנאי', city: 'אשדוד', employerId: 'emp-1' }
+    expect(createJobSchema.safeParse({ ...base, tags: ['מחסן', 'מלגזה'] }).success).toBe(true)
+    expect(createJobSchema.safeParse({ ...base, tags: 'מחסן' }).success).toBe(false)
+    expect(createJobSchema.safeParse({ ...base, tags: ['א'] }).success).toBe(false)
+    expect(createJobSchema.safeParse({ ...base, tags: Array.from({ length: 31 }, (_, i) => `תג${i}`) }).success).toBe(false)
+    expect(updateJobSchema.safeParse({ action: 'update_job', jobId: 'job-1', tags: ['מחסן'] }).success).toBe(false)
+    expect(updateJobSchema.safeParse({ action: 'update_job', approved: true, jobId: 'job-1', tags: ['מחסן'] }).success).toBe(true)
   })
 
   it('normalizes titles/cities for dedupe', () => {
@@ -81,6 +95,27 @@ describe('create_job', () => {
     const audit = mocks.prisma.activityLog.create.mock.calls[0][0]
     expect(audit.data.type).toBe('MUSE_CREATE_JOB')
     expect(JSON.parse(audit.data.metadata)).toMatchObject({ approved: true, jobId: 'job-2', before: null })
+  })
+
+  it('creates with deduped tags plus auto tags via existing tag mechanism', async () => {
+    mocks.prisma.position.create.mockResolvedValue(jobRow({
+      id: 'job-tags',
+      tags: [{ name: 'מחסן' }, { name: 'מלגזה' }, { name: employer.name }, { name: 'אשדוד' }, { name: 'משרה מלאה' }],
+    }))
+    const res = await createJob(createJobSchema.parse({
+      action: 'create_job', approved: true, employerId: 'emp-1', title: 'מחסנאי/ת', city: 'אשדוד',
+      employmentType: 'משרה מלאה', tags: ['מחסן', 'מחסן', 'מלגזה'],
+    }))
+    expect(res).toMatchObject({ ok: true, created: true })
+    if (!('job' in res)) throw new Error('expected job')
+    expect(res.job.tags).toEqual(expect.arrayContaining(['מחסן', 'מלגזה', 'אשדוד', 'משרה מלאה']))
+    const data = mocks.prisma.position.create.mock.calls[0][0].data
+    expect(data.tags.connect).toHaveLength(5)
+    expect(new Set(data.tags.connect.map((t: { id: string }) => t.id)).size).toBe(5)
+    expect(JSON.parse(data.keywords)).toEqual(expect.arrayContaining(['מחסן', 'מלגזה']))
+    const meta = JSON.parse(mocks.prisma.activityLog.create.mock.calls[0][0].data.metadata)
+    expect(meta.tags).toEqual(['מחסן', 'מלגזה', employer.name, 'אשדוד', 'משרה מלאה'])
+    expect(meta.after.tags).toEqual(expect.arrayContaining(['מחסן', 'מלגזה']))
   })
 
   it('creates a new employer only with name+email', async () => {
@@ -130,8 +165,39 @@ describe('update_job / close_job', () => {
     expect(meta.after.openings).toBe(7)
   })
 
+  it('updates only tags, merging without duplicates or removal, and audits', async () => {
+    mocks.prisma.position.findUnique.mockResolvedValue(jobRow({ tags: [{ name: 'מחסן' }] }))
+    // תגית קיימת במערכת ממוחזרת, לא נוצרת מחדש
+    mocks.prisma.tag.findFirst.mockImplementation(async ({ where }: any) =>
+      where.name.equals === 'ייצור' ? { id: 'tag-existing-yitzur' } : null)
+    mocks.prisma.position.update.mockResolvedValue(jobRow({
+      tags: [{ name: 'מחסן' }, { name: 'ייצור' }, { name: employer.name }, { name: 'אשדוד' }],
+    }))
+    const res = await updateJob(updateJobSchema.parse({
+      action: 'update_job', approved: true, jobId: 'job-1', tags: ['מחסן', 'ייצור', 'ייצור'],
+    }))
+    expect(res).toMatchObject({ ok: true, updated: true })
+    if (!('job' in res)) throw new Error('expected job')
+    expect(res.job.tags).toEqual(expect.arrayContaining(['מחסן', 'ייצור']))
+    const data = mocks.prisma.position.update.mock.calls[0][0].data
+    // מחסן כבר מחובר למשרה: לא מחברים שוב, ולא מסירים שום תגית (אין disconnect/set)
+    expect(data.tags.connect.map((t: { id: string }) => t.id)).toEqual(
+      expect.arrayContaining(['tag-existing-yitzur', `tag-${employer.name}`, 'tag-אשדוד']))
+    expect(data.tags.connect).toHaveLength(3)
+    expect(data.tags.disconnect).toBeUndefined()
+    expect(data.tags.set).toBeUndefined()
+    expect(mocks.prisma.tag.create).not.toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ name: 'ייצור' }) }))
+    expect(JSON.parse(data.keywords)).toEqual(expect.arrayContaining(['מחסן', 'ייצור']))
+    const meta = JSON.parse(mocks.prisma.activityLog.create.mock.calls[0][0].data.metadata)
+    expect(meta.before.tags).toEqual(['מחסן'])
+    expect(meta.after.tags).toEqual(expect.arrayContaining(['מחסן', 'ייצור']))
+    expect(meta.tags).toEqual(expect.arrayContaining(['מחסן', 'ייצור']))
+  })
+
   it('rejects empty update, missing job and duplicate-producing update', async () => {
     expect(await updateJob(updateJobSchema.parse({ action: 'update_job', approved: true, jobId: 'job-1' })))
+      .toMatchObject({ httpStatus: 400, code: 'NO_FIELDS_TO_UPDATE' })
+    expect(await updateJob(updateJobSchema.parse({ action: 'update_job', approved: true, jobId: 'job-1', tags: [] })))
       .toMatchObject({ httpStatus: 400, code: 'NO_FIELDS_TO_UPDATE' })
     mocks.prisma.position.findUnique.mockResolvedValue(null)
     expect(await updateJob(updateJobSchema.parse({ action: 'update_job', approved: true, jobId: 'x', openings: 1 })))

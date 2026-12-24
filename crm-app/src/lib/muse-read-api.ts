@@ -225,7 +225,7 @@ export async function listJobs(request: z.infer<typeof listJobsSchema>) {
   const rows = slice.length
     ? await prisma.position.findMany({
         where: { id: { in: slice.map(position => position.id) } },
-        select: { id: true, employerId: true, createdAt: true, employer: { select: { name: true } } },
+        select: { id: true, employerId: true, createdAt: true, employer: { select: { name: true } }, tags: { select: { name: true } } },
       })
     : []
   const rowById = new Map((rows ?? []).map(row => [row.id, row]))
@@ -260,6 +260,7 @@ export async function listJobs(request: z.infer<typeof listJobsSchema>) {
       benefits: clean(position.benefits),
       transportation: clean(position.transportation),
       applicationsCount: position.applicationsCount,
+      tags: (rowById.get(position.id)?.tags ?? []).map(tag => tag.name).sort((a, b) => a.localeCompare(b, 'he')),
       employerRef: employerRef(rowById.get(position.id)?.employerId),
       // פנימי ל-Muse בלבד (bridge מאומת), אסור לפרסום חיצוני
       employerId: rowById.get(position.id)?.employerId ?? null,

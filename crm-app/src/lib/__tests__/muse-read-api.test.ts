@@ -30,7 +30,7 @@ const jobRow = {
   id: 'job-1', title: 'מחסנאי לסלע לוגיסטיקה', location: 'אשדוד', description: 'עבודה במחסן של סלע. טלפון 052-9999999, hr@sela.invalid',
   requirements: 'ניסיון במחסן', salaryRange: '48 ש"ח', employmentType: 'מלאה', workHours: '07:00-16:00', benefits: null,
   transportation: 'הסעות מאשקלון', keywords: null, openings: 3, priority: 2, contactName: null, active: true, closedAt: null,
-  createdAt: new Date('2026-12-01'), employerId: 'emp-sela', employer: { id: 'emp-sela', name: BRAND, email: 'x@y.invalid' }, tags: [],
+  createdAt: new Date('2026-12-01'), employerId: 'emp-sela', employer: { id: 'emp-sela', name: BRAND, email: 'x@y.invalid' }, tags: [{ name: 'מחסן' }, { name: 'אשדוד' }],
 }
 
 const enriched = {
@@ -158,6 +158,7 @@ describe('Muse read-only actions', () => {
     expect(res.body.jobs[0].employerRef).toMatch(/^emp_[a-f0-9]{10}$/)
     // employerName/employerId פנימיים ל-Muse בלבד; שאר הטקסט עדיין מנוקה משם מעסיק/טלפון/מייל
     expect(res.body.jobs[0]).toMatchObject({ employerId: 'emp-sela', employerName: BRAND })
+    expect(res.body.jobs[0].tags).toEqual(['אשדוד', 'מחסן'])
     expect(res.body.jobs[0].title).not.toContain('סלע')
     expect(res.body.jobs[0].description).not.toContain('052-9999999')
     expect(res.raw).not.toContain('@sela')

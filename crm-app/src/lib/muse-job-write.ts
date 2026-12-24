@@ -112,6 +112,7 @@ const fail = (action: string, httpStatus: number, code: string) =>
 async function audit(
   tx: { activityLog: { create: (args: unknown) => Promise<unknown> } },
   action: string,
+  actor: string = 'aviran',
   jobId: string,
   employerId: string,
   before: unknown,
@@ -121,8 +122,8 @@ async function audit(
   await tx.activityLog.create({
     data: {
       type: `MUSE_${action.toUpperCase()}`,
-      description: `Muse bridge ${action}: job ${jobId} (approved by Aviran)`,
-      metadata: JSON.stringify({ action, approved: true, jobId, employerId, before, after, ...extra }),
+      description: `Muse bridge ${action} by ${actor}: job ${jobId} (approved by Aviran)`,
+      metadata: JSON.stringify({ action, actor, approved: true, jobId, employerId, before, after, ...extra }),
     },
   })
 }
@@ -187,7 +188,7 @@ async function resolveEmployer(input: CreateJobRequest) {
   return { employer, created: true }
 }
 
-export async function createJob(input: CreateJobRequest) {
+export async function createJob(input: CreateJobRequest, actor: string = 'aviran') {
   const location = input.location ?? input.city
   if (!location) return fail(input.action, 400, 'CITY_REQUIRED')
 
@@ -218,7 +219,7 @@ export async function createJob(input: CreateJobRequest) {
   }
   const job = await prisma.$transaction(async (tx) => {
     const created = await tx.position.create({ data, select: JOB_SELECT }) as JobRow
-    await audit(tx, input.action, created.id, employer.id, null, jobView(created),
+    await audit(tx, input.action, actor, created.id, employer.id, null, jobView(created),
       { employerCreated: resolved.created })
     return created
   })
@@ -229,7 +230,7 @@ export async function createJob(input: CreateJobRequest) {
   }
 }
 
-export async function updateJob(input: UpdateJobRequest) {
+export async function updateJob(input: UpdateJobRequest, actor: string = 'aviran') {
   const data = fieldsToData(input)
   if (Object.keys(data).length === 0) return fail(input.action, 400, 'NO_FIELDS_TO_UPDATE')
   const before = await prisma.position.findUnique({ where: { id: input.jobId }, select: JOB_SELECT }) as JobRow | null
@@ -249,13 +250,13 @@ export async function updateJob(input: UpdateJobRequest) {
 
   const job = await prisma.$transaction(async (tx) => {
     const updated = await tx.position.update({ where: { id: input.jobId }, data, select: JOB_SELECT }) as JobRow
-    await audit(tx, input.action, updated.id, updated.employerId, jobView(before), jobView(updated))
+    await audit(tx, input.action, actor, updated.id, updated.employerId, jobView(before), jobView(updated))
     return updated
   })
   return { ok: true as const, httpStatus: 200, action: input.action, updated: true, job: jobView(job), before: jobView(before) }
 }
 
-export async function closeJob(input: CloseJobRequest) {
+export async function closeJob(input: CloseJobRequest, actor: string = 'aviran') {
   const before = await prisma.position.findUnique({ where: { id: input.jobId }, select: JOB_SELECT }) as JobRow | null
   if (!before) return fail(input.action, 404, 'JOB_NOT_FOUND')
   if (!before.active && before.closedAt) {
@@ -270,7 +271,7 @@ export async function closeJob(input: CloseJobRequest) {
       data: { active: false, closedAt: before.closedAt ?? new Date() },
       select: JOB_SELECT,
     }) as JobRow
-    await audit(tx, input.action, updated.id, updated.employerId,
+    await audit(tx, input.action, actor, updated.id, updated.employerId,
       jobView(before), jobView(updated), { reason: input.reason ?? null })
     return updated
   })

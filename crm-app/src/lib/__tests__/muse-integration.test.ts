@@ -276,6 +276,23 @@ describe('/api/muse/bridge security, privacy, and campaign sync', () => {
     expect(mocks.loadActiveEnrichedCrmPositions).not.toHaveBeenCalled()
   })
 
+  it('team key is recruitment only: no snapshot GET and no campaign sync', async () => {
+    vi.stubEnv('MUSE_TEAM_API_KEY', 'muse-team-test-key-1234567890')
+    const getRes = await getMuseBridge(new NextRequest('https://crm.example.test/api/muse/bridge', {
+      headers: { Authorization: 'Bearer muse-team-test-key-1234567890' },
+    }))
+    expect(getRes.status).toBe(403)
+    expect(await getRes.json()).toMatchObject({ code: 'TEAM_KEY_RECRUITMENT_ONLY' })
+    const postRes = await postMuseBridge(new NextRequest('https://crm.example.test/api/muse/bridge', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer muse-team-test-key-1234567890', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'sync_recent_capi_signals', daysBack: 7 }),
+    }))
+    expect(postRes.status).toBe(403)
+    expect(await postRes.json()).toMatchObject({ code: 'TEAM_KEY_RECRUITMENT_ONLY' })
+    expect(mocks.syncRecentCrmSignalsToMetaCapi).not.toHaveBeenCalled()
+  })
+
   it.each([
     undefined,
     'Bearer wrong-secret-value-1234567890',

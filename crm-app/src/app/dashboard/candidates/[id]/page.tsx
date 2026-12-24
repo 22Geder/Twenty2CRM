@@ -121,6 +121,7 @@ import { ErrorBoundary } from "@/components/error-boundary"
 import CandidateManualSummary from "@/components/candidate-manual-summary"
 import { CandidateStoryCard } from "@/components/candidate-story-card"
 import ScheduleInterviewModal from "@/components/schedule-interview-modal"
+import { EmployerLogo } from "@/components/employer-logo"
 
 export default function CandidateDetailsPage() {
   const router = useRouter()
@@ -1964,6 +1965,7 @@ export default function CandidateDetailsPage() {
                 <Search className="absolute right-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
                 <Input
                   placeholder="חפש לקוח או משרה..."
+                  autoFocus
                   value={positionSearch}
                   onChange={(e) => setPositionSearch(e.target.value)}
                   className="pr-10"
@@ -2003,7 +2005,7 @@ export default function CandidateDetailsPage() {
                       const empId = pos.employer?.id || 'unknown'
                       const empName = pos.employer?.name || 'ללא מעסיק'
                       if (!acc[empId]) {
-                        acc[empId] = { name: empName, positions: [] }
+                        acc[empId] = { name: empName, logo: pos.employer?.logo || null, positions: [] }
                       }
                       acc[empId].positions.push(pos)
                       return acc
@@ -2022,7 +2024,7 @@ export default function CandidateDetailsPage() {
                       )
                     }
                     
-                    return entries.map(([empId, { name, positions }]: [string, any]) => {
+                    return entries.map(([empId, { name, logo, positions }]: [string, any]) => {
                       const isExpanded = expandedEmployers.has(empId) || positionSearch.length > 0
                       // כמה משרות מהמעסיק הזה נבחרו
                       const selectedFromEmployer = positions.filter((p: any) => selectedPositionIds.has(p.id)).length
@@ -2045,7 +2047,7 @@ export default function CandidateDetailsPage() {
                             }}
                           >
                             <ChevronDown className={`h-4 w-4 text-gray-500 transition-transform ${isExpanded ? 'rotate-0' : '-rotate-90'}`} />
-                            <Building2 className="h-4 w-4 text-blue-600" />
+                            <EmployerLogo name={name} logo={logo} size="sm" className="!w-8 !h-8 !rounded-lg" />
                             <span className="flex-1">{name}</span>
                             <div className="flex gap-2">
                               {selectedFromEmployer > 0 && (

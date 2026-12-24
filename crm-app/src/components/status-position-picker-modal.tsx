@@ -4,13 +4,14 @@ import { useEffect, useMemo, useState } from 'react';
 import { Building2, CheckCircle, Clock, Loader2, MapPin, Plus, Search, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { EmployerLogo } from '@/components/employer-logo';
 
 export interface PickerPositionItem {
   id: string;
   title: string;
   location?: string | null;
   active?: boolean;
-  employer?: { id: string; name: string } | null;
+  employer?: { id: string; name: string; logo?: string | null } | null;
 }
 
 export interface PickerEmployerItem {
@@ -238,6 +239,7 @@ function StatusPositionPickerModalInner({
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="חיפוש לפי שם משרה, עיר או מעסיק..."
+                  autoFocus
                   className="ps-9"
                 />
               </div>
@@ -300,8 +302,8 @@ function StatusPositionPickerModalInner({
                           </div>
                           <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500">
                             {pos.employer?.name && (
-                              <span className="inline-flex items-center gap-1">
-                                <Building2 className="h-3 w-3" />
+                              <span className="inline-flex items-center gap-1.5">
+                                <EmployerLogo name={pos.employer.name} logo={pos.employer.logo} size="sm" className="!w-6 !h-6 !rounded-md" />
                                 {pos.employer.name}
                               </span>
                             )}

@@ -2,7 +2,7 @@
 
 import { useState } from "react"
 import { ImagePlus, Loader2, X } from "lucide-react"
-import { isSafeCrmLogoSrc } from "@/lib/employer-logo-url"
+import { isSafeCrmLogoSrc, publicEmployerLogoUrl } from "@/lib/employer-logo-url"
 
 const sizeMap = {
   sm: "w-11 h-11",
@@ -23,7 +23,7 @@ export function EmployerLogo({
   className?: string
 }) {
   const [failed, setFailed] = useState(false)
-  const src = isSafeCrmLogoSrc(logo) ? logo! : null
+  const src = isSafeCrmLogoSrc(logo) ? logo! : publicEmployerLogoUrl(name)
   const initial = (name || "?").trim().charAt(0) || "?"
 
   return (

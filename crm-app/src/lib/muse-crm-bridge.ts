@@ -45,6 +45,7 @@ import {
   recruiterReportSchema,
 } from './muse-read-api'
 import { auditContactReveal, buildScrubber } from './muse-privacy'
+import { createCandidate, createCandidateSchema } from './muse-candidate-write'
 import {
   closeJob,
   closeJobSchema,
@@ -172,6 +173,7 @@ export const MUSE_BRIDGE_CAPABILITIES = {
     'recruiter_report_data',
     'backfill_candidate_stories',
     'create_job',
+    'create_candidate',
     'update_job',
     'close_job',
   ],
@@ -193,6 +195,12 @@ export const MUSE_BRIDGE_CAPABILITIES = {
       required: ['action', 'approved', 'title', 'city', 'employerId|employerName'],
       example: { action: 'create_job', approved: true, employerId: '<employerId>', title: 'מחסנאי/ת', city: 'אשדוד', openings: 2, salaryRange: '48 ש"ח לשעה' },
       jsonSchema: toDocSchema(createJobSchema),
+    },
+    create_candidate: {
+      descriptionHe: 'יצירת מועמד עם קורות חיים (resumeText או resumeFile base64 pdf/docx/doc/txt עד 10MB) רק עם approved=true ואישור אבירן. כפילות לפי טלפון/מייל מחזירה קיים בלי ליצור; עדכון רק עם updateExisting=true. story נבנה אוטומטית, מוחזרים candidateId והתאמות בלי שם מעסיק. הרשאת עובדים כן, בלי קמפיינים.',
+      required: ['action', 'approved', 'name', 'phone|email', 'resumeText|resumeFile'],
+      example: { action: 'create_candidate', approved: true, name: 'ישראל ישראלי', phone: '0501234567', city: 'אשדוד', source: 'facebook_group', resumeText: '<טקסט קורות חיים>' },
+      jsonSchema: toDocSchema(createCandidateSchema),
     },
     update_job: {
       descriptionHe: 'עדכון שדות משרה קיימת לפי jobId רק עם approved=true ואישור אבירן. לא מוחק ולא משנה סטטוס פעיל/סגור. נרשם יומן ביקורת before/after.',
@@ -316,6 +324,7 @@ export const museBridgePostBodySchema = z
     recruiterReportSchema,
     backfillCandidateStoriesSchema,
     createJobSchema,
+    createCandidateSchema,
     updateJobSchema,
     closeJobSchema,
   ])
@@ -887,7 +896,7 @@ export async function buildMuseBridgeSnapshotPayload(input: {
 export const MUSE_TEAM_ALLOWED_ACTIONS = new Set([
   'evaluate_candidate_matches', 'list_candidates', 'list_jobs',
   'candidate_history', 'job_pipeline', 'recruiter_report_data',
-  'create_job', 'update_job', 'close_job',
+  'create_job', 'create_candidate', 'update_job', 'close_job',
 ])
 
 export async function runMuseBridgeSyncAction(
@@ -983,6 +992,7 @@ export async function runMuseBridgeSyncAction(
   }
 
   if (payload.action === 'create_job') return createJob(payload, actor)
+  if (payload.action === 'create_candidate') return createCandidate(payload, actor)
   if (payload.action === 'update_job') return updateJob(payload, actor)
   if (payload.action === 'close_job') return closeJob(payload, actor)
   if (payload.action === 'list_candidates') return listCandidates(payload)

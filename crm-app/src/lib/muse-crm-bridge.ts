@@ -47,6 +47,14 @@ import {
 import { auditContactReveal, buildScrubber } from './muse-privacy'
 import { createCandidate, createCandidateSchema } from './muse-candidate-write'
 import {
+  addCandidateToJobPipeline,
+  addCandidateToJobPipelineSchema,
+  scheduleInterview,
+  scheduleInterviewSchema,
+  updateCandidateProcessStatus,
+  updateCandidateProcessStatusSchema,
+} from './muse-process-write'
+import {
   closeJob,
   closeJobSchema,
   createJob,
@@ -176,6 +184,9 @@ export const MUSE_BRIDGE_CAPABILITIES = {
     'create_candidate',
     'update_job',
     'close_job',
+    'add_candidate_to_job_pipeline',
+    'update_candidate_process_status',
+    'schedule_interview',
   ],
   readOnlyActions: ['evaluate_candidate_matches', 'list_candidates', 'list_jobs', 'candidate_history', 'job_pipeline', 'recruiter_report_data'],
   postActionSchemas: {
@@ -213,6 +224,24 @@ export const MUSE_BRIDGE_CAPABILITIES = {
       required: ['action', 'approved', 'jobId'],
       example: { action: 'close_job', approved: true, jobId: '<jobId>' },
       jsonSchema: toDocSchema(closeJobSchema),
+    },
+    add_candidate_to_job_pipeline: {
+      descriptionHe: 'הכנסת מועמד לתהליך משרה רק עם approved=true ואישור אבירן: יוצר/מעדכן Application ל-IN_PROCESS, מסמן מועמד בתהליך, יומן ביקורת עם מי ביצע (אבירן/עובדים), כפילות בטוחה, בלי מחיקה. הרשאת עובדים כן, בלי קמפיינים.',
+      required: ['action', 'approved', 'candidateId', 'jobId'],
+      example: { action: 'add_candidate_to_job_pipeline', approved: true, candidateId: '<candidateId>', jobId: '<jobId>' },
+      jsonSchema: toDocSchema(addCandidateToJobPipelineSchema),
+    },
+    update_candidate_process_status: {
+      descriptionHe: 'עדכון סטטוס תהליך מועמד במשרה רק עם approved=true ואישור אבירן: status=in_process/accepted/dropped (או בעברית בתהליך/התקבל/נפל). התקבל מסמן HIRED+EMPLOYED+hiredAt+מעסיק מהמשרה; נפל מסמן REJECTED עם סיבה, ואם יש תהליך אחר פעיל המועמד נשאר בתהליך שם. יומן ביקורת, בלי מחיקה. הרשאת עובדים כן.',
+      required: ['action', 'approved', 'candidateId', 'jobId', 'status'],
+      example: { action: 'update_candidate_process_status', approved: true, candidateId: '<candidateId>', jobId: '<jobId>', status: 'accepted' },
+      jsonSchema: toDocSchema(updateCandidateProcessStatusSchema),
+    },
+    schedule_interview: {
+      descriptionHe: 'קביעת ראיון רק עם approved=true ואישור אבירן: שומר Interview במערכת, מכניס לתהליך אם צריך, מעדכן interviewDate ומסנכרן ליומני הצוות המחוברים. scheduledAt בפורמט ISO עם אזור זמן. זימון למועמד רק עם sendInviteToCandidate=true מפורש. כפילות אותו מועמד+משרה+זמן בטוחה, בלי מחיקה. הרשאת עובדים כן.',
+      required: ['action', 'approved', 'candidateId', 'jobId', 'scheduledAt'],
+      example: { action: 'schedule_interview', approved: true, candidateId: '<candidateId>', jobId: '<jobId>', scheduledAt: '2026-12-25T10:00:00+02:00', durationMinutes: 60, type: 'ONSITE', location: 'אשדוד' },
+      jsonSchema: toDocSchema(scheduleInterviewSchema),
     },
     candidate_history: {
       descriptionHe: 'היסטוריית תהליכים לכל מועמד (משרה, תאריך, סטטוס) בלי שם מעסיק.',
@@ -327,6 +356,9 @@ export const museBridgePostBodySchema = z
     createCandidateSchema,
     updateJobSchema,
     closeJobSchema,
+    addCandidateToJobPipelineSchema,
+    updateCandidateProcessStatusSchema,
+    scheduleInterviewSchema,
   ])
   .superRefine((val, ctx) => {
     const issue = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message })
@@ -897,6 +929,7 @@ export const MUSE_TEAM_ALLOWED_ACTIONS = new Set([
   'evaluate_candidate_matches', 'list_candidates', 'list_jobs',
   'candidate_history', 'job_pipeline', 'recruiter_report_data',
   'create_job', 'create_candidate', 'update_job', 'close_job',
+  'add_candidate_to_job_pipeline', 'update_candidate_process_status', 'schedule_interview',
 ])
 
 export async function runMuseBridgeSyncAction(
@@ -995,6 +1028,9 @@ export async function runMuseBridgeSyncAction(
   if (payload.action === 'create_candidate') return createCandidate(payload, actor)
   if (payload.action === 'update_job') return updateJob(payload, actor)
   if (payload.action === 'close_job') return closeJob(payload, actor)
+  if (payload.action === 'add_candidate_to_job_pipeline') return addCandidateToJobPipeline(payload, actor)
+  if (payload.action === 'update_candidate_process_status') return updateCandidateProcessStatus(payload, actor)
+  if (payload.action === 'schedule_interview') return scheduleInterview(payload, actor)
   if (payload.action === 'list_candidates') return listCandidates(payload)
   if (payload.action === 'list_jobs') return listJobs(payload)
   if (payload.action === 'candidate_history') return candidateHistory(payload)

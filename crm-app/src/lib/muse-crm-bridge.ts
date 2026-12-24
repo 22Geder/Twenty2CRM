@@ -334,8 +334,9 @@ export const museBridgePostBodySchema = z
     }
   })
 
+export type MuseBridgeActor = 'aviran' | 'team'
 export type MuseBridgeAuthResult =
-  | { ok: true }
+  | { ok: true; actor: MuseBridgeActor; actorName: string }
   | {
       ok: false
       status: 400 | 401 | 503
@@ -388,18 +389,25 @@ export function authenticateMuseBridgeRequest(request: NextRequest): MuseBridgeA
       code: 'MUSE_BRIDGE_UNCONFIGURED',
     }
   }
+  // מפתח צוות נפרד לעובדים (Muse של 22geder): גיוס בלבד, בלי קמפיינים.
+  const teamKey = process.env.MUSE_TEAM_API_KEY?.trim()
 
   const provided = extractHeaderSecret(request)
-  if (!provided || !timingSafeSecretEquals(expected, provided)) {
-    return {
-      ok: false,
-      status: 401,
-      error: 'Unauthorized',
-      code: 'UNAUTHORIZED',
-    }
+  if (provided && timingSafeSecretEquals(expected, provided)) {
+    return { ok: true, actor: 'aviran', actorName: 'אבירן' }
   }
-
-  return { ok: true }
+  if (
+    provided && teamKey && teamKey.length >= MUSE_BRIDGE_LIMITS.minApiKeyLength &&
+    teamKey !== expected && timingSafeSecretEquals(teamKey, provided)
+  ) {
+    return { ok: true, actor: 'team', actorName: 'עובדים' }
+  }
+  return {
+    ok: false,
+    status: 401,
+    error: 'Unauthorized',
+    code: 'UNAUTHORIZED',
+  }
 }
 
 export class MuseBridgeRateLimiter {
@@ -876,9 +884,23 @@ export async function buildMuseBridgeSnapshotPayload(input: {
   }
 }
 
+export const MUSE_TEAM_ALLOWED_ACTIONS = new Set([
+  'evaluate_candidate_matches', 'list_candidates', 'list_jobs',
+  'candidate_history', 'job_pipeline', 'recruiter_report_data',
+  'create_job', 'update_job', 'close_job',
+])
+
 export async function runMuseBridgeSyncAction(
-  payload: z.infer<typeof museBridgePostBodySchema>
+  payload: z.infer<typeof museBridgePostBodySchema>,
+  actor: MuseBridgeActor = 'aviran'
 ) {
+  if (actor === 'team' && !MUSE_TEAM_ALLOWED_ACTIONS.has(payload.action)) {
+    return {
+      ok: false, httpStatus: 403, action: payload.action,
+      code: 'TEAM_KEY_RECRUITMENT_ONLY',
+      error: 'Team key is recruitment only: no campaigns, syncs or backfill',
+    }
+  }
   if (payload.action === 'sync_recent_capi_signals') {
     const result = await syncRecentCrmSignalsToMetaCapi({
       daysBack: payload.daysBack,
@@ -960,9 +982,9 @@ export async function runMuseBridgeSyncAction(
     }
   }
 
-  if (payload.action === 'create_job') return createJob(payload)
-  if (payload.action === 'update_job') return updateJob(payload)
-  if (payload.action === 'close_job') return closeJob(payload)
+  if (payload.action === 'create_job') return createJob(payload, actor)
+  if (payload.action === 'update_job') return updateJob(payload, actor)
+  if (payload.action === 'close_job') return closeJob(payload, actor)
   if (payload.action === 'list_candidates') return listCandidates(payload)
   if (payload.action === 'list_jobs') return listJobs(payload)
   if (payload.action === 'candidate_history') return candidateHistory(payload)

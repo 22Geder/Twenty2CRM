@@ -26,7 +26,13 @@ export async function GET(request: NextRequest) {
       )
     }
 
-    const rate = museBridgeRateLimiter.check(extractMuseClientIdentifier(request))
+    if (auth.actor === 'team') {
+      return NextResponse.json(
+        { error: 'Team key is recruitment only, use list_jobs/list_candidates', code: 'TEAM_KEY_RECRUITMENT_ONLY' },
+        { status: 403, headers: PRIVATE_HEADERS }
+      )
+    }
+    const rate = museBridgeRateLimiter.check(`${auth.actor}:${extractMuseClientIdentifier(request)}`)
     if (!rate.ok) {
       return NextResponse.json(
         { error: 'Rate limit exceeded', code: 'MUSE_BRIDGE_RATE_LIMITED' },
@@ -88,7 +94,7 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const rate = museBridgeRateLimiter.check(extractMuseClientIdentifier(request))
+    const rate = museBridgeRateLimiter.check(`${auth.actor}:${extractMuseClientIdentifier(request)}`)
     if (!rate.ok) {
       return NextResponse.json(
         { error: 'Rate limit exceeded', code: 'MUSE_BRIDGE_RATE_LIMITED' },
@@ -111,7 +117,7 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const { httpStatus, ...body } = await runMuseBridgeSyncAction(parsed.data)
+    const { httpStatus, ...body } = await runMuseBridgeSyncAction(parsed.data, auth.actor)
     return NextResponse.json(body, {
       status: httpStatus,
       headers: PRIVATE_HEADERS,

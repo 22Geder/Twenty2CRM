@@ -261,6 +261,9 @@ export async function listJobs(request: z.infer<typeof listJobsSchema>) {
       transportation: clean(position.transportation),
       applicationsCount: position.applicationsCount,
       employerRef: employerRef(rowById.get(position.id)?.employerId),
+      // פנימי ל-Muse בלבד (bridge מאומת), אסור לפרסום חיצוני
+      employerId: rowById.get(position.id)?.employerId ?? null,
+      employerName: rowById.get(position.id)?.employer?.name ?? null,
       createdAt: rowById.get(position.id)?.createdAt?.toISOString() ?? null,
     })),
   })

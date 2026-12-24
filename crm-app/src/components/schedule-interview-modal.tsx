@@ -27,6 +27,8 @@ interface Candidate {
 interface Position {
   id: string
   title: string
+  location?: string | null
+  employer?: { id: string; name: string } | null
 }
 
 interface Application {
@@ -80,10 +82,11 @@ export default function ScheduleInterviewModal({
     applicationId: preApplication?.id || "",
   })
   const [sendInvite, setSendInvite] = useState(false)
+  const [positionSearch, setPositionSearch] = useState("")
 
   // Load positions and calendar status on mount
   useEffect(() => {
-    fetch("/api/positions?active=true&limit=200")
+    fetch("/api/positions?active=true&limit=1000")
       .then(r => r.ok ? r.json() : null)
       .then(data => {
         if (data) setPositions(data.positions || data || [])
@@ -298,8 +301,16 @@ export default function ScheduleInterviewModal({
               />
             </div>
 
-            {/* Position */}
+            {/* Position with search */}
             <div className="space-y-1">
+              <Label htmlFor="positionSearch">חיפוש משרה</Label>
+              <Input
+                id="positionSearch"
+                value={positionSearch}
+                onChange={e => setPositionSearch(e.target.value)}
+                placeholder="חפש לפי משרה, עיר או מעסיק..."
+                autoFocus
+              />
               <Label htmlFor="positionId">משרה *</Label>
               <select
                 id="positionId"
@@ -310,10 +321,19 @@ export default function ScheduleInterviewModal({
                 required
               >
                 <option value="">— בחר משרה —</option>
-                {positions.map(p => (
-                  <option key={p.id} value={p.id}>{p.title}</option>
-                ))}
+                {positions
+                  .filter(p => {
+                    const q = positionSearch.trim().toLowerCase()
+                    if (!q || p.id === form.positionId) return true
+                    return `${p.title} ${p.location || ""} ${p.employer?.name || ""}`.toLowerCase().includes(q)
+                  })
+                  .map(p => (
+                    <option key={p.id} value={p.id}>
+                      {p.title}{p.location ? ` — ${p.location}` : ""}{p.employer?.name ? ` (${p.employer.name})` : ""}
+                    </option>
+                  ))}
               </select>
+              <p className="text-xs text-slate-500">{positions.length} משרות פעילות נטענו</p>
             </div>
 
             {/* Interview type */}

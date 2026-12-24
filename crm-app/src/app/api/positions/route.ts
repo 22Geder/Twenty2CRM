@@ -48,7 +48,7 @@ export async function GET(request: NextRequest) {
           id: true,
           title: true,
           location: true,
-          employer: { select: { id: true, name: true } }
+          employer: { select: { id: true, name: true, logo: true } }
         }
       })
       return NextResponse.json({ positions })
